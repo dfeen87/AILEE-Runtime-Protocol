@@ -7,6 +7,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import cleanup from '../../tests/observatory_browser_cleanup.cjs';
+import {waitForChrome} from './browser-startup.mjs';
 import {capture, INTERVAL, SCOPE} from '../observer.mjs';
 import worker from '../worker.mjs';
 const {stopBrowser,removeProfile}=cleanup;
@@ -21,7 +22,7 @@ const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset
 const env={DB:{prepare(){return{bind(){return this;},async all(){if(unavailable)throw Error('unavailable');return{success:true,results:[{slot_ms:slot,record:JSON.stringify(record)}]};}};}},
  ASSETS:{async fetch(req){const file=new URL(req.url).pathname==='/'?'index.html':new URL(req.url).pathname.slice(1);return new Response(fs.readFileSync(new URL(file,publicDir)),{headers:{'content-type':types[path.extname(file)]}});}}};
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let proc,server,ws,browserExit;
+let proc,server,ws;
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'ailee-live-browser-'));
 const processGroup=process.platform!=='win32';
 const requests=[],errors=[],pending=new Map();let counter=0;
@@ -33,14 +34,8 @@ try{
  });
  server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
  proc=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','pipe'],detached:processGroup});
- proc.stderr.resume();proc.on('exit',code=>{browserExit='Chrome exited '+code;});proc.on('error',err=>{browserExit=err.message;});
- const portFile=path.join(profile,'DevToolsActivePort');
- for(let i=0;i<100&&!fs.existsSync(portFile);i++){if(browserExit)throw Error(browserExit);await wait(100);}
- assert.ok(fs.existsSync(portFile),'Chrome CDP not initialized');
- const port=fs.readFileSync(portFile,'utf8').split('\n')[0];
- const v=await(await fetch('http://127.0.0.1:'+port+'/json/version')).json();
- const tabs=await(await fetch('http://127.0.0.1:'+port+'/json/list')).json();
- ws=new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);
+ const {version:v,webSocketDebuggerUrl}=await waitForChrome(proc,profile);
+ ws=new WebSocket(webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('CDP timeout')),5000);ws.addEventListener('open',()=>{clearTimeout(t);resolve();},{once:true});ws.addEventListener('error',reject,{once:true});});
  ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){const x=pending.get(m.id);pending.delete(m.id);clearTimeout(x.timer);m.error?x.reject(Error(m.error.message)):x.resolve(m.result);}if(m.method==='Network.requestWillBeSent')requests.push(m.params.request);if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);});
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++counter,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout '+method));},10000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));});}

@@ -13,7 +13,45 @@
 
 ---
 
-Current Version number: 40.0.0
+Current Version number: 41.0.0
+
+## v41.0.0 — Governed Interoperability and Mechanized Continuity
+
+Phase 41 extends the isolated layered evidence laboratory into governed
+recovery, exact cross-layer admission, actual loopback transparency and
+witness transport, and a restricted native Ambient AI VCP execution seam.
+The formal model is mechanized separately from implementation evidence.
+
+- **41A:** recovery-authority exit, replacement proof-of-possession,
+  stable subject, and asynchronous transparency backfill without rewriting
+  predecessor digests. [Qualification](live-observer/research/phase41a/)
+- **41B.1:** frozen twelve-observation composition across 40F/J/K/L;
+  one local evidence publication qualifies, while structural and upstream
+  holds cannot promote. Final 40A data replay is a separate obligation.
+  [Qualification](live-observer/research/phase41b/)
+- **41C/41C.1:** actual loopback SCRAPI-style and C2SP witness processes,
+  durable compare-and-swap and restart checks, round-bound hybrid votes,
+  absolute cutoff and numeric-pass/diversity-HOLD controls.
+  [Qualification](live-observer/research/phase41c/)
+- **41D:** real pinned native Rust/WasmEdge Ambient AI VCP worker, separate
+  loopback adapter, distinct native signature profiles, durable single-use
+  grants, supervised process termination and independently audited return
+  receipts. Verified local success, verified failure, and indeterminate
+  terminal HOLD remain distinct. [Qualification](live-observer/research/phase41d/)
+- **41E:** dependency-light Lean 4 mechanization, independent Z3
+  arithmetic/model checks and an optional historical, genesis-anchored
+  Bitcoin header/Merkle verification laboratory.
+  [Formal qualification](formal/41e/)
+
+**Boundaries:** All wire and VCP execution experiments are isolated,
+restricted fixtures, not public multi-host deployments or production
+authority. Lean proves declared abstract transition systems under explicit
+persistence and semantic hypotheses; implementation refinement remains a
+separate obligation. Historical header continuity and inclusion do not
+establish UTXO validity, Bitcoin settlement, eclipse resistance or a live
+canonical chain. No 40A live configuration, policy identifiers or historical
+evidence pins are changed by the software version bump. The 24-hour final
+export and full combined 41A/41D recovery integration remain separate.
 
 ## v40.0.0 — Layered Execution Evidence
 

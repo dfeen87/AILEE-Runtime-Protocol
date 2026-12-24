@@ -1,6 +1,18 @@
 # Release Process (Draft)
 
-## Release candidate: 40.0.0
+## Release candidate: 41.0.0
+
+The v41 candidate contains governed quarantine exit and continuity, frozen
+cross-layer composition, actual local wire transparency and witnessing,
+supervised pinned native VCP qualification, and dependency-light formal and
+historical header laboratories. See [formal evidence](../formal/41e/README.md).
+Require the normal builds, heartbeat, read-only promotion, isolated
+observatory, native VCP, and formal qualification gates on the exact versioned
+head, followed by main-branch verification. The author retains merge and tag
+authority. Keep the live 40A collection, historical records, policies and
+deployment configuration unchanged; its final operational export is separate.
+
+## Historical release candidate: 40.0.0
 
 Phase 40 adds the optional live Bitcoin tip-report observation surface and
 isolated layered evidence laboratories through 40L.1. All required hosted
