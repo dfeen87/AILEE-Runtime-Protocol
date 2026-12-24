@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>AILEE Network Observatory</title>
+  <link rel="stylesheet" href="observatory.css">
+  <script defer src="observatory.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">AILEE · PHASE 39H / READ-ONLY RESEARCH</p>
+      <h1>Network Observatory</h1>
+      <p>Trace local execution, epoch transitions and evidence commitments. No node connectivity, custody, signing, or live settlement authority.</p>
+      <label class="upload">Open an observatory evidence bundle <input id="file" type="file" accept=".json,application/json"></label>
+      <p id="status" role="status">No evidence loaded. Select a locally generated or CI-produced bundle.</p>
+    </header>
+    <section id="results" hidden>
+      <aside><strong>SIMULATED · NOT LIVE</strong><br>Digest consistency is not producer authentication. Independently verify the full model and graph using the Python CLI. External settlement and authorization are not established.</aside>
+      <div class="cards">
+        <article><span>Logical ticks</span><strong id="ticks"></strong></article>
+        <article><span>Completed epochs</span><strong id="epochs"></strong></article>
+        <article><span>Graph vertices</span><strong id="nodes"></strong></article>
+        <article><span>Graph edges</span><strong id="edges"></strong></article>
+      </div>
+      <section class="panel">
+        <h2>Execution timeline</h2>
+        <p>Every local epoch commitment as a point in the reported 500-tick run.</p>
+        <div id="timeline" class="timeline" aria-label="Epoch rollover tick markers"></div>
+        <div class="table-scroll"><table><thead><tr><th>Epoch</th><th>Tick</th><th>Local commitment (not settled)</th></tr></thead><tbody id="rows"></tbody></table></div>
+      </section>
+      <section class="panel">
+        <h2>Provenance</h2>
+        <dl><dt>Reported source commit</dt><dd id="commit"></dd><dt>Reported UTC timestamp</dt><dd id="time"></dd><dt>Reported workflow run</dt><dd id="run"></dd><dt>Snapshot digest</dt><dd id="digest"></dd><dt>External observation</dt><dd>Unavailable (simulation only)</dd><dt>Producer identity / policy authority</dt><dd>Not established</dd></dl>
+      </section>
+    </section>
+    <footer>Offline snapshot viewer. No data is transmitted. Never enter keys or financial credentials.</footer>
+  </main>
+</body>
+</html>

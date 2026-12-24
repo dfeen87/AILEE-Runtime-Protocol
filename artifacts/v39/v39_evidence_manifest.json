@@ -62,6 +62,46 @@
       "tests/test_metadata_check.py": "0xc8cf099cd8fcc175577ae7bb9d10267da9df390dc83bec619a5eb373eb834bf3"
     }
   },
+  "network_observatory": {
+    "hosted_local_log_records_byte_identical": true,
+    "hosted_prior_run": {
+      "heartbeat_build_ctest_ignition": "SUCCESS",
+      "id": 51532127088,
+      "normal_build_test": "SUCCESS",
+      "python_fixture_failure": "Missing psutil; declared .[dev] dependencies now installed"
+    },
+    "limits": "SIMULATED, bounded profile only; no authenticated producer, live network, settlement, authority, or deployment",
+    "local_model_replay": {
+      "edges": 521,
+      "epochs": 10,
+      "independent_epoch_roots": 10,
+      "ticks": 500,
+      "vertices": 522
+    },
+    "local_native_execution": "GCC heartbeat-enabled targeted driver; not full CMake build",
+    "local_tests": {
+      "node_viewer_vm": 2,
+      "python": 10
+    },
+    "new_full_hosted_ci": "PENDING",
+    "phase": "39H",
+    "raw_log_sha256": "0cbf5ac53cd498f7f9fabf9aca573982e8d79cfa81db6dc9c9a3574b9528c572",
+    "sample_file_sha256": "0x7d782191a5d70c3bd39ecdf3d81bec1c3045706342efdab325fb691dbab6d7f4",
+    "sample_path": "artifacts/v39/phase39h_observatory_sample.json",
+    "snapshot_sha256": "92a866ae35dd0e12fa9e4587f9136f8d446e27e6c38fcb5f6fbab936e6695a36",
+    "source_commit": "acfd1e38e7d8f5586c0ebbe5e7a188a219c864ad",
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0xb5500f2df4e02641e97b845fbc04609426b8b1192373e36e51e649cef1c624e3",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x87e78d68270aa6ffb7c5eee0e76e2d82c78a206c149ab6bee8ddff96f306dac3",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xd613f90ce93f3e47c71a4e5b6b992d9a5a6e4a35ede82d9d4d65a450ffdba53c",
+      "scripts/observatory.py": "0x9c2f5689639ffc64d45ffcd64accdecd6138695672349e4c169d4f32bf9a39f8",
+      "tests/test_observatory.py": "0x2ef954980df5bb1afdf5e5357c9b0f139d00f9681d45671b4a30a7cdb4ac8fb6",
+      "tests/test_observatory_viewer.cjs": "0xdd381ecd5c1a8c670282266ff0f1c9389d8bc3ead059796ba8378ba260b87f5c",
+      "web/observatory/index.html": "0x9af1e899c6b01a346895618ddd41d80891c75e96023782d5f0ca505113f74447",
+      "web/observatory/observatory.css": "0xb4d47dd39e9fbe5e5c2f04d2e8640a964e3a5e30c8d3b72ab14cf1bfa4e844e0",
+      "web/observatory/observatory.js": "0x15c40eb8348eaa09d302d2c6170928cd80dfd61f3c043d7ce11653e26bc8a6ec"
+    }
+  },
   "normal_build_off": {
     "cmake_flag": "-DENABLE_HEARTBEAT=OFF",
     "ctest": {
