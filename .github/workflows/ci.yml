@@ -226,7 +226,7 @@ jobs:
       - name: Heartbeat Gate & Mutation Tests
         run: |
           python -m pip install -e '.[dev]'
-          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py tests/test_observatory_publication.py tests/test_observatory_qualification.py
+          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py tests/test_observatory_publication.py tests/test_observatory_qualification.py tests/test_observatory_site.py
 
       - name: Build and independently verify read-only Network Observatory bundle
         shell: bash
@@ -333,5 +333,54 @@ jobs:
         with:
           name: observatory-snapshot-${{ steps.publication.outputs.snapshot_id }}
           path: observatory-publication/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Stage static observatory site from qualified snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/observatory_site.py build \
+            --package observatory-publication --qualification observatory-qualification.json \
+            --regtest-report regtest-evidence/regtest-qualification.xml \
+            --regtest-context regtest-evidence/regtest-qualification-context.json \
+            --directory observatory-site
+          python3 scripts/observatory_site.py verify \
+            --package observatory-publication --qualification observatory-qualification.json \
+            --regtest-report regtest-evidence/regtest-qualification.xml \
+            --regtest-context regtest-evidence/regtest-qualification-context.json \
+            --directory observatory-site
+
+      - name: Set up Node.js for public observatory tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify static loader and actual headless browser
+        shell: bash
+        env:
+          AILEE_OBSERVATORY_SITE_DIR: observatory-site
+        run: |
+          set -euo pipefail
+          node --test tests/test_observatory_public_loader.cjs
+          CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          export CHROME_BIN
+          node tests/observatory_site_browser_smoke.cjs observatory-site observatory-browser-qualification.json
+
+      - name: Upload browser qualification
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-browser-qualification-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-browser-qualification.json
+          if-no-files-found: error
+          retention-days: 14
+
+      # This is only a downloadable deployment candidate. No hosting credentials,
+      # pages deploy, Firebase deployment, DNS change or automatic publication.
+      - name: Upload static observatory deployment candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-site-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-site/
           if-no-files-found: error
           retention-days: 14

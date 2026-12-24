@@ -125,3 +125,18 @@ passed locally. Full hosted H.5 qualification and public hosting are outstanding
 there is no claim of producer authentication, live network liveness,
 independent signature authority, production safety, or exhaustive adversarial
 coverage.
+
+## 12. Phase 39H.6 — public observatory candidate preparation (proposed)
+
+The public wrapper automatically loads a bounded same-origin graph and displays
+recorded time, qualification and stale/historical status. The strict
+host-neutral candidate reconstructs and reconciles the H.5 report and matching
+regtest context, then verifies all eleven content files plus its manifest.
+The actual H.4 CI run 51540545455 passed; its published research snapshot and
+regtest report were independently replayed and exercised locally through H.5
+(25 cases, zero discrepancies) and H.6 preview (four packaging tests and
+five loader tests passed). The historic H.4 artifacts lack the new H.5 context,
+so the local demo is not a strict deployment candidate. Real desktop/mobile
+Chrome smoke is a required pending hosted gate. No deployment or domain
+changes are made; the separate Calintio subdomain is a proposal subject to
+account, DNS, plan and author confirmation.

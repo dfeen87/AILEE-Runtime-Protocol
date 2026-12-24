@@ -189,6 +189,105 @@
     "sha256": "0xcc43e863eb83eed0d144a85aae9e6e3088de56eab48d52cc8206d736f1469d1f"
   },
   "proposed_version": "39.0.0",
+  "public_observatory_39h6": {
+    "candidate_domain": "observatory.calintio.com (proposed, unverified, no DNS changes)",
+    "hosted_h6": "PENDING",
+    "local_checks": {
+      "h4_actual_snapshot_discrepancies": 0,
+      "h4_actual_snapshot_replay_total": 25,
+      "public_loader_vm_groups_passed": 5,
+      "real_browser": "PENDING_LOCAL_BINARY_UNAVAILABLE_DOWNLOAD_BLOCKED",
+      "site_unittest_passed": 4,
+      "static_files_http_checked": 12
+    },
+    "parent_remote_commit": "cf839c08b0ff33518cafae5bbecc0129490ccdec",
+    "previous_h4_hosted": {
+      "conclusion": "success",
+      "regtest_artifact": 17748853048,
+      "run": 51540545455,
+      "snapshot_artifact": 17748439633
+    },
+    "retrospective_preview": {
+      "h4_replay_report_path": "artifacts/v39/phase39h6_hosted_h4_replay.json",
+      "h4_replay_sha256": "0x4a5890efcafb6a8afc291e5f356bb0a025c893713841a5831cd4e809aa95b931",
+      "mode": "RETROSPECTIVE_PREVIEW_ONLY",
+      "scope": "actual H4 hosted snapshot and regtest, H5 local replay; new H5 declared context absent; no public promotion",
+      "site_manifest": {
+        "integrity_sha256": "063919a4c6071c3c263f8b79353fb85d457bcfdf78e6e256e2ebb0e0ef135981",
+        "payload": {
+          "boundary": {
+            "authority_independently_verified": false,
+            "live_network": false,
+            "on_chain_settled": false,
+            "producer_authenticated": false
+          },
+          "files": {
+            "evidence/governed-graph.json": {
+              "bytes": 530323,
+              "sha256": "796c9522298c977f2a56535db365deb1cf331461686aa9293a81183937c92b5e"
+            },
+            "evidence/index.html": {
+              "bytes": 5170,
+              "sha256": "2080afaf6f5571a3ce790c3d19390d13a7ad72ba9769bf07c2da88bdd6a0fd8f"
+            },
+            "evidence/manifest.json": {
+              "bytes": 1670,
+              "sha256": "08d103579dc78cc8220b0e468997f9204834a4ca26539b68ee8e3d51277fc359"
+            },
+            "evidence/observatory.css": {
+              "bytes": 3124,
+              "sha256": "052b9235cb11a593c6af5fe4a3f860cc1fe4aeaf72016f1e169babb6ba52f627"
+            },
+            "evidence/observatory.js": {
+              "bytes": 12528,
+              "sha256": "1940f758ee85fbf53be2adec6db777f4a47318b50cabf6f8471bd9621417dd62"
+            },
+            "evidence/observatory.json": {
+              "bytes": 355315,
+              "sha256": "9d80a755cc580db442bd5b58770ed4022253873261fe030cbb0a12b92629ee37"
+            },
+            "evidence/snapshot.html": {
+              "bytes": 2358,
+              "sha256": "2182abe24464e932593f8179f56507804f7404c9ff1dc8baac1ec5c6f6f5c6d3"
+            },
+            "index.html": {
+              "bytes": 6815,
+              "sha256": "ce1c2ff29e98cc2bf361a3dcdc17c34935733f7fb8e4d8c83c5897749158606c"
+            },
+            "public-loader.js": {
+              "bytes": 7186,
+              "sha256": "c9fd93f4b225204a9e9f38d0714b3863637b78fc50d654fa37c42b50c7834621"
+            },
+            "public.css": {
+              "bytes": 807,
+              "sha256": "4fbb2c10f69c48884b376fa8d16f43de11b8eadd53937b67984f8808864b8fd9"
+            },
+            "qualification.json": {
+              "bytes": 6231,
+              "sha256": "4a5890efcafb6a8afc291e5f356bb0a025c893713841a5831cd4e809aa95b931"
+            }
+          },
+          "mode": "RETROSPECTIVE_PREVIEW_ONLY",
+          "same_workflow_context_checked": false,
+          "schema": "ailee-observatory-site-v1",
+          "snapshot_digest": "cff8325b545f0ca9aa8bf90c72c1590d969f0935139ff46cc38451cabaa30855",
+          "snapshot_id": "20261224T080653Z-run-51540545455-attempt-1-53a7063fd7f96f5fbce5add337dfdcadb3dd6a654657337f3bbcdac7c62ca17f"
+        }
+      }
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x11c71023846d757826f629dcbd20dbeed1f8def309c12e3fc6898a749311cae5",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0xbb11f64ae0f0d92b115b13ac66e57bbf0c3b8f460728b74ac0b886eb19a96350",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xd565c7a498901ebff41f296707d8c4710b4b267f39383419cdb391f024fd346c",
+      "docs/v39/PUBLIC_OBSERVATORY_DEPLOYMENT.md": "0xcf1e6b56b7d3e7a8100683224e8a6bb655873ee0b253dec469fa1acd300a10c0",
+      "scripts/observatory_site.py": "0x347cda7c1629ef169f15b6ee0c820faf31adb4fedb1d390c7fddc9b4b53ebee9",
+      "tests/observatory_site_browser_smoke.cjs": "0xb6ab6c8783f9f009e15d9bb8075bc67b0dc038e88ab365866b41992b6f052b72",
+      "tests/test_observatory_public_loader.cjs": "0x57591fc07691e4166ef3e8bbd22f4125932e9dd51b633b842593372513e55dc7",
+      "tests/test_observatory_site.py": "0x319d58d7a75b4a24aa9fa9456efbb80d208b17cd806e0df4c611ecbb0ef24f9d",
+      "web/observatory_public/public-loader.js": "0xc9fd93f4b225204a9e9f38d0714b3863637b78fc50d654fa37c42b50c7834621",
+      "web/observatory_public/public.css": "0x4fbb2c10f69c48884b376fa8d16f43de11b8eadd53937b67984f8808864b8fd9"
+    }
+  },
   "publication_39h4": {
     "h3_hosted_normal_gate": {
       "errors": 0,

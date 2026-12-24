@@ -287,3 +287,51 @@ The report is uploaded as a distinct artifact tied to the snapshot identifier;
 the publication upload follows it only on success. It is not part of the
 synthetic graph and does not authenticate the runner, timestamp, key state,
 source authority or active Bitcoin mainnet state.
+
+## Phase 39H.6 — static public-facing observatory candidate
+
+The host-neutral public loader automatically fetches four fixed, bounded
+same-origin static files: site manifest, evidence manifest, qualification
+report and governed graph. It checks canonical site/snapshot digests, byte
+lengths and hashes of the loaded data, matching snapshot/qualification
+coordinates, expected campaign and test counts, and explicit non-live /
+non-authority boundary fields. The existing H.3 graph viewer then checks its
+own graph envelope and presentation boundary. It does not accept arbitrary
+URL input, credentials or browser file uploads; the offline viewer remains
+unchanged and separate. No external request, node endpoint, command or wallet
+capability is needed. The public wrapper categorizes reported time as recent,
+stale/historical (>48 h), invalid, or future without asserting actual liveness.
+A server may record ordinary page access logs.
+
+The build reconstructs H.5 qualification with the original exact package,
+regtest XML and declaration of matching checkout/run/attempt. It requires the
+same canonical report bytes and refuses a strict build without that context.
+A historical preview mode is labeled **RETROSPECTIVE_PREVIEW_ONLY** and cannot
+be promoted by the strict build. Qualified output, if all gates succeed, is
+**QUALIFIED_STATIC_CANDIDATE**, not an active deployment. The site manifest
+checks eleven exact static content files (including the seven unchanged evidence
+files) plus its own canonical digest. The staged directory is independently
+reconstructed and verified before it is eligible to be uploaded.
+
+CI executes the Python site tests, five Node VM public-loader tests against
+the actual assembled candidate, and a real headless Chrome localhost smoke
+test using the runner browser. The smoke checks desktop rendering of 541/544,
+filter and adjacency selection, mobile horizontal overflow, tampered graph
+rejection, and page requests limited to localhost GETs. Missing browser or
+smoke failure stops candidate upload. This is not an internet penetration test
+or live site qualification.
+
+The prior H.4 workflow 51540545455 succeeded and uploaded snapshot artifact
+17748439633 and isolated regtest report artifact 17748853048. Both original
+artifacts were downloaded; the H.5 reference and 25-case campaign were repeated
+on this new actual snapshot (2/2 controls accepted, 23/23 negatives rejected),
+and the H.6 preview was built and verified from the original files. The
+pre-H.5 regtest XML does not have the newly required declared context record;
+hence the preview remains ineligible for deployment even though GitHub
+reported the artifacts came from the same H.4 run. Locally four Python H.6
+regression cases and five Node VM loader tests passed, and all twelve final
+static files were served byte-exactly over localhost in a separate preview
+check. The actual Chrome binary was absent locally and downloading it was
+blocked; real-browser qualification is explicitly pending hosted H.6.
+No public site, DNS, billing or credentials are changed. See
+[the deployment handoff](PUBLIC_OBSERVATORY_DEPLOYMENT.md).
