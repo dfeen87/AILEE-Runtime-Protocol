@@ -62,6 +62,12 @@ jobs:
           python3 qualify.py --check
           python3 verify_qualification.py > /tmp/ailee-40f-independent.json
           cmp /tmp/ailee-40f-independent.json independent-replay.json
+      - name: Phase 40G offline VCP proposal and mutation qualification
+        working-directory: live-observer/research/phase40g
+        run: |
+          python3 qualify.py --check
+          node verify.mjs > /tmp/ailee-40g-independent.json
+          cmp /tmp/ailee-40g-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

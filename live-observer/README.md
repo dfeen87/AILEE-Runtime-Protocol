@@ -206,3 +206,15 @@ an explicitly bound local rebaseline is the only recovery operation.
 No live service is activated or modified. See
 `research/phase40f/README.md` for exact admissibility, receipts,
 bounded results and scope.
+
+## Phase 40G: optional VCP interoperability (offline)
+
+A separately scoped proposal envelope projects admitted 40F local hash
+receipts into a candidate VCP computation. The source journal is
+semantically replayed against a separately supplied anchor; an independent
+local lab grant, bounded epoch/time context and durable duplicate checks
+are required for local reference recomputation. The VCP interface is
+pinned to its reviewed source commit; its independent hybrid authorization,
+trusted verification key, worker receipt and proof gates are not replaced.
+No VCP task is submitted, no Internet work is dispatched, and the running
+40A collector remains unchanged. See [the 40G qualification](research/phase40g/README.md).
