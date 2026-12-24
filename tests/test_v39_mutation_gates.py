@@ -2,13 +2,13 @@
 
 Proves that mutating or omitting critical evidence, heartbeats, signatures,
 epochs, or transitions causes each respective gate to fail closed rather than
-silently succeeding. Also enforces preservation of v38.0.0 metadata and
-historical artifacts.
+silently succeeding. Also enforces reconciled v39.0.0 metadata and exact frozen v12 artifact bytes.
 """
 
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 from pathlib import Path
 
@@ -145,7 +145,7 @@ def test_malformed_evidence_and_invalid_transition_mutation_gates():
     assert r_ep.json()["accepted"] is False
 
 
-def test_historical_v38_metadata_and_artifacts_preserved():
+def test_v39_release_metadata_and_frozen_artifacts_preserved():
     checks = [
         ("CMakeLists.txt", r"project\(AILEE_Core VERSION (\d+\.\d+\.\d+)"),
         ("pyproject.toml", r'^version = "(\d+\.\d+\.\d+)"'),
@@ -165,8 +165,15 @@ def test_historical_v38_metadata_and_artifacts_preserved():
     pkg = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))
     versions["package.json"] = pkg["version"]
 
-    assert set(versions.values()) == {"38.0.0"}, f"Unexpected version divergence: {versions}"
-    assert (REPO_ROOT / "artifacts" / "v12").exists()
+    lock = json.loads((REPO_ROOT / "package-lock.json").read_text(encoding="utf-8"))
+    versions["package-lock root"] = lock["version"]
+    versions["package-lock package"] = lock["packages"][""]["version"]
+    assert set(versions.values()) == {"39.0.0"}, f"Unexpected version divergence: {versions}"
+    historical = json.loads((REPO_ROOT / "artifacts/v39/v39_evidence_manifest.json").read_text())["artifact_sha256_hashes"]
+    expected = {p: v for p, v in historical.items() if p.startswith("artifacts/v12/")}
+    actual = {p.relative_to(REPO_ROOT).as_posix(): "0x" + hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in (REPO_ROOT / "artifacts/v12").iterdir() if p.is_file()}
+    assert len(expected) == 9 and actual == expected, "Frozen v12 artifact inventory or bytes changed"
 
 
 def test_fresh_process_wal_failure_crash_tail_and_durable_replay_recovery(tmp_path: Path):

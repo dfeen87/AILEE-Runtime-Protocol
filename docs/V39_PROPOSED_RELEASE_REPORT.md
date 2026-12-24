@@ -1,6 +1,6 @@
 # AILEE Runtime Protocol v39.0.0 — Proposed Qualification & Release Readiness Report
 
-**Status:** Proposed for Author Review (Draft PR #265 on branch `feat/v39-dual-clock-governance`; **v38.0.0 metadata and historical `v12` artifacts preserved untouched pending release reconciliation**).  
+**Status:** v39.0.0 release candidate, author-authorized metadata reconciliation in draft PR #265. Prior hosted H.6 checkpoint green; fresh release-head CI pending. No merge, tag, release or public deployment performed.
 **Baseline:** `v38.0.0` BEDROCK (`16b7098` on `main`).
 
 ## 1. Executive Summary
@@ -49,7 +49,7 @@ AILEE v39.0.0 upgrades the runtime across six gated engineering phases (39A–39
 
 ## 4. Author Reconciliation Note
 
-In accordance with project constraints, **no version strings have been bumped from `38.0.0`**, **historical `artifacts/v12/` files are unchanged**, and **this branch has not been merged, tagged, or released**. Version reconciliation and release tagging await explicit author approval after reviewing draft PR #265.
+Through 39H.6, version strings remained at the historical 38.0.0 baseline. On author instruction, the subsequent release-reconciliation commit synchronizes active metadata at 39.0.0; all nine frozen v12 artifacts remain byte-identical. Historical artifacts and historical source hashes remain unchanged. The new candidate must pass its own fresh hosted CI, and the author retains merge, tag and release authority.
 
 ## 5. Phase 39I boundary follow-up (post-01ddc1b)
 
@@ -140,3 +140,45 @@ so the local demo is not a strict deployment candidate. Real desktop/mobile
 Chrome smoke is a required pending hosted gate. No deployment or domain
 changes are made; the separate Calintio subdomain is a proposal subject to
 account, DNS, plan and author confirmation.
+
+## 13. Frozen hosted qualification and authorized release reconciliation
+
+On 2026-12-24, exact PR head `556d7c7377770793c3411c24196691e0d8537e82`
+(checkout `b77e185a7acfb56b7fe837510f834b12bbb046a3`) passed
+[workflow 51543685319](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/runs/51543685319)
+attempt 1. Both jobs concluded success; H.5 and H.6 now supersede the pending
+historical statuses above. Original evidence files and the exact qualified
+site ZIP are archived in `artifacts/v39/hosted_run_51543685319/`.
+
+- CTest: 18/18 in each normal/heartbeat build.
+- Python: 125 passed, 1 deselected in the normal suite; separate required
+  Bitcoin Core 30.2 regtest 2 passed, 0 skips/errors/failures; separate mempool
+  integration 1 passed. Heartbeat gate 49 passed.
+- TypeScript typecheck, Jest 8 suites / 18 tests, offline viewer 6 groups,
+  public-loader 5 groups all succeeded.
+- Reference audit: 500 tick roots, 10 empty-model epoch roots, 10 local
+  commitments, 4 native WAL record digests, 2 synthetic block/journal hash pairs;
+  541 graph vertices and 544 relationships, six file digests, three canonical
+  envelopes and one content-derived address.
+- Actual snapshot campaign: 2/2 positive controls accepted and 23/23 negative
+  cases rejected; zero discrepancies. JUnit SHA-256 and matching declared
+  workflow context were checked.
+- Actual Chrome 159.0.8154.58: desktop render, mobile overflow, graph selection
+  and tamper rejection passed, zero external/mutating requests and zero uncaught
+  browser exceptions.
+- Site artifact 17751291994, browser artifact 17751522352, scientific report
+  17750794787, isolated regtest 17750878028. Local reconstruction of the
+  downloaded exact candidate reproduced site manifest digest
+  `98aafb3fa68093aa0f481d8346f25e10922e6d72ba91759768009976ea8dad76`.
+  The archive itself has SHA-256
+  `f25eb83cc6918a407eb94765e50611e0f01edf2ac26d3a777012c710bad080dc`.
+
+The author subsequently authorized metadata reconciliation to 39.0.0. CMake,
+Python, npm and lock, citation, API/runtime/header/demo/web surfaces now
+agree, with legacy endpoints remaining advisory and the original V12 archive
+verified unchanged. The historical mock genesis record and deliberate
+old-policy mutation fixtures remain unchanged. Eight local metadata regression cases and three frozen hosted archive tests
+passed; the archived site independently reverified using the reconciled checkout.
+The exact reconciliation head is pending fresh hosted qualification; no release, merge, deployment,
+or DNS modifications are implied. The earlier green result is explicitly
+pre-reconciliation evidence, never an asserted result for new bytes.

@@ -25,7 +25,7 @@ RuntimeState RuntimeProtocol::evaluate_and_record(const posture::PostureEvaluati
                                                   const std::string& operator_id,
                                                   const std::string& operator_sig) {
     RuntimeState state;
-    state.version = "38.0.0";
+    state.version = "39.0.0";
     state.active_epoch_id = active_epoch_id_;
 
     // 1. Posture Evaluation
@@ -64,7 +64,7 @@ RuntimeState RuntimeProtocol::evaluate_and_record(const posture::PostureEvaluati
     entry.compartment_label = "core-execution";
     entry.epoch_id = active_epoch_id_;
     entry.epoch_hash = active_epoch_hash_;
-    entry.source_system = "AILEE-Trust-Layer-38.0.0-advisory";
+    entry.source_system = "AILEE-Trust-Layer-39.0.0-advisory";
     entry.posture_regime_id = state.posture.regime_id;
     entry.posture_score = state.posture.risk_score;
     entry.zk_recursion_root = approval_factors.zk_recursion_root.empty()
@@ -100,7 +100,7 @@ RuntimeState RuntimeProtocol::authorize_and_record(
     const std::string& transition_context
 ) {
     RuntimeState state;
-    state.version = "38.0.0";
+    state.version = "39.0.0";
     state.active_epoch_id = active_epoch_id_;
 
     // 1. Authoritative Posture & Interpretation from telemetry

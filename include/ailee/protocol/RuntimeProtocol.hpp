@@ -15,7 +15,7 @@
 namespace ailee::protocol {
 
 struct RuntimeState {
-    std::string version{"38.0.0"};
+    std::string version{"39.0.0"};
     uint64_t active_epoch_id{1};
     posture::PostureResult posture;
     interpretation::InterpretationResult interpretation;
