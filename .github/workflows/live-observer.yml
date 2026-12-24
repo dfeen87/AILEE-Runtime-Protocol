@@ -48,6 +48,13 @@ jobs:
           python3 qualify.py --check
           python3 verify_qualification.py > /tmp/ailee-40d-independent.json
           cmp /tmp/ailee-40d-independent.json independent-replay.json
+      - name: Phase 40E read-only local preview qualification
+        working-directory: live-observer/research/phase40e
+        run: |
+          python3 -m unittest -v test_preview
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node browser-smoke.mjs
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

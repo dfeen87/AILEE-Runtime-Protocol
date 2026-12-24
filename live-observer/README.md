@@ -167,3 +167,26 @@ This is a local qualification, not a cloud rollback or global atomicity
 claim. No cloud deployment, live database change, or interruption of the
 Phase 40A campaign occurs. Details and reproduction are in
 `research/phase40d/README.md`.
+
+
+## Phase 40E: unified local Network Observatory preview
+
+From `live-observer/research/phase40e/`, run:
+
+```sh
+python3 preview.py                 # frozen offline fixture, default
+python3 preview.py --live          # opt-in public source observations
+```
+
+Open http://127.0.0.1:8765/ on the same computer. The model graph is
+independently reconstructed from the pinned Phase 40C inputs at startup.
+Search or filter vertices, select a neighborhood, and inspect directed
+relationships. A separate observation panel shows frozen or explicitly
+requested current verified-shape public journal reports, with source
+failures and capture freshness labeled. The local proxy only reads the
+fixed existing Worker URL, throttles requests, validates HTTPS peer and
+payload, denies redirects or arbitrary routes, and never replaces
+unavailable results with apparently fresh records. It binds only to
+loopback, denies cross-origin browser requests and exposes no writes.
+No changes are made to the Phase 40A deployed collector. See the local
+preview qualification guide in `research/phase40e/README.md`.
