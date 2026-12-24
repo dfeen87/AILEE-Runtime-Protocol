@@ -14,6 +14,31 @@ This change improves alignment between documentation and current implementation 
 
 ---
 
+## v39.1.0 — Governed Observatory Publication
+
+### Added
+- Credential-free promotion verification reconstructs and validates exact same-run
+  evidence, snapshot, regtest context and browser qualification.
+- Opt-in, main-only publication to the isolated Firebase Spark project via
+  short-lived GitHub OIDC identity; no persistent publisher key.
+- Serialized promotion, current-main and freshness checks, exact hosted file
+  verification, identical-snapshot no-op, and verified rollback.
+
+### Changed
+- Reconciled active release metadata, status displays and regression expectations
+  at 39.1.0. The v39.0.0 governance policy, constitution, legacy advisory ledger
+  source identifier and frozen evidence remain unchanged.
+
+### Qualification and scope
+The prior main workflow [51555083000](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/runs/51555083000)
+qualified the snapshot used to seed the isolated hosting target. The exact
+v39.1.0 head requires fresh hosted CI. Credential-bearing automatic publication
+is separately gated and requires a successful main-run deployment before it can
+be reported as qualified. No continuous network feed or production authorization
+is implied. See [governed publication](docs/v39/GOVERNED_OBSERVATORY_PROMOTION.md).
+
+---
+
 ## v39.0.0 — Bitcoin-Anchored Dual-Clock Governance & Authority Continuity
 
 ### Added

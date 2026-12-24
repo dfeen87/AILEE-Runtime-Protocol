@@ -28,7 +28,9 @@ class MetadataCheckTests(unittest.TestCase):
             if other is not None:
                 name, before, after = other
                 file = root / name
-                file.write_text(file.read_text().replace(before, after, 1))
+                original = file.read_text()
+                self.assertIn(before, original, f"Mutation target missing in {name}")
+                file.write_text(original.replace(before, after, 1))
             return subprocess.run(["bash", str(SCRIPT)], cwd=root, text=True,
                                   capture_output=True, check=False)
 
@@ -37,7 +39,7 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_conflicting_runtime_versions_rejected(self):
-        result = self.check_script('state.version = "38.0.0";\nstate.version = "39.0.0";\n')
+        result = self.check_script('state.version = "38.0.0";\nstate.version = "39.1.0";\n')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CONFLICTING", result.stdout)
 
@@ -52,18 +54,18 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertIn("NOT_FOUND_OR_INVALID", result.stdout)
 
     def test_lockfile_root_package_drift_rejected(self):
-        result = self.check_script(other=("package-lock.json", '"version": "39.0.0"', '"version": "38.0.0"'))
+        result = self.check_script(other=("package-lock.json", '"version": "39.1.0"', '"version": "38.0.0"'))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CONFLICTING", result.stdout)
 
     def test_cmake_fallback_drift_rejected(self):
-        result = self.check_script(other=("CMakeLists.txt", 'set(AILEE_PROTOCOL_VERSION "39.0.0")', 'set(AILEE_PROTOCOL_VERSION "38.0.0")'))
+        result = self.check_script(other=("CMakeLists.txt", 'set(AILEE_PROTOCOL_VERSION "39.1.0")', 'set(AILEE_PROTOCOL_VERSION "38.0.0")'))
         self.assertNotEqual(result.returncode, 0)
 
     def test_runtime_header_drift_rejected(self):
-        result = self.check_script(other=("include/ailee/protocol/RuntimeProtocol.hpp", 'version{"39.0.0"}', 'version{"38.0.0"}'))
+        result = self.check_script(other=("include/ailee/protocol/RuntimeProtocol.hpp", 'version{"39.1.0"}', 'version{"38.0.0"}'))
         self.assertNotEqual(result.returncode, 0)
 
     def test_legacy_status_drift_rejected(self):
-        result = self.check_script(other=("api/routers/v37.py", '"version": "39.0.0"', '"version": "38.0.0"'))
+        result = self.check_script(other=("api/routers/v37.py", '"version": "39.1.0"', '"version": "38.0.0"'))
         self.assertNotEqual(result.returncode, 0)

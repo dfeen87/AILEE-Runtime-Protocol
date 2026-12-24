@@ -1,6 +1,17 @@
 # Release Process (Draft)
 
-## Release candidate: 39.0.0
+## Release candidate: 39.1.0
+
+The v39.1.0 candidate adds opt-in, governed publication of verified research
+snapshots using short-lived main-workflow identity, exact hosted file checks
+and rollback protection. It preserves the v39.0.0 policy and historical
+qualification evidence. All three read-only hosted jobs must pass on the
+exact release head. The author retains merge, tag and release authority;
+automatic publishing remains separately gated until authorized, and the first
+actual keyless promotion must be verified before claiming that capability is
+operational. See [governed publication](v39/GOVERNED_OBSERVATORY_PROMOTION.md).
+
+## Historical release candidate: 39.0.0
 
 The v39.0.0 candidate adds dual-clock governed execution, structural trust
 analysis, epoch recovery, isolated regtest and the static Network Observatory.
@@ -26,7 +37,7 @@ Version 39.0.0 represents a major research architecture and stricter authority c
 
 1. Update `CHANGELOG.md` with a summary of changes.
 2. Ensure `docs/BUILD.md` steps pass on supported platforms.
-3. Pass both hosted jobs on the exact release head, including mandatory regtest, scientific qualification, dated snapshot, and actual browser gate. Obtain author approval before merging/tagging.
+3. Pass the normal, heartbeat and read-only promotion hosted jobs on the exact release head, including mandatory regtest, scientific qualification, dated snapshot and actual browser gate. Obtain author approval before merging/tagging. Verify the separately authorized main-only publication job before claiming automated deployment works.
 4. Tag the release:
    ```bash
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
