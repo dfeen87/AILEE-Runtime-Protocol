@@ -4,8 +4,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-  # Conservative daily cadence after merge to the default branch; not a
-  # real-time heartbeat service. No website deployment in this workflow.
+  # Conservative daily cadence; publication is a separate, opt-in gated job.
+  # Not a real-time heartbeat service.
   schedule:
     - cron: '23 6 * * *'
 
@@ -162,6 +162,8 @@ jobs:
 
   heartbeat-ignite:
     needs: build-and-test
+    outputs:
+      snapshot_id: ${{ steps.publication.outputs.snapshot_id }}
     runs-on: ubuntu-22.04
 
     steps:
@@ -375,8 +377,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # This is only a downloadable deployment candidate. No hosting credentials,
-      # pages deploy, Firebase deployment, DNS change or automatic publication.
+      # The artifact itself is only a candidate; the separate promotion jobs
+      # independently qualify it before any optional live deployment.
       - name: Upload static observatory deployment candidate
         uses: actions/upload-artifact@v4
         with:
@@ -384,3 +386,176 @@ jobs:
           path: observatory-site/
           if-no-files-found: error
           retention-days: 14
+
+  verify-observatory-promotion:
+    needs: [build-and-test, heartbeat-ignite]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      site_digest: ${{ steps.verify.outputs.site_digest }}
+    steps:
+      - name: Checkout exact workflow source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download the exact same-run site
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: observatory-site-${{ needs.heartbeat-ignite.outputs.snapshot_id }}
+          path: promotion/site
+      - name: Download the exact same-run snapshot
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: observatory-snapshot-${{ needs.heartbeat-ignite.outputs.snapshot_id }}
+          path: promotion/snapshot
+      - name: Download the exact same-run qualification
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: observatory-qualification-${{ needs.heartbeat-ignite.outputs.snapshot_id }}
+          path: promotion/qualification
+      - name: Download the exact same-run regtest context
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: bitcoin-regtest-qualification-attempt-${{ github.run_attempt }}
+          path: promotion/regtest
+      - name: Download the exact same-run browser report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: observatory-browser-qualification-${{ needs.heartbeat-ignite.outputs.snapshot_id }}
+          path: promotion/browser
+      - name: Rebuild candidate and verify exact workflow coordinates
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/test_observatory_promotion.py
+          digest="$(python3 scripts/observatory_promotion.py verify-bundle \
+            --directory promotion/site --package promotion/snapshot \
+            --qualification promotion/qualification/observatory-qualification.json \
+            --regtest promotion/regtest/regtest-qualification.xml \
+            --context promotion/regtest/regtest-qualification-context.json \
+            --browser promotion/browser/observatory-browser-qualification.json \
+            --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT")"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          echo "site_digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Qualified promotion candidate: $digest (no deployment)"
+
+  publish-observatory:
+    needs: [heartbeat-ignite, verify-observatory-promotion]
+    if: >-
+      ${{ vars.OBSERVATORY_AUTO_PUBLISH == 'true' &&
+          github.repository_id == '1112431576' &&
+          github.repository_owner_id == '158860247' &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    concurrency:
+      group: ailee-observatory-production-promotion
+      cancel-in-progress: false
+    timeout-minutes: 15
+    env:
+      FIREBASE_PROJECT: calintio-ailee-observatory
+      EXPECTED_DIGEST: ${{ needs.verify-observatory-promotion.outputs.site_digest }}
+    steps:
+      - name: Checkout exact verified main source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download verified site from this run only
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: observatory-site-${{ needs.heartbeat-ignite.outputs.snapshot_id }}
+          path: ${{ runner.temp }}/ailee-promotion/site
+      - name: Reject stale main heads and non-monotonic snapshots
+        id: decision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "The qualified commit is no longer main; no promotion."
+            echo "promote=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          candidate="$RUNNER_TEMP/ailee-promotion/site"
+          decision="$(python3 scripts/observatory_promotion.py compare-live --directory "$candidate" --digest "$EXPECTED_DIGEST")"
+          if [[ "$decision" == ALREADY_PUBLISHED ]]; then
+            echo "promote=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$decision" == PROMOTE ]]; then
+            python3 scripts/observatory_promotion.py write-config --directory "$RUNNER_TEMP/ailee-promotion"
+            echo "promote=true" >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
+      - name: Set up Node before cloud authentication
+        if: steps.decision.outputs.promote == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install pinned Firebase CLI without install scripts
+        if: steps.decision.outputs.promote == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/firebase-cli" --no-audit --no-fund --ignore-scripts firebase-tools@14.11.2
+          "$RUNNER_TEMP/firebase-cli/node_modules/.bin/firebase" --version
+      - name: Obtain short-lived keyless identity for isolated observatory project
+        if: steps.decision.outputs.promote == 'true'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          workload_identity_provider: projects/34013425531/locations/global/workloadIdentityPools/ailee-github/providers/ailee-main-ci
+          service_account: observatory-ci-publisher@calintio-ailee-observatory.iam.gserviceaccount.com
+          project_id: calintio-ailee-observatory
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Backup last verified release, promote atomically, verify or roll back
+        if: steps.decision.outputs.promote == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          [[ "$current" == "$GITHUB_SHA" ]] || { echo "Main advanced; no promotion"; exit 0; }
+          script="$GITHUB_WORKSPACE/scripts/observatory_promotion.py"
+          candidate="$RUNNER_TEMP/ailee-promotion/site"
+          decision="$(python3 "$script" compare-live --directory "$candidate" --digest "$EXPECTED_DIGEST")"
+          if [[ "$decision" == ALREADY_PUBLISHED ]]; then exit 0; fi
+          [[ "$decision" == PROMOTE ]]
+          old_digest="$(python3 "$script" live-digest)"
+          [[ "$old_digest" =~ ^[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP/ailee-promotion"
+          cli="$RUNNER_TEMP/firebase-cli/node_modules/.bin/firebase"
+          "$cli" hosting:clone "$FIREBASE_PROJECT:live" "$FIREBASE_PROJECT:rollback" --project "$FIREBASE_PROJECT" --non-interactive
+          [[ "$(python3 "$script" live-digest)" == "$old_digest" ]]
+          # Deploy only this dedicated target. Never deploy the original Calintio project.
+          if "$cli" deploy --only hosting:ailee-observatory --project "$FIREBASE_PROJECT" --non-interactive; then
+            for attempt in 1 2 3 4 5; do
+              if python3 "$script" verify-live --directory "$candidate" --digest "$EXPECTED_DIGEST"; then
+                echo "Published verified snapshot $EXPECTED_DIGEST"
+                exit 0
+              fi
+              sleep 5
+            done
+          fi
+          echo "::error::Promotion or live-byte verification failed; restoring previous qualified release"
+          "$cli" hosting:clone "$FIREBASE_PROJECT:rollback" "$FIREBASE_PROJECT:live" --project "$FIREBASE_PROJECT" --non-interactive
+          for attempt in 1 2 3 4 5; do
+            if [[ "$(python3 "$script" live-digest || true)" == "$old_digest" ]]; then
+              echo "Previous qualified release restored: $old_digest"
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "::error::Rollback verification failed; manual intervention required"
+          exit 1
