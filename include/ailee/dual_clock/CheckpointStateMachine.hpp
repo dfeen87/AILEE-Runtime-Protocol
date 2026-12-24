@@ -35,14 +35,6 @@ public:
         const ExternalBlockObservation& observation
     );
 
-    // Verifies actual on-chain anchor inclusion evidence bound to `local_anchor_commitment`
-    // and promotes to CONFIRMATION_QUALIFIED (on_chain_settled = true) ONLY when depth >= required_confirmations.
-    bool confirm_settlement_inclusion(
-        const std::string& checkpoint_id,
-        const ExternalBlockObservation& observation,
-        const AnchorSettlementEvidence& evidence
-    );
-
     // Updates confirmation depths across active checkpoints against the current active chain.
     // Transitions checkpoints whose observed_block_hash is no longer in active_chain to ORPHANED.
     std::vector<std::string> reconcile_against_active_chain(
@@ -72,6 +64,15 @@ public:
     static bool load_from_file(const std::string& path, CheckpointStateMachine& out, std::string* err = nullptr);
 
 private:
+    friend class DualClockRuntime;
+
+    // Internal transition: only the configured observer may supply validated evidence.
+    bool confirm_settlement_inclusion(
+        const std::string& checkpoint_id,
+        const ExternalBlockObservation& observation,
+        const AnchorSettlementEvidence& evidence
+    );
+
     uint64_t required_confirmations_{6};
     uint64_t next_seq_{0};
     uint64_t next_rollback_seq_{0};

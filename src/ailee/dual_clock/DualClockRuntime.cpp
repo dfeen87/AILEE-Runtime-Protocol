@@ -110,6 +110,10 @@ ValidationStatus DualClockRuntime::ingest_direct_observation(
     uint64_t source_seq,
     const ExternalBlockObservation& obs
 ) {
+    // Replay inputs are synthetic; never allow caller-supplied headers into a live observation journal.
+    if (config_.mode != OperatingMode::SIMULATED) {
+        return ValidationStatus::PENDING_RECONCILIATION;
+    }
     const uint64_t fast_tick = orchestrator_.get_tick_index();
     const auto status = journal_.ingest_direct_observation(source, source_seq, fast_tick, obs);
     if (status == ValidationStatus::CONTRADICTORY) {
@@ -140,15 +144,33 @@ void DualClockRuntime::attach_locally_committed_to_tip(const ExternalBlockObserv
         return;
     }
     for (const auto& cp : checkpoints_.checkpoints()) {
-        if (cp.state == CheckpointState::LOCALLY_COMMITTED) {
+        if (cp.state != CheckpointState::LOCALLY_COMMITTED &&
+            (cp.state != CheckpointState::EXTERNALLY_OBSERVED || cp.anchor_inclusion_verified)) {
+            continue;
+        }
+        // Previously observed blocks may contain the anchor after restart;
+        // the current tip may also carry a commitment mined after initial observation.
+        auto verify_block = [&](uint64_t height, const std::string& expected_hash) {
             std::string found_txid;
-            if (observer_ && observer_->verify_commitment_in_block(tip.block_hash, cp.local_anchor_commitment, found_txid)) {
-                AnchorSettlementEvidence ev{found_txid, cp.local_anchor_commitment, tip.block_hash, true};
-                (void)checkpoints_.confirm_settlement_inclusion(cp.checkpoint_id, tip, ev);
-            } else {
-                // Header observation only: never promotes on_chain_settled without verified anchor inclusion.
-                (void)checkpoints_.observe_external(cp.checkpoint_id, tip);
+            ExternalBlockObservation verified_block;
+            if (!observer_ ||
+                !observer_->get_block_by_height(height, verified_block) ||
+                !verified_block.connected || verified_block.chain_name != expected_chain_name() ||
+                normalize_hex_64(verified_block.block_hash) != normalize_hex_64(expected_hash) ||
+                !observer_->verify_commitment_in_block(verified_block.block_hash, cp.local_anchor_commitment, found_txid)) {
+                return false;
             }
+            AnchorSettlementEvidence ev{found_txid, cp.local_anchor_commitment, verified_block.block_hash, true};
+            return checkpoints_.confirm_settlement_inclusion(cp.checkpoint_id, verified_block, ev);
+        };
+        bool verified = false;
+        if (cp.state == CheckpointState::EXTERNALLY_OBSERVED && cp.observed_block_hash != tip.block_hash) {
+            verified = verify_block(cp.observed_height, cp.observed_block_hash);
+        }
+        if (!verified) verified = verify_block(tip.height, tip.block_hash);
+        if (!verified && cp.state == CheckpointState::LOCALLY_COMMITTED) {
+            // Header observation alone cannot settle.
+            (void)checkpoints_.observe_external(cp.checkpoint_id, tip);
         }
     }
 }
@@ -179,11 +201,22 @@ bool DualClockRuntime::confirm_anchor_settlement(
         if (err) *err = "Settlement block not present on connected active chain";
         return false;
     }
-    ExternalBlockObservation obs = *matched_blk;
-    if (journal_.best_tip().has_value() && journal_.best_tip()->height >= obs.height) {
-        obs.confirmations = (journal_.best_tip()->height - obs.height) + 1;
+    // Caller evidence is only a lookup hint. Re-read the selected observer's
+    // active chain and check the actual transaction output, not a supplied bool.
+    ExternalBlockObservation obs;
+    std::string verified_txid;
+    const auto cp = checkpoints_.get_checkpoint(checkpoint_id);
+    if (!cp || !observer_ ||
+        !observer_->get_block_by_height(matched_blk->height, obs, err) ||
+        !obs.connected || obs.chain_name != expected_chain_name() || normalize_hex_64(obs.block_hash) != target_block ||
+        !observer_->verify_commitment_in_block(target_block, cp->local_anchor_commitment, verified_txid, err) ||
+        normalize_hex_64(verified_txid) != normalize_hex_64(evidence.anchor_txid) ||
+        normalize_hex_64(evidence.commitment_hash) != normalize_hex_64(cp->local_anchor_commitment)) {
+        if (err) *err = "Anchor not independently verified by configured chain observer";
+        return false;
     }
-    if (!checkpoints_.confirm_settlement_inclusion(checkpoint_id, obs, evidence)) {
+    AnchorSettlementEvidence verified{verified_txid, cp->local_anchor_commitment, obs.block_hash, true};
+    if (!checkpoints_.confirm_settlement_inclusion(checkpoint_id, obs, verified)) {
         if (err) *err = "Settlement evidence commitment/state check failed";
         return false;
     }

@@ -20,14 +20,16 @@ from api.routers.v39_governance import (
     reset_governance_state,
 )
 
-client = TestClient(app)
+RESEARCH_TOKEN = "test-only-v39-isolated-research-token"
+client = TestClient(app, headers={"X-AILEE-Research-Token": RESEARCH_TOKEN})
 
 VALID_ROOT = "0x123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
 PAYLOAD_DIGEST = "0x" + ("ab" * 32)
 
 
 @pytest.fixture(autouse=True)
-def _reset_v39_gov():
+def _reset_v39_gov(monkeypatch):
+    monkeypatch.setenv("AILEE_V39_RESEARCH_TOKEN", RESEARCH_TOKEN)
     reset_governance_state()
     yield
     reset_governance_state()
@@ -184,8 +186,10 @@ def test_valid_context_bound_authorization_succeeds():
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["approved"] is True
-    assert body["qualified_authorization"] is True
-    assert body["advisory_only"] is False
+    assert body["qualified_authorization"] is False
+    assert body["advisory_only"] is True
+    assert body["model_authorization_passed"] is True
+    assert body["durable_authority"] is False
     assert body["capability_supported"] is True
     assert body["distinct_verified_signers"] == 3
 

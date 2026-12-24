@@ -21,11 +21,13 @@ from api.routers.v39_governance import get_governance_state, reset_governance_st
 from scripts.verify_heartbeat_log import HeartbeatVerificationError, verify_heartbeat_log_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-client = TestClient(app)
+RESEARCH_TOKEN = "test-only-v39-isolated-research-token"
+client = TestClient(app, headers={"X-AILEE-Research-Token": RESEARCH_TOKEN})
 
 
 @pytest.fixture(autouse=True)
-def _reset_state(tmp_path):
+def _reset_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("AILEE_V39_RESEARCH_TOKEN", RESEARCH_TOKEN)
     reset_governance_state()
     reset_epoch_store(str(tmp_path / "mut_wal"))
     yield

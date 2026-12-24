@@ -258,5 +258,42 @@ def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
         assert d5["checkpoints"][0]["state"] == "EXTERNALLY_OBSERVED"
         assert d5["checkpoints"][0]["observed_height"] == 7
         assert d5["checkpoints"][0]["on_chain_settled"] is False
+
+        # Step 6: isolated regtest fixture (not the runtime) creates a test
+        # transaction with the exact OP_RETURN PUSH32 commitment. Mature only
+        # synthetic coinbase outputs; no real wallet or mainnet transaction.
+        _btc_cli(datadir, rpc_port, "-rpcwallet=miner", "generatetoaddress", "101", alt_addr)
+        target = d5["checkpoints"][0]["local_anchor_commitment"].removeprefix("0x")
+        def mine_test_commitment(data: str) -> str:
+            raw = _btc_cli(datadir, rpc_port, "-rpcwallet=miner", "createrawtransaction",
+                           "[]", json.dumps({"data": data}))
+            funded = json.loads(_btc_cli(datadir, rpc_port, "-rpcwallet=miner", "fundrawtransaction", raw))
+            signed = json.loads(_btc_cli(datadir, rpc_port, "-rpcwallet=miner", "signrawtransactionwithwallet", funded["hex"]))
+            assert signed["complete"]
+            txid = _btc_cli(datadir, rpc_port, "-rpcwallet=miner", "sendrawtransaction", signed["hex"])
+            _btc_cli(datadir, rpc_port, "-rpcwallet=miner", "generatetoaddress", "1", alt_addr)
+            return txid
+        def observe():
+            result = _run_cli([
+                "--mode", "REGTEST_OBSERVATION", "--rpc-url", rpc_url,
+                "--cookie-file", str(cookie_file), "--fast-ticks", "0",
+                "--required-confs", "3", "--state-dir", str(state_dir),
+            ], timeout=60)
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)["checkpoints"][0]
+
+        # Substring is not the exact canonical commitment.
+        mine_test_commitment("ff" + target)
+        assert not observe()["anchor_inclusion_verified"]
+        anchor_tx = mine_test_commitment(target)
+        included = observe()
+        assert included["anchor_inclusion_verified"]
+        assert included["settlement_txid"] == anchor_tx
+        assert not included["on_chain_settled"]
+        _btc_cli(datadir, rpc_port, "-rpcwallet=miner", "generatetoaddress", "2", alt_addr)
+        qualified = observe()
+        assert qualified["anchor_inclusion_verified"]
+        assert qualified["on_chain_settled"]
+        assert qualified["state"] == "CONFIRMATION_QUALIFIED"
     finally:
         stop_bitcoind(bitcoind_proc)

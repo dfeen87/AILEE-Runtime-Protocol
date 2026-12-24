@@ -63,6 +63,14 @@ TEST(DualClockTest, EnforcesExplicitModeSeparationAndReadOnlyBoundaries) {
     // Legacy BitcoinRPCClient also enforces readOnlyMode when requested
     ailee::BitcoinRPCClient legacy_client("u", "p", "http://127.0.0.1:8332", true, true);
     EXPECT_FALSE(legacy_client.broadcastCheckpoint("deadbeef"));
+
+    // Direct replay inputs must not populate an externally observed chain.
+    auto native_observer = std::make_shared<BitcoinCoreRpcObserver>(rpc_cfg);
+    DualClockRuntime read_only_runtime(mainnet_cfg, native_observer);
+    auto synthetic = sim_obs->mine_next_block();
+    EXPECT_EQ(read_only_runtime.ingest_direct_observation(ObservationSource::REPLAY_INPUT, 1, synthetic),
+              ValidationStatus::PENDING_RECONCILIATION);
+    EXPECT_FALSE(read_only_runtime.journal().best_tip().has_value());
 }
 
 TEST(DualClockTest, FastClockRunsContinuouslyWithoutSettlementAndDistinguishesLocalCommitment) {
@@ -162,6 +170,12 @@ TEST(DualClockTest, ZmqMissingSequenceDuplicatesDelayedAndRpcReconciliation) {
     ev.commitment_hash = empty_blocks_cp->local_anchor_commitment;
     ev.block_hash = b3.block_hash;
     ev.inclusion_verified = true;
+    EXPECT_FALSE(runtime.confirm_anchor_settlement(cps[0].checkpoint_id, ev, &err));
+    EXPECT_FALSE(runtime.checkpoints().get_checkpoint(cps[0].checkpoint_id)->on_chain_settled);
+    ASSERT_TRUE(sim->record_commitment_in_block(b3.block_hash, ev.commitment_hash, ev.anchor_txid));
+    auto wrong_tx = ev;
+    wrong_tx.anchor_txid = sha256_hex("not-the-observed-tx");
+    EXPECT_FALSE(runtime.confirm_anchor_settlement(cps[0].checkpoint_id, wrong_tx, &err));
     ASSERT_TRUE(runtime.confirm_anchor_settlement(cps[0].checkpoint_id, ev, &err));
 
     auto qualified_cp = runtime.checkpoints().get_checkpoint(cps[0].checkpoint_id);
@@ -170,6 +184,19 @@ TEST(DualClockTest, ZmqMissingSequenceDuplicatesDelayedAndRpcReconciliation) {
     EXPECT_TRUE(qualified_cp->on_chain_settled);
     EXPECT_TRUE(qualified_cp->anchor_inclusion_verified);
     EXPECT_GE(qualified_cp->observed_confirmations, 3u);
+
+    // Disk state cannot reassert settlement without a fresh observer check.
+    auto state_dir = temp_dc_dir("settlement_recheck");
+    ASSERT_TRUE(runtime.save_snapshot(state_dir.string(), &err));
+    DualClockRuntime restored(cfg, sim);
+    ASSERT_TRUE(restored.load_snapshot(state_dir.string(), &err));
+    auto restored_cp = restored.checkpoints().get_checkpoint(cps[0].checkpoint_id);
+    ASSERT_TRUE(restored_cp.has_value());
+    EXPECT_FALSE(restored_cp->anchor_inclusion_verified);
+    EXPECT_FALSE(restored_cp->on_chain_settled);
+    ASSERT_TRUE(restored.confirm_anchor_settlement(cps[0].checkpoint_id, ev, &err));
+    EXPECT_TRUE(restored.checkpoints().get_checkpoint(cps[0].checkpoint_id)->on_chain_settled);
+    std::filesystem::remove_all(state_dir);
 }
 
 TEST(DualClockTest, ReorgOrphansAffectedCheckpointsAndSupportsRollbackReconciliation) {
@@ -188,7 +215,7 @@ TEST(DualClockTest, ReorgOrphansAffectedCheckpointsAndSupportsRollbackReconcilia
     ASSERT_TRUE(runtime.reconcile_with_external_clock(&err)); // observed at height 3
 
     const auto cp0 = runtime.checkpoints().checkpoints()[0];
-    ASSERT_TRUE(sim->record_commitment_in_block(b3.block_hash, cp0.local_anchor_commitment));
+    ASSERT_TRUE(sim->record_commitment_in_block(b3.block_hash, cp0.local_anchor_commitment, sha256_hex("reorg-anchor-tx")));
     AnchorSettlementEvidence ev{sha256_hex("reorg-anchor-tx"), cp0.local_anchor_commitment, b3.block_hash, true};
     ASSERT_TRUE(runtime.confirm_anchor_settlement(cp0.checkpoint_id, ev, &err));
 

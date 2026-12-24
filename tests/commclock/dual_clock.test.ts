@@ -34,7 +34,7 @@ describe('Phase 39B Dual-Clock TypeScript Mirror', () => {
     expect(cp.state).toBe(DualClockCheckpointState.EXTERNALLY_OBSERVED);
     expect(cp.onChainSettled).toBe(false);
 
-    // Attach verified anchor inclusion proof -> now transitions to CONFIRMATION_QUALIFIED + onChainSettled=true
+    // A caller assertion is not a verified proof; mirror cannot settle.
     expect(
       coord.confirmAnchorSettlement('cp-1', {
         anchorTxid: hash('f1'),
@@ -42,10 +42,12 @@ describe('Phase 39B Dual-Clock TypeScript Mirror', () => {
         blockHash: hash('2'),
         inclusionVerified: true,
       })
-    ).toBe(true);
+    ).toBe(false);
     cp = coord.getCheckpoint('cp-1')!;
-    expect(cp.state).toBe(DualClockCheckpointState.CONFIRMATION_QUALIFIED);
-    expect(cp.onChainSettled).toBe(true);
+    expect(cp.state).toBe(DualClockCheckpointState.EXTERNALLY_OBSERVED);
+    expect(cp.onChainSettled).toBe(false);
+    expect(cp.advisoryOnly).toBe(true);
+    expect(cp.observationVerified).toBe(false);
 
     // Reorg replacing blocks 1..2 -> ORPHANED and clears onChainSettled
     const orphaned = coord.reconcileExternalBranch([

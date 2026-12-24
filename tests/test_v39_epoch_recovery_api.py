@@ -19,13 +19,15 @@ from api.routers.v39_governance import (
     reset_governance_state,
 )
 
-client = TestClient(app)
+RESEARCH_TOKEN = "test-only-v39-isolated-research-token"
+client = TestClient(app, headers={"X-AILEE-Research-Token": RESEARCH_TOKEN})
 
 PAYLOAD = "0x" + ("cd" * 32)
 
 
 @pytest.fixture(autouse=True)
-def _reset_all(tmp_path):
+def _reset_all(tmp_path, monkeypatch):
+    monkeypatch.setenv("AILEE_V39_RESEARCH_TOKEN", RESEARCH_TOKEN)
     reset_governance_state()
     reset_epoch_store(str(tmp_path / "epoch_wal"))
     yield
@@ -334,3 +336,71 @@ def test_phase39i_non_poisoning_unbound_params_and_wal_atomicity():
     )
     assert r_wal_ok.json()["accepted"] is True
     assert len(st.accepted_entries) == entries_before + 1
+
+
+@pytest.mark.parametrize("case", ["network", "version", "key_network", "future_key", "expired_key", "operation", "algorithm"])
+def test_recovery_rejects_ineligible_signed_context(case):
+    signers = _register_signers()
+    gov = get_governance_state()
+    st = get_epoch_store()
+    # Use epoch 2 so an expired key can be exercised distinctly from an unbounded key.
+    st.active_epoch_id = 2
+    st.highest_epoch_id = 2
+    gov.active_epoch = 2
+    from copy import deepcopy
+    st.epochs[2] = deepcopy(st.epochs[1])
+    st.epochs[2].epoch_id = 2
+    env = _env("GOVERNED_EPOCH_RECOVERY", 2, "recovery-context-test",
+        canonical_transition_payload_digest("GOVERNED_EPOCH_RECOVERY", "governed-recovery-local-only", PAYLOAD, 100, 3))
+    k = gov.keys["k-rec1"]
+    if case == "network":
+        env.runtime_network_id = "untrusted-network"
+    elif case == "version":
+        env.policy_version = "wrong-version"
+    elif case == "key_network":
+        k.allowed_network_id = "untrusted-network"
+    elif case == "future_key":
+        k.valid_from_epoch = 3
+    elif case == "expired_key":
+        k.valid_until_epoch = 1
+    elif case == "operation":
+        k.allowed_operations = {"ANCHOR_STATE"}
+    approvals = [_sign(signers["rec1"], env), _sign(signers["rec2"], env)]
+    if case == "algorithm":
+        approvals[0]["algorithm"] = "SECP256K1_ECDSA_SHA256"
+    response = client.post("/v39/epoch/recover", json={
+        "telemetry": _telemetry(), "envelope": env.model_dump(),
+        "base_payload_digest": PAYLOAD, "recovery_approvals": approvals,
+        "recovered_epoch_duration_ticks": 100,
+    })
+    assert response.status_code == 200, response.text
+    assert not response.json()["accepted"]
+    assert st.active_epoch_id == 2
+    assert not st.consumed_nonces
+
+
+def test_research_mutations_disabled_and_untrusted_clock_rejected(monkeypatch):
+    visitor = TestClient(app)
+    assert visitor.post("/v39/epoch/tick/100000").status_code == 403
+    assert visitor.post("/v39/governance/seal-bootstrap").status_code == 403
+    _, pub = _gen_ed()
+    registration = {
+        "key_id": "rogue-key", "signer_id": "rogue-signer", "role": "OPERATOR",
+        "algorithm": "ED25519", "public_key_hex": pub, "allowed_network_id": "ailee-v39-sim"
+    }
+    assert visitor.post("/v39/governance/keys/register", json=registration).status_code == 403
+    assert "rogue-key" not in get_governance_state().keys
+    assert not get_governance_state().bootstrap_sealed
+    assert get_epoch_store().current_tick == 1
+    monkeypatch.delenv("AILEE_V39_RESEARCH_TOKEN")
+    assert client.post("/v39/epoch/tick/100000").status_code == 503
+    assert client.post("/v39/governance/keys/register", json=registration).status_code == 503
+    assert get_epoch_store().current_tick == 1
+    assert client.get("/v39/epoch/state").json()["durable_authority"] is False
+
+
+def test_research_clock_updates_both_views_and_is_advisory():
+    response = client.post("/v39/epoch/tick/10")
+    assert response.status_code == 200
+    assert response.json()["advisory_only"] is True
+    assert get_epoch_store().current_tick == get_governance_state().current_tick == 10

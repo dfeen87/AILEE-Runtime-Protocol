@@ -6,7 +6,8 @@ Enforces:
 - Signed binding of transition parameters (`transition_context`, duration, target_epoch, base_payload_digest).
 - Authenticated revocation (403 on unsigned / unauthorized /revoke).
 - Non-poisoning rejection evidence isolation (unauthenticated failures cannot block valid envelopes).
-- Atomic WAL append + fsync before committing state or replay nonces, plus deterministic disk recovery.
+- Optional experimental WAL append + fsync before modeled transitions; no cold-start recovery.
+- All HTTP mutations require explicit operator research access; no durable authority is issued.
 """
 
 from __future__ import annotations
@@ -18,12 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.routers.v37 import PostureEvaluationRequest, evaluate_posture
 from api.routers.v39_governance import (
     AuthorizationEnvelopeModel,
+    RESEARCH_BOUNDARY,
+    require_v39_research_access,
+    _clean_token,
     KeyRoleEnum,
     SignedApprovalModel,
     canonical_revocation_payload_digest,
@@ -288,6 +292,8 @@ async def get_epoch_state():
     ep = st.epochs[st.active_epoch_id]
     return {
         "active_epoch_id": st.active_epoch_id,
+        **RESEARCH_BOUNDARY,
+        "durability_mode": "WAL_EXPERIMENT_NO_RESTART" if st.journal_dir else "VOLATILE",
         "epoch_status": ep.status,
         "policy_digest": ep.policy_digest,
         "min_recovery_quorum": get_governance_state().min_recovery_quorum,
@@ -301,13 +307,44 @@ async def get_epoch_state():
     }
 
 
-@router.post("/tick/{tick}")
+@router.post("/tick/{tick}", dependencies=[Depends(require_v39_research_access)])
 async def set_tick(tick: int):
     st = get_epoch_store()
+    if tick < 0 or tick > (1 << 64) - 1:
+        raise HTTPException(status_code=422, detail="Simulation tick outside uint64 domain")
     if tick > st.current_tick:
         st.current_tick = tick
+    get_governance_state().current_tick = st.current_tick
     st.sync_expiry()
-    return {"current_tick": st.current_tick, "epoch_status": st.epochs[st.active_epoch_id].status}
+    return {"current_tick": st.current_tick, "epoch_status": st.epochs[st.active_epoch_id].status, **RESEARCH_BOUNDARY}
+
+
+def _envelope_context_error(env: AuthorizationEnvelopeModel) -> Optional[str]:
+    st = get_epoch_store()
+    gov = get_governance_state()
+    if not all(_clean_token(t) for t in (
+        env.principal_id, env.operation, env.runtime_network_id, env.policy_version, env.replay_nonce
+    )):
+        return "Malformed envelope token"
+    if env.key_epoch != st.active_epoch_id:
+        return "Envelope epoch mismatch"
+    if env.policy_version != gov.policy_version or env.policy_digest.lower() != gov.policy_digest().lower():
+        return "Policy digest/version mismatch"
+    if env.runtime_network_id != gov.runtime_network_id:
+        return "Network mismatch"
+    if env.expiry_tick < st.current_tick:
+        return "Envelope expired"
+    return None
+
+
+def _key_context_eligible(k, app, env: AuthorizationEnvelopeModel) -> bool:
+    return bool(
+        k and k.signer_id == app.signer_id and k.algorithm == app.algorithm
+        and k.allowed_network_id == env.runtime_network_id
+        and k.valid_from_epoch <= env.key_epoch
+        and (k.valid_until_epoch == 0 or env.key_epoch <= k.valid_until_epoch)
+        and (not k.allowed_operations or env.operation in k.allowed_operations)
+    )
 
 
 async def _verify_standard_approvals(
@@ -321,14 +358,9 @@ async def _verify_standard_approvals(
     pol_dig = gov.policy_digest()
     env_dig = compute_envelope_digest(env)
 
-    if env.key_epoch != st.active_epoch_id:
-        return f"Envelope epoch {env.key_epoch} != active epoch {st.active_epoch_id}", 0
-    if env.policy_digest.lower() != pol_dig.lower() or env.policy_version != gov.policy_version:
-        return "Policy digest mismatch", 0
-    if env.runtime_network_id != gov.runtime_network_id:
-        return "Network mismatch", 0
-    if env.expiry_tick < st.current_tick:
-        return "Envelope expired", 0
+    context_error = _envelope_context_error(env)
+    if context_error:
+        return context_error, 0
     if gov.require_pq:
         return "UNSUPPORTED_CAPABILITY: PQ backend unavailable", 0
     if gov.require_verified_zk_proof:
@@ -350,15 +382,9 @@ async def _verify_standard_approvals(
         if app.bound_envelope_digest.lower() != env_dig.lower() or app.key_id in st.revoked_keys:
             continue
         k = gov.keys.get(app.key_id)
-        if not k or k.revoked or k.signer_id != app.signer_id or k.allowed_network_id != env.runtime_network_id:
+        if not _key_context_eligible(k, app, env) or k.revoked:
             continue
         if not allow_recovery_role and k.role == KeyRoleEnum.RECOVERY_AUTHORITY:
-            continue
-        if env.key_epoch < k.valid_from_epoch or (k.valid_until_epoch != 0 and env.key_epoch > k.valid_until_epoch):
-            continue
-        if k.allowed_operations and env.operation not in k.allowed_operations:
-            continue
-        if k.algorithm != app.algorithm:
             continue
         verified, cap_ok, _ = verify_signature_backend(k.algorithm, k.public_key_hex, msg, app.signature_hex)
         if not cap_ok:
@@ -376,7 +402,7 @@ async def _verify_standard_approvals(
     return None, len(distinct)
 
 
-@router.post("/execute")
+@router.post("/execute", dependencies=[Depends(require_v39_research_access)])
 async def execute_in_epoch(req: EpochTransitionRequest):
     st = get_epoch_store()
     gov = get_governance_state()
@@ -393,6 +419,7 @@ async def execute_in_epoch(req: EpochTransitionRequest):
         ev = st.record_rejection(env_dig, env.operation, pol_dig, reason, tombstone)
         return {
             "accepted": False,
+            **RESEARCH_BOUNDARY,
             "durable_write_failed": wal_err,
             "active_epoch_id": st.active_epoch_id,
             "rejection_reason": reason,
@@ -439,7 +466,8 @@ async def execute_in_epoch(req: EpochTransitionRequest):
         "envelope_digest": env_dig,
         "transition_context": req.transition_context,
         "distinct_verified_signers": signer_count,
-        "qualified_authorization": True,
+        "model_authorization_passed": True,
+        **RESEARCH_BOUNDARY,
     }
     entry["entry_id"] = "alcoa-" + _sha256_prefixed(json.dumps(entry, sort_keys=True, separators=(",", ":")))[:34]
 
@@ -459,13 +487,14 @@ async def execute_in_epoch(req: EpochTransitionRequest):
 
     return {
         "accepted": True,
+        **RESEARCH_BOUNDARY,
         "active_epoch_id": st.active_epoch_id,
         "entry": entry,
         "state_root": st.state_root(),
     }
 
 
-@router.post("/renew")
+@router.post("/renew", dependencies=[Depends(require_v39_research_access)])
 async def renew_epoch(req: EpochTransitionRequest):
     st = get_epoch_store()
     gov = get_governance_state()
@@ -479,6 +508,7 @@ async def renew_epoch(req: EpochTransitionRequest):
         ev = st.record_rejection(env_dig, env.operation, pol_dig, reason, False)
         return {
             "accepted": False,
+            **RESEARCH_BOUNDARY,
             "durable_write_failed": wal_err,
             "active_epoch_id": st.active_epoch_id,
             "rejection_reason": reason,
@@ -517,7 +547,8 @@ async def renew_epoch(req: EpochTransitionRequest):
         "envelope_digest": env_dig,
         "transition_context": "governed-epoch-renewal",
         "distinct_verified_signers": signer_count,
-        "qualified_authorization": True,
+        "model_authorization_passed": True,
+        **RESEARCH_BOUNDARY,
     }
     entry["entry_id"] = "alcoa-" + _sha256_prefixed(json.dumps(entry, sort_keys=True, separators=(",", ":")))[:34]
 
@@ -560,6 +591,7 @@ async def renew_epoch(req: EpochTransitionRequest):
 
     return {
         "accepted": True,
+        **RESEARCH_BOUNDARY,
         "old_epoch_id": old_id,
         "active_epoch_id": new_id,
         "entry": entry,
@@ -567,7 +599,7 @@ async def renew_epoch(req: EpochTransitionRequest):
     }
 
 
-@router.post("/revoke")
+@router.post("/revoke", dependencies=[Depends(require_v39_research_access)])
 async def revoke_authority(req: RevokeAuthorityRequest):
     st = get_epoch_store()
     gov = get_governance_state()
@@ -610,10 +642,10 @@ async def revoke_authority(req: RevokeAuthorityRequest):
         st.epochs[req.epoch_id].revoked_tick = st.current_tick
         st.epochs[req.epoch_id].status_reason = req.reason
 
-    return {"revoked": True, "revoked_keys": sorted(st.revoked_keys), "revoked_epochs": sorted(st.revoked_epochs)}
+    return {"revoked": True, **RESEARCH_BOUNDARY, "revoked_keys": sorted(st.revoked_keys), "revoked_epochs": sorted(st.revoked_epochs)}
 
 
-@router.post("/recover")
+@router.post("/recover", dependencies=[Depends(require_v39_research_access)])
 async def recover_governed(req: GovernedRecoveryRequest):
     st = get_epoch_store()
     gov = get_governance_state()
@@ -627,6 +659,7 @@ async def recover_governed(req: GovernedRecoveryRequest):
         ev = st.record_rejection(env_dig, env.operation, pol_dig, reason, tombstone)
         return {
             "accepted": False,
+            **RESEARCH_BOUNDARY,
             "durable_write_failed": wal_err,
             "local_recovery_valid": False,
             "bitcoin_consensus_restored": False,
@@ -656,8 +689,9 @@ async def recover_governed(req: GovernedRecoveryRequest):
     if env.payload_digest.lower() != expected_bound.lower():
         return reject("Recovery envelope payload_digest does not bind recovered duration and target epoch")
 
-    if env.key_epoch != st.active_epoch_id or env.policy_digest.lower() != pol_dig.lower() or env.expiry_tick < st.current_tick:
-        return reject("Recovery context/epoch/policy/expiry invalid")
+    context_error = _envelope_context_error(env)
+    if context_error:
+        return reject(context_error)
     nonce_key = (env.runtime_network_id, env.key_epoch, env.principal_id, env.replay_nonce)
     if nonce_key in gov.seen_nonces or nonce_key in st.consumed_nonces:
         return reject("Replayed recovery nonce")
@@ -676,7 +710,7 @@ async def recover_governed(req: GovernedRecoveryRequest):
         if app.bound_envelope_digest.lower() != env_dig.lower():
             continue
         k = gov.keys.get(app.key_id)
-        if not k or k.role != KeyRoleEnum.RECOVERY_AUTHORITY or k.signer_id != app.signer_id:
+        if not _key_context_eligible(k, app, env) or k.role != KeyRoleEnum.RECOVERY_AUTHORITY:
             continue
         if app.key_id in st.revoked_keys or k.revoked:
             ok_rev, _, _ = verify_signature_backend(k.algorithm, k.public_key_hex, msg, app.signature_hex)
@@ -717,7 +751,8 @@ async def recover_governed(req: GovernedRecoveryRequest):
         "envelope_digest": env_dig,
         "transition_context": "governed-recovery-local-only",
         "distinct_verified_signers": len(verified_rec),
-        "qualified_authorization": True,
+        "model_authorization_passed": True,
+        **RESEARCH_BOUNDARY,
     }
     entry["entry_id"] = "alcoa-" + _sha256_prefixed(json.dumps(entry, sort_keys=True, separators=(",", ":")))[:34]
 
@@ -743,6 +778,7 @@ async def recover_governed(req: GovernedRecoveryRequest):
 
     return {
         "accepted": True,
+        **RESEARCH_BOUNDARY,
         "local_recovery_valid": True,
         "bitcoin_consensus_restored": False,
         "active_epoch_id": new_id,

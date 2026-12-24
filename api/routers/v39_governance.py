@@ -10,6 +10,8 @@ and authoritative telemetry posture binding.
 from __future__ import annotations
 
 import hashlib
+import hmac
+import os
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -18,12 +20,26 @@ from typing import Dict, List, Optional, Set, Tuple
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.routers.v37 import PostureEvaluationRequest, evaluate_posture
 
 router = APIRouter(prefix="/v39/governance", tags=["v39-governance"])
+
+def require_v39_research_access(
+    token: Optional[str] = Header(default=None, alias="X-AILEE-Research-Token"),
+) -> None:
+    """Default off: operator-controlled isolated experiment, not production authority."""
+    configured = os.environ.get("AILEE_V39_RESEARCH_TOKEN", "")
+    if len(configured) < 32:
+        raise HTTPException(status_code=503, detail="V39 research mutation API disabled")
+    if token is None or not hmac.compare_digest(token.encode("utf-8"), configured.encode("utf-8")):
+        raise HTTPException(status_code=403, detail="Authorized research session required")
+
+
+RESEARCH_BOUNDARY = {"advisory_only": True, "qualified_authorization": False, "durable_authority": False}
+
 
 HEX_64_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
@@ -267,9 +283,12 @@ class GovernedKeyEnrollRequest(BaseModel):
 
 
 class ContextBoundAuthorizeResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     approved: bool
     qualified_authorization: bool
-    advisory_only: bool = False
+    advisory_only: bool = True
+    durable_authority: bool = False
+    model_authorization_passed: bool = False
     capability_supported: bool
     caller_proof_assertion_ignored: bool = True
     proof_verified: bool = False
@@ -285,6 +304,7 @@ class ContextBoundAuthorizeResponse(BaseModel):
 @router.get("/capabilities")
 async def get_capabilities():
     return {
+        **RESEARCH_BOUNDARY,
         "classical": {
             "ED25519": {"supported": True, "backend": "python-cryptography"},
             "SECP256K1_ECDSA_SHA256": {"supported": True, "backend": "python-cryptography"},
@@ -307,18 +327,19 @@ async def get_state():
         "current_tick": st.current_tick,
         "bootstrap_sealed": st.bootstrap_sealed,
         "registered_keys": len(st.keys),
+        **RESEARCH_BOUNDARY,
         "consumed_nonces": len(st.seen_nonces),
     }
 
 
-@router.post("/seal-bootstrap")
+@router.post("/seal-bootstrap", dependencies=[Depends(require_v39_research_access)])
 async def seal_bootstrap():
     st = get_governance_state()
     st.bootstrap_sealed = True
-    return {"bootstrap_sealed": True}
+    return {"bootstrap_sealed": True, **RESEARCH_BOUNDARY}
 
 
-@router.post("/keys/register")
+@router.post("/keys/register", dependencies=[Depends(require_v39_research_access)])
 async def register_key(req: RegisterKeyRequest):
     st = get_governance_state()
     if st.bootstrap_sealed:
@@ -345,10 +366,10 @@ async def register_key(req: RegisterKeyRequest):
         valid_until_epoch=req.valid_until_epoch,
         allowed_operations=set(req.allowed_operations),
     )
-    return {"registered": True, "key_id": req.key_id, "bootstrap_sealed": st.bootstrap_sealed}
+    return {"registered": True, "key_id": req.key_id, "bootstrap_sealed": st.bootstrap_sealed, **RESEARCH_BOUNDARY}
 
 
-@router.post("/keys/enroll")
+@router.post("/keys/enroll", dependencies=[Depends(require_v39_research_access)])
 async def enroll_key_governed(req: GovernedKeyEnrollRequest):
     st = get_governance_state()
     if req.new_key.key_id in st.keys:
@@ -369,7 +390,7 @@ async def enroll_key_governed(req: GovernedKeyEnrollRequest):
             approvals=req.approvals,
         )
     )
-    if not auth_res.approved or not auth_res.qualified_authorization:
+    if not auth_res.approved or not auth_res.model_authorization_passed:
         raise HTTPException(status_code=403, detail=auth_res.rejection_reason or "Key enrollment unauthorized")
 
     st.keys[req.new_key.key_id] = RegistryKey(
@@ -383,10 +404,10 @@ async def enroll_key_governed(req: GovernedKeyEnrollRequest):
         valid_until_epoch=req.new_key.valid_until_epoch,
         allowed_operations=set(req.new_key.allowed_operations),
     )
-    return {"enrolled": True, "key_id": req.new_key.key_id, "envelope_digest": auth_res.envelope_digest}
+    return {"enrolled": True, "key_id": req.new_key.key_id, "envelope_digest": auth_res.envelope_digest, **RESEARCH_BOUNDARY}
 
 
-@router.post("/authorize", response_model=ContextBoundAuthorizeResponse)
+@router.post("/authorize", response_model=ContextBoundAuthorizeResponse, dependencies=[Depends(require_v39_research_access)])
 async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
     st = get_governance_state()
     st.bootstrap_sealed = True
@@ -399,7 +420,7 @@ async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
         return ContextBoundAuthorizeResponse(
             approved=False,
             qualified_authorization=False,
-            advisory_only=False,
+            advisory_only=True,
             capability_supported=cap_supported,
             caller_proof_assertion_ignored=True,
             proof_verified=False,
@@ -499,8 +520,9 @@ async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
     st.seen_nonces.add(nonce_key)
     return ContextBoundAuthorizeResponse(
         approved=True,
-        qualified_authorization=True,
-        advisory_only=False,
+        qualified_authorization=False,
+        advisory_only=True,
+        model_authorization_passed=True,
         capability_supported=True,
         caller_proof_assertion_ignored=True,
         proof_verified=False,

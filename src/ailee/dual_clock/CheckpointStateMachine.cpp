@@ -408,6 +408,16 @@ bool CheckpointStateMachine::load_from_file(const std::string& path, CheckpointS
         cp.observed_confirmations = item["observed_confirmations"].asUInt64();
         cp.required_confirmations = item["required_confirmations"].asUInt64();
         cp.quarantine_reason = item["quarantine_reason"].asString();
+        // A disk checksum establishes consistency, not fresh chain authority.
+        if (cp.anchor_inclusion_verified || cp.on_chain_settled) {
+            cp.anchor_inclusion_verified = false;
+            cp.on_chain_settled = false;
+            cp.settlement_txid.clear();
+            cp.settlement_block_hash.clear();
+            if (cp.state == CheckpointState::CONFIRMATION_QUALIFIED) {
+                cp.state = CheckpointState::EXTERNALLY_OBSERVED;
+            }
+        }
         parsed.checkpoints_.push_back(std::move(cp));
     }
 

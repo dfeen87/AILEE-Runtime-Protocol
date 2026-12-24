@@ -45,6 +45,8 @@ export interface DualClockCheckpointMirror {
   state: DualClockCheckpointState;
   onChainSettled: boolean;
   anchorInclusionVerified: boolean;
+  readonly advisoryOnly: true;
+  readonly observationVerified: false;
   settlementTxid: string;
   settlementBlockHash: string;
   observedHeight: number;
@@ -99,6 +101,8 @@ export class DualClockCheckpointCoordinator {
       state: DualClockCheckpointState.LOCALLY_COMMITTED,
       onChainSettled: false,
       anchorInclusionVerified: false,
+      advisoryOnly: true,
+      observationVerified: false,
       settlementTxid: "",
       settlementBlockHash: "",
       observedHeight: 0,
@@ -110,51 +114,11 @@ export class DualClockCheckpointCoordinator {
     return { ...cp };
   }
 
-  public confirmAnchorSettlement(checkpointId: string, proof: AnchorSettlementProof): boolean {
-    const cp = this.checkpoints.get(checkpointId);
-    if (!cp || this.quarantined || !proof.inclusionVerified) {
-      return false;
-    }
-    if (
-      cp.state !== DualClockCheckpointState.LOCALLY_COMMITTED &&
-      cp.state !== DualClockCheckpointState.EXTERNALLY_OBSERVED &&
-      cp.state !== DualClockCheckpointState.CONFIRMATION_QUALIFIED
-    ) {
-      return false;
-    }
-    if (!isValidHex64(proof.anchorTxid) || !isValidHex64(proof.commitmentHash) || !isValidHex64(proof.blockHash)) {
-      return false;
-    }
-    const normComm = proof.commitmentHash.replace(/^0x/i, "").toLowerCase();
-    const localComm = cp.localAnchorCommitment.replace(/^0x/i, "").toLowerCase();
-    if (!localComm || normComm !== localComm) {
-      return false;
-    }
-    const normBlock = proof.blockHash.replace(/^0x/i, "").toLowerCase();
-    let matched: ExternalSettlementBlock | undefined;
-    for (const blk of this.activeChain.values()) {
-      if (blk.connected && blk.blockHash === normBlock) {
-        matched = blk;
-        break;
-      }
-    }
-    if (!matched) {
-      return false;
-    }
-    cp.observedHeight = matched.height;
-    cp.observedBlockHash = matched.blockHash;
-    cp.observedConfirmations = Math.max(1, this.tipHeight - matched.height + 1);
-    cp.anchorInclusionVerified = true;
-    cp.settlementTxid = proof.anchorTxid.replace(/^0x/i, "").toLowerCase();
-    cp.settlementBlockHash = matched.blockHash;
-    if (cp.observedConfirmations >= cp.requiredConfirmations) {
-      cp.state = DualClockCheckpointState.CONFIRMATION_QUALIFIED;
-      cp.onChainSettled = true;
-    } else {
-      cp.state = DualClockCheckpointState.EXTERNALLY_OBSERVED;
-      cp.onChainSettled = false;
-    }
-    return true;
+  /** Advisory mirror: no trusted Bitcoin inclusion verifier is installed.
+   * Caller-supplied proof objects cannot authorize settlement in this SDK.
+   */
+  public confirmAnchorSettlement(_checkpointId: string, _proof: AnchorSettlementProof): boolean {
+    return false;
   }
 
   public reconcileExternalBranch(branch: ExternalSettlementBlock[]): string[] {

@@ -77,7 +77,10 @@ class CheckpointEvaluateResponse(BaseModel):
     state: CheckpointStateEnum
     on_chain_settled: bool
     anchor_inclusion_verified: bool = False
+    advisory_only: bool = True
+    observation_verified: bool = False
     header_confirmations_qualified: bool = False
+    reported_header_depth_met: bool = False
     local_commitment_present: bool
     confirmations: int
     required_confirmations: int
@@ -96,6 +99,8 @@ async def dual_clock_status() -> Dict[str, object]:
         "wallet_authority_enabled": False,
         "tx_submission_enabled": False,
         "auto_fallback_allowed": False,
+        "advisory_only": True,
+        "observation_verified": False,
     }
 
 
@@ -180,42 +185,22 @@ async def evaluate_checkpoint_state(req: CheckpointEvaluateRequest):
         raise HTTPException(status_code=422, detail="observed_chainwork must be 32-byte hex")
 
     depth_qualified = req.confirmations >= req.required_confirmations
-    norm_local_comm = req.local_anchor_commitment.removeprefix("0x").lower()
-    txid_ok = bool(req.settlement_txid and HEX_64_RE.match(req.settlement_txid.removeprefix("0x")))
-    comm_ok = bool(
-        req.settlement_commitment_hash
-        and HEX_64_RE.match(req.settlement_commitment_hash.removeprefix("0x"))
-        and req.settlement_commitment_hash.removeprefix("0x").lower() == norm_local_comm
-    )
-    inclusion_verified = bool(req.anchor_inclusion_verified and txid_ok and comm_ok)
-
-    if inclusion_verified and depth_qualified:
-        return CheckpointEvaluateResponse(
-            checkpoint_id=req.checkpoint_id,
-            state=CheckpointStateEnum.CONFIRMATION_QUALIFIED,
-            on_chain_settled=True,
-            anchor_inclusion_verified=True,
-            header_confirmations_qualified=True,
-            local_commitment_present=True,
-            confirmations=req.confirmations,
-            required_confirmations=req.required_confirmations,
-            rollback_required=False,
-            detail="Anchor commitment inclusion verified and confirmation-qualified on active chain",
-        )
-
+    # Stateless caller-supplied observations are never verified settlement evidence.
+    # Use the native configured read-only observer for qualified confirmation.
     return CheckpointEvaluateResponse(
         checkpoint_id=req.checkpoint_id,
         state=CheckpointStateEnum.EXTERNALLY_OBSERVED,
         on_chain_settled=False,
-        anchor_inclusion_verified=inclusion_verified,
-        header_confirmations_qualified=depth_qualified,
+        anchor_inclusion_verified=False,
+        header_confirmations_qualified=False,
+        reported_header_depth_met=depth_qualified,
         local_commitment_present=True,
         confirmations=req.confirmations,
         required_confirmations=req.required_confirmations,
         rollback_required=False,
         detail=(
-            "External block confirmations reached depth without verified anchor inclusion; not settled"
-            if depth_qualified and not inclusion_verified
-            else "Externally observed below required confirmation depth; not yet confirmation-qualified"
+            "Caller-reported depth reached; no trusted inclusion verifier; advisory only"
+            if depth_qualified
+            else "Caller-reported observation below required depth; advisory only"
         ),
     )

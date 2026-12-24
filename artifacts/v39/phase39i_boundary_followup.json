@@ -1,0 +1,55 @@
+{
+  "claims": {
+    "fastapi_checkpoint": "advisory only; reported header depth not verified",
+    "fastapi_mutations": "disabled by default; operator research token required; non-durable model only",
+    "native_settlement": "configured observer exact OP_RETURN PUSH32 validation, explicit re-verification, isolated simulated replay",
+    "recovery_context": "shared envelope/key eligibility; seven signed negative cases",
+    "typescript_checkpoint": "advisory only; no trusted verifier"
+  },
+  "historical_evidence_preserved": true,
+  "native": {
+    "cmake_configure_error": "libsecp256k1 is required but not found",
+    "hosted_ci": "pending",
+    "regtest_positive_and_negative": "added but not run locally",
+    "status": "NOT_EXECUTED"
+  },
+  "parent_commit": "01ddc1ba6439f4a64a8fb020fb197f429b38de23",
+  "phase": "39I_BOUNDARY_FOLLOWUP",
+  "python_focused": {
+    "passed": 22,
+    "skip_reason": "Native recovery probe unavailable",
+    "skipped": 1
+  },
+  "python_full_attempt": {
+    "failed": 2,
+    "failure_reason": "Native independence CLI and resilience lab executable not built; all four skips also require native binaries",
+    "note": "Not a passing full suite",
+    "passed": 70,
+    "skipped": 4
+  },
+  "source_sha256_hashes": {
+    "api/routers/dual_clock.py": "0x9ebf457c9922a0c420baea976338bb6b2d1a73bfb96b6af1fe9c80e953ef67d6",
+    "api/routers/v39_epoch_recovery.py": "0x4433fa17846af0688607a20c5bfd312e4fa17c6fea121fe9ab10d80377374a12",
+    "api/routers/v39_governance.py": "0xfa46386ea73a4fdadd3d0ea69320be389b737e00bc4f9ef1b01e8750e78978e6",
+    "docs/V39_PROPOSED_RELEASE_REPORT.md": "0xed32dc76133675bbe0ee80cef7cbab58f967794b62e5f4762a20a127ee2512d3",
+    "docs/v39/CLAIM_TO_EVIDENCE_MATRIX.md": "0xd5b560b8f0ff76eb84795223ffea6b5ee8f99145e3988f692374de8c01703957",
+    "docs/v39/RESIDUAL_RISK_REGISTER.md": "0x23d820f4668223bb009d85828176d3e115939b39657ac50131ee5ed4701f198a",
+    "include/ailee/dual_clock/CheckpointStateMachine.hpp": "0xcdab52915791136c8b768b0b5e8d1afca2fec8c7b0ac67f22f3b2f414ed364ba",
+    "src/ailee/dual_clock/BitcoinRpcObserver.cpp": "0xd7e337441c6c1dbb4763ad2ff391ab090c3de83c4a4af90e631a78e8fe314de8",
+    "src/ailee/dual_clock/CheckpointStateMachine.cpp": "0x0a22d28a6ab4765d1c59cc53694d1c2eb8d9087ad8444d34dbcbd5e37a54eb53",
+    "src/ailee/dual_clock/DualClockRuntime.cpp": "0xda73f0e136e617fda04f6857e7fce8213841aae0360acbe4392be08983ea3d3f",
+    "src/dual_clock.ts": "0x63bc94352538701bc2927e98fffc4801605b8d54580926978b836b6057efd092",
+    "tests/commclock/dual_clock.test.ts": "0x59076f202e6da546258590f7355ac485269eb37fa1f6a0285f93d9ec97cc606a",
+    "tests/test_dual_clock.cpp": "0x2a41f623357067b78ac6df36727b2623ab522e582f465514f792e6aa1987e0c5",
+    "tests/test_dual_clock_api.py": "0xd5aca5dddb13c5b1b4bf37679ec17f2627b8666360dfde5c9b2c06e650f2c1c3",
+    "tests/test_regtest_dual_clock.py": "0xe516f9449c80f0a699230e86462555ec645823c7ca775dc0bbee3773b449dc4f",
+    "tests/test_v39_epoch_recovery_api.py": "0xf425673038f3e46bb093258fb9d8853b78c9fe560dc2a287abe21fec5c7c052b",
+    "tests/test_v39_governance_api.py": "0x1cb1e147862e79cac307bd52d7f450d13f77c2a5bb6e1ab6cd2c47608ab7a842",
+    "tests/test_v39_mutation_gates.py": "0xb43fcf9339b71eb346f6330ee5c2a714d7c7f0bce5e50f3cb5dfe0c10c1aa24a"
+  },
+  "typescript": {
+    "suites_passed": 8,
+    "tests_passed": 18,
+    "typecheck_exit_code": 0
+  }
+}

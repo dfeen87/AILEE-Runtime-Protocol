@@ -84,10 +84,11 @@ def test_dual_clock_checkpoint_lifecycle_distinctions():
     )
     assert r_depth_only.status_code == 200
     assert r_depth_only.json()["state"] == "EXTERNALLY_OBSERVED"
-    assert r_depth_only.json()["header_confirmations_qualified"] is True
+    assert r_depth_only.json()["header_confirmations_qualified"] is False
+    assert r_depth_only.json()["reported_header_depth_met"] is True
     assert r_depth_only.json()["on_chain_settled"] is False
 
-    # Confirmation-qualified ONLY when BOTH confirmations >= required AND matching inclusion proof exist
+    # Even a correctly formatted claimed proof is not trusted by the stateless evaluator
     r_qual = client.post(
         "/v39/dual-clock/checkpoint/evaluate",
         json={
@@ -102,9 +103,11 @@ def test_dual_clock_checkpoint_lifecycle_distinctions():
         },
     )
     assert r_qual.status_code == 200
-    assert r_qual.json()["state"] == "CONFIRMATION_QUALIFIED"
-    assert r_qual.json()["on_chain_settled"] is True
-    assert r_qual.json()["anchor_inclusion_verified"] is True
+    assert r_qual.json()["state"] == "EXTERNALLY_OBSERVED"
+    assert r_qual.json()["on_chain_settled"] is False
+    assert r_qual.json()["anchor_inclusion_verified"] is False
+    assert r_qual.json()["advisory_only"] is True
+    assert r_qual.json()["observation_verified"] is False
 
     # Orphaned by reorg
     r_orph = client.post(

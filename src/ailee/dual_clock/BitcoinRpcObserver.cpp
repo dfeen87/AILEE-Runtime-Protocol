@@ -527,7 +527,8 @@ bool BitcoinCoreRpcObserver::verify_commitment_in_block(
     if (!parse_json_string(block_json, blk, err) || !blk.isObject()) {
         return false;
     }
-    if (blk.isMember("confirmations") && blk["confirmations"].isNumeric() && blk["confirmations"].asInt64() <= 0) {
+    if (!blk["hash"].isString() || normalize_hex_64(blk["hash"].asString()) != norm_hash ||
+        !blk["confirmations"].isIntegral() || blk["confirmations"].asInt64() <= 0) {
         return false;
     }
     if (!blk.isMember("tx") || !blk["tx"].isArray()) {
@@ -538,12 +539,10 @@ bool BitcoinCoreRpcObserver::verify_commitment_in_block(
         for (const auto& vout : tx["vout"]) {
             if (!vout.isObject() || !vout.isMember("scriptPubKey")) continue;
             const auto& spk = vout["scriptPubKey"];
-            std::string asm_str = spk.isMember("asm") ? spk["asm"].asString() : "";
-            std::string hex_str = spk.isMember("hex") ? spk["hex"].asString() : "";
-            std::transform(asm_str.begin(), asm_str.end(), asm_str.begin(), ::tolower);
+            std::string hex_str = spk["hex"].isString() ? spk["hex"].asString() : "";
             std::transform(hex_str.begin(), hex_str.end(), hex_str.begin(), ::tolower);
-            if ((asm_str.find("op_return") != std::string::npos && asm_str.find(norm_comm) != std::string::npos) ||
-                (hex_str.rfind("6a", 0) == 0 && hex_str.find(norm_comm) != std::string::npos)) {
+            // Exact canonical OP_RETURN PUSH32 commitment, not a text/substring match.
+            if (hex_str == "6a20" + norm_comm && tx["txid"].isString()) {
                 out_txid = normalize_hex_64(tx["txid"].asString());
                 return is_hex_64(out_txid);
             }
