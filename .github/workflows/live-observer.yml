@@ -124,6 +124,14 @@ jobs:
           python3 audit.py --archive-mutations > /tmp/ailee-41a-independent.json
           cmp /tmp/ailee-41a-independent.json independent-replay.json
           python3 campaign.py --fresh
+      - name: Phase 41B.1 frozen cross-layer composition and independent disk/authority audit
+        working-directory: live-observer/research/phase41b
+        timeout-minutes: 10
+        run: |
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-40j-rust/debug/ailee-phase40j-pq-lab"
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" campaign.py --check
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" audit.py --mutations > /tmp/ailee-41b1-independent.json
+          cmp /tmp/ailee-41b1-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
