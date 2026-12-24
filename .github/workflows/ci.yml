@@ -362,7 +362,7 @@ jobs:
           AILEE_OBSERVATORY_SITE_DIR: observatory-site
         run: |
           set -euo pipefail
-          node --test tests/test_observatory_public_loader.cjs
+          node --test tests/test_observatory_public_loader.cjs tests/test_observatory_browser_cleanup.cjs
           CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           export CHROME_BIN
           node tests/observatory_site_browser_smoke.cjs observatory-site observatory-browser-qualification.json

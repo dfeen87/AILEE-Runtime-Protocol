@@ -5,6 +5,7 @@
 const assert=require("node:assert/strict");
 const http=require("node:http"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {spawn}=require("node:child_process"),{once}=require("node:events");
+const {stopBrowser,removeProfile}=require("./observatory_browser_cleanup.cjs");
 const site=path.resolve(process.argv[2]||"observatory-site");
 const output=process.argv[3]||"observatory-browser-qualification.json";
 const chromium=process.env.CHROME_BIN;
@@ -15,7 +16,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json; charset=utf-8"};
 async function main(){
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),"ailee-browser-"));
- let tamper=false,proc,ws,server;
+ let tamper=false,proc,ws,server,result;
+ const processGroup=process.platform!=="win32";
  const requests=[],errors=[],pending=new Map();let counter=0,browserExit;
  try{
   server=http.createServer((req,res)=>{
@@ -27,7 +29,7 @@ async function main(){
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const origin="http://127.0.0.1:"+server.address().port;
-  proc=spawn(chromium,["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-first-run","--no-default-browser-check","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","pipe"]});
+  proc=spawn(chromium,["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-first-run","--no-default-browser-check","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","pipe"],detached:processGroup});
   let stderr="";proc.stderr.on("data",b=>{stderr=(stderr+b).slice(-3000)});
   proc.on("error",e=>{browserExit=e.message});proc.on("exit",code=>{browserExit="Chrome exited: "+code+" "+stderr});
   const portFile=path.join(profile,"DevToolsActivePort");
@@ -67,15 +69,18 @@ async function main(){
   assert.ok(refused,"Tampered static graph was not rejected");
   assert.deepEqual(errors,[],"Uncaught browser exceptions");
   const external=requests.filter(r=>!r.url.startsWith(origin+"/")||r.method!=="GET");assert.deepEqual(external,[],"Unexpected external or mutating browser request");
-  const result={schema:"ailee-observatory-browser-smoke-v1",browser:version.Browser,site_integrity_sha256:manifest.integrity_sha256,
+  result={schema:"ailee-observatory-browser-smoke-v1",browser:version.Browser,site_integrity_sha256:manifest.integrity_sha256,
     desktop_rendered_graph:true,mobile_no_horizontal_overflow:true,domain_filter_and_relationship_inspection:true,mutated_graph_rejected:true,
     external_or_mutating_page_requests:external.length,uncaught_browser_exceptions:errors.length,scope:"LOCALHOST_CHROME_SMOKE_NOT_PUBLIC_DEPLOYMENT"};
-  fs.writeFileSync(output,JSON.stringify(result,null,2)+"\n");console.log(JSON.stringify(result));
  }finally{
-  if(ws)ws.close();
-  if(proc&&proc.exitCode===null){proc.kill("SIGTERM");await Promise.race([once(proc,"exit"),wait(2000)]);if(proc.exitCode===null)proc.kill("SIGKILL")}
-  if(server){server.closeAllConnections();server.close();}
-  fs.rmSync(profile,{recursive:true,force:true});
+  try{
+   try{if(ws)ws.close()}finally{await stopBrowser(proc,{processGroup})}
+  }finally{
+   if(server){server.closeAllConnections();server.close();}
+   removeProfile(profile);
+  }
  }
+ // A successful report is emitted only once assertions and cleanup have passed.
+ fs.writeFileSync(output,JSON.stringify(result,null,2)+"\n");console.log(JSON.stringify(result));
 }
 main().catch(e=>{console.error(e);process.exitCode=1});
