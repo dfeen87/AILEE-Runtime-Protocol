@@ -24,6 +24,9 @@ jobs:
       - name: Bounded observer and browser-model tests
         working-directory: live-observer
         run: node --test tests/*.test.mjs
+      - name: Independent read-only evidence export and qualification tests
+        working-directory: live-observer
+        run: python3 -m unittest discover -s tests -p test_evidence_export.py -v
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

@@ -61,3 +61,46 @@ node --input-type=module -e 'import {capture,INTERVAL} from "./observer.mjs"; co
 6. Verify that the existing qualified observatory still serves identical bytes. Inspect Free plan quotas and stop if unavailable. Never bypass the isolation or scope boundaries.
 
 To stop, remove the scheduled trigger or disable the standalone Worker. The verified snapshot publisher is unaffected. Do not expose a debug/scheduled-trigger endpoint on the public service.
+
+
+## Phase 40A: operator-only persistent evidence and 24-hour qualification
+
+The first preregistered measurement window is **2026-12-24 17:00 UTC to
+2026-12-25 17:00 UTC**, half-open, with 288 expected five-minute buckets. It
+uses the already-deployed corrected Worker version recorded in
+`campaigns/phase40a-first-24h.json`. The observer is not redeployed by this
+phase. Keep that version and the configured trigger unchanged during this
+campaign. No new public export API or credentials are introduced.
+
+Run from `live-observer/` with an authenticated, already authorized Wrangler CLI:
+
+```bash
+python3 evidence_export.py capture \
+  --plan campaigns/phase40a-first-24h.json \
+  --out /path/to/new-qualification-capture
+python3 evidence_export.py verify /path/to/new-qualification-capture
+```
+
+An operator may supply `--wrangler /path/to/wrangler`. Capture performs one
+bounded remote SELECT (at most 288 records and one predecessor), bracketed
+by read-only deployment listings. It records the original D1 JSON response,
+the campaign and capture context, sanitized version allocations (not author
+email), a deterministic report, and SHA-256 file inventory. The independent
+Python verifier reconstructs provider agreement, transition classifications,
+timestamps and counts from original rows; it rejects changed bytes, false
+recomputed reports, malformed or duplicate records, and inconsistent context.
+It does not infer missing observations, authenticate producers, or label
+third-party reports as verified Bitcoin settlement.
+
+Partial captures are explicitly provisional. A bucket is not classified as
+missing until its allowed 15-minute collection delay and 30-second capture
+duration have elapsed at query start. Final capture is eligible **no earlier
+than 2026-12-25 17:15:30 UTC** and before retention can remove any campaign
+rows. Report separately: closed-slot coverage, missing bucket list, source
+success and classifications, transition counts, and scheduler/collection
+timing. The completed-window status can be COMPLETE_WITH_GAPS;
+COMPLETE_COVERAGE means all expected journal slots have records, not continuous
+provider or service availability. Any observed deployment-version change
+invalidates the single-version qualification. No percentage is reported for
+a zero closed-slot denominator. The result remains a bounded operational
+observation, not proof of authenticity, consensus, reorgs or uninterrupted service.
