@@ -13,7 +13,47 @@
 
 ---
 
-Current Version number: 39.1.0
+Current Version number: 40.0.0
+
+## v40.0.0 — Layered Execution Evidence
+
+This research milestone builds on the dual-clock runtime and governed
+snapshot publication. It deliberately keeps public provider reports,
+local execution evidence, transparency registration, witness admission,
+and recovery authorization separate. The heartbeat and existing governance
+policy identifiers remain unchanged.
+
+- **Live observation (40A–40F):** the [standalone observation laboratory](live-observer/)
+  records read-only Bitcoin chain-tip reports, explicitly represents missing
+  or uncertain evidence, and qualifies offline composition, local publication
+  recovery, and event-driven hash-only receipts. The preregistered 24-hour
+  campaign has 288 expected five-minute slots; completion and final extraction
+  are a separate evidence obligation, not a continuous-availability claim.
+- **Interoperability and transparency (40G–40J):** offline Ambient AI VCP
+  contract checks, isolated RFC 9942/9943 receipt qualification, independently
+  audited producer/witness continuity, and paired Ed25519 + ML-DSA-65 COSE
+  envelopes. Valid signatures or receipts alone confer no execution authority.
+- **Structural admission (40K):** seven-strata declared dependency analysis
+  with fixed-threshold family feasibility iff C + 2L < n (under the stated
+  fault model), bounded root-set enumeration and fail-closed admission.
+- **Local continuity (40L and 40L.1):** actual process SIGKILL tests, independent
+  disk/log verification, signed degraded recovery, final quarantine, and
+  same-inode advisory-lock release with stale diagnostics preserved.
+
+The [Phase 40 research record](live-observer/research/) retains the exact
+isolated reports and their reproduction commands. The pre-version checkpoint
+[9987455](https://github.com/dfeen87/AILEE-Runtime-Protocol/commit/9987455f603b10621bf0c3b752ed2ca6cd646cae)
+has its own hosted qualification; the release-metadata commit requires
+fresh CI and post-merge verification. No live collector configuration,
+scheduled capture, historical record, deployed Worker version, or policy
+identifier is changed by the release reconciliation.
+
+**Research boundaries:** third-party tip reports are not full-node validation;
+fixture identities are not production identities; local crash tests are not
+physical power-loss, cloud rollback, or distributed-lock guarantees. The VCP
+bridge is offline, not a live dispatch service. Quarantine exit, rotation in
+the signed filesystem continuity layer, live witness transport, and end-to-end
+composition remain follow-up research.
 
 ## v39.1.0 — Governed Observatory Publication
 
