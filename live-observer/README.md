@@ -258,3 +258,16 @@ Locked Rust FIPS 204 code and a distinct Python/OpenSSL-backed verifier
 exercise actual signature bytes and reproducible test-only/fresh-key
 campaigns. No network quorum, production PQ deployment or authority
 transfer is claimed. See [the 40J qualification](research/phase40j/README.md).
+
+## Phase 40K: strata-aware hybrid witness quorum (offline)
+
+The prior seven-strata trust dependency hypergraph is bound to actual
+40J-profile hybrid votes. Exact fault-set enumeration distinguishes
+distinct public keys from declared common-cause dependence. A uniform
+threshold must satisfy exclusion, liveness and honest intersection
+for every modeled compromise/outage partition. Independent Python
+replay checks signed split-view counterexamples, nontransitive overlap,
+maximum independent-set diagnostics, unknown dependencies and
+configured thresholds. This is finite synthetic evidence admission,
+not an operational distributed witness quorum or production deployment.
+See [40K qualification](research/phase40k/README.md).

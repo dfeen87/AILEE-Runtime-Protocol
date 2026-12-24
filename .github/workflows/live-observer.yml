@@ -99,6 +99,13 @@ jobs:
           node qualify.mjs --check --fresh-output "$RUNNER_TEMP/ailee-40j-fresh.json"
           "$RUNNER_TEMP/ailee-40j-venv/bin/python" verify.py --fresh "$RUNNER_TEMP/ailee-40j-fresh.json" > /tmp/ailee-40j-independent.json
           cmp /tmp/ailee-40j-independent.json independent-replay.json
+      - name: Phase 40K seven-strata hybrid witness quorum and independent fault-set oracle
+        working-directory: live-observer/research/phase40k
+        run: |
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-40j-rust/debug/ailee-phase40j-pq-lab"
+          node qualify.mjs --check
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" verify.py > /tmp/ailee-40k-independent.json
+          cmp /tmp/ailee-40k-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
