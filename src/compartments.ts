@@ -1,5 +1,5 @@
 /**
- * AILEE Trust Layer v40.0.0 - Compartment State Machine Mirror
+ * AILEE Trust Layer v41.0.0 - Compartment State Machine Mirror
  */
 
 export enum CompartmentState {

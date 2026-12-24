@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
-version: 40.0.0
+version: 41.0.0
 authors:
   - family-names: Feeney
     given-names: Don Michael
@@ -13,19 +13,17 @@ url: https://github.com/dfeen87/AILEE-Runtime-Protocol
 license: MIT
 abstract: >
   AILEE-Core is a Bitcoin-anchored research runtime separating deterministic
-  local execution, asynchronous external observation, context-bound authority,
-  governed recovery and structural trust-dependency analysis. Version 40.0.0
-  extends the governed Network Observatory with an optional read-only public
-  Bitcoin tip-report collector and isolated qualification laboratories for
-  evidence-domain composition, SCITT/COSE transparency, signed producer and
-  witness succession, conjunctive Ed25519 and ML-DSA-65 evidence, structural
-  witness quorum feasibility and local process-crash continuity.
-  Provider reports, modeled execution, verified registration, and execution
-  authority remain distinct. The 24-hour operational campaign and subsequent
-  integration qualifications are separate evidence obligations. This research
-  does not establish Bitcoin mainnet consensus validation or settlement,
-  independent live external witness operation, physical power-loss durability,
-  production cryptographic identity or production custody readiness.
+  execution, asynchronous observation, context-bound authority, and governed
+  recovery. Version 41.0.0 extends isolated research qualification to
+  continuity exit and key rotation, frozen cross-layer composition, loopback
+  transparency and witnessing, and supervised native Ambient AI VCP
+  interoperability using distinct Ed25519 and ML-DSA-65 signing profiles.
+  Lean 4 and Z3 qualify explicit abstract trust and continuity models;
+  an offline historical Bitcoin header/Merkle laboratory verifies bounded
+  proof-of-work continuity without claiming full-node validation.
+  The live operational campaign, public independent witness deployment,
+  implementation refinement, production security, and physical power-loss
+  durability remain independent evidence obligations.
 keywords:
   - Bitcoin
   - Layer-2

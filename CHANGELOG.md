@@ -14,6 +14,40 @@ This change improves alignment between documentation and current implementation 
 
 ---
 
+## v41.0.0 — Governed Interoperability and Mechanized Continuity
+
+### Added
+- Governed quarantine exit and replacement-key proof-of-possession with
+  asynchronous receipt backfill preserving predecessor digest continuity.
+- Independently replayed frozen cross-layer evidence composition, retaining
+  upstream and structural HOLD without external authority leakage.
+- Actual seven-witness loopback transparency transport, commit-time
+  compare-and-swap, strict signed-note framing, durable restart and common
+  monotonic round deadline with late-valid-vote exclusion and diversity HOLD.
+- Real pinned Ambient VCP native execution harness with dual native signing
+  profiles, single-use grants, actual process-group kill/reap and supervisor
+  SIGKILL recovery, signed terminal HOLDs and idempotent receipt retrieval.
+- Lean 4 unbounded arithmetic and conditional abstract continuity proofs,
+  independent Z3 bounded-state/mutation qualification, and archived
+  historical mainnet header and Merkle-inclusion verification.
+
+### Changed
+- Reconcile release metadata and regression checks to 41.0.0, preserving
+  historical records, schema identifiers, policies, constitution and live
+  40A Worker configuration.
+- Reuse the bounded Chrome readiness gate in the static heartbeat smoke.
+
+### Qualification and scope
+Fresh hosted qualification and post-merge verification are required for the
+exact versioned head. The formal model does not prove implementation
+correspondence; fixture signing keys, local processes, and historical
+header evidence do not establish production identity, arbitrary native
+sandbox containment, full-node validity, settlement or public deployment.
+Final 40A operational observation results and combined recovery-authority
+integration across 41A/41D remain separately qualified work.
+
+---
+
 ## v40.0.0 — Layered Execution Evidence
 
 ### Added
