@@ -1,0 +1,8 @@
+WASM qualification: exported infinite loop and recovery
+WASM qualification: exported infinite loop attempt 0
+
+thread 'tests::test_wasmedge_positive_execution_and_negative_sandbox_boundaries' (7953459) panicked at crates/wasm-engine/src/lib.rs:1231:17:
+assertion `left == right` failed
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
