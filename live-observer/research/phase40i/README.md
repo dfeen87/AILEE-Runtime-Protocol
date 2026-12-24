@@ -98,3 +98,58 @@ cmp /tmp/ailee-40i-independent.json independent-replay.json
 
 The frozen 40H source, 40G evidence and all prior qualification files are
 preserved byte-for-byte. Phase 40A's ongoing 24-hour experiment is unchanged.
+
+## Corrective hardening: independent witness equivocation and key uniqueness
+
+The original 40I result involved a **producer** signing two contradictory
+run claims. The additional witness audit deliberately tests a different
+failure: the **witness** signs two fully valid but conflicting histories.
+Using the same public fixture witness identity, two separate disposable
+SQLite journals independently emit valid alternative checkpoints at
+indices **1** and **2**. Python independently verifies every signed event,
+reconstructs each history's state, enforces exact sequential indices,
+previous checkpoint, monotonic logical time, and the retained trusted
+checkpoint. The verifier preserves the *two complete conflicting signed
+records*, their hashes, common parent and index in quarantine evidence
+without choosing either branch. In a cooperating local observer file,
+the hold survives a genuine close/reopen and a later valid history
+cannot advance it.
+
+The separately supplied audit-state digest additionally binds quarantine
+state. Restoring the pre-hold observer file or deleting it fails closed
+if the latest digest remains retained. Simultaneous rollback of the
+file and externally retained digest remains unqualified; production
+publication of retained anchors, global witness gossip and a consensus
+or threshold-witness service are not implemented.
+
+The exact raw Ed25519 public-key bytes (32 bytes) are checked across
+all four roles before checking derived key IDs. Two aliases of the same
+raw key cannot count as different roles, even with distinct claimed IDs.
+The lab also rejects noncanonical SPKI, incorrect ID derivation and
+unknown role aliases. This is a *distinct-key precondition*, not a
+multi-witness quorum or proof of independent administrative roots.
+
+| Additional independent audit | Observed |
+|---|---:|
+| Valid same-index witness-signed fork pairs | 2 held, both records preserved |
+| Valid older/empty histories | 2 held for sequence regression |
+| Signed/malformed sequence, clock, parent or signature failures | 5 rejected |
+| Raw key/ID/role mutations | 5 rejected |
+| Valid extension and exact-duplicate controls | 2 passed |
+| Reopened quarantine controls | 4 held |
+| Observer file restoration/deletion controls | 8 rejected |
+
+The 40H single-transparency-service COSE/inclusion receipt evidence,
+40I signed producer/witness-chain evidence, and additional witness
+equivocation audit are distinct evidence classes. The original nine
+fixture signatures demonstrate signed-byte validity and deterministic
+state reconstruction, **not nine independently operating physical
+witness nodes**. The additional fork pairs are produced under a single
+fixture witness identity; no external witnesses or threshold claim is
+made.
+
+```sh
+node witness-audit-fixtures.mjs --check
+python3 audit_witness.py > /tmp/ailee-40i-witness-audit.json
+cmp /tmp/ailee-40i-witness-audit.json witness-audit-report.json
+```

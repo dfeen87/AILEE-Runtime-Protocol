@@ -32,9 +32,25 @@ export function authenticate(envelope,schema,der){
  need(verify(null,canonical(unsigned(schema,envelope.body)),publicKey(der),Buffer.from(envelope.signature,'hex')),'signature invalid');
  return envelope.body
 }
+export function validateRoles(roles){
+ need(roles&&Object.keys(roles).sort().join(',')==='authority,producer_a,producer_b,witness','invalid role inventory');
+ const distinctRaw=new Set();
+ for(const role of Object.values(roles)){
+  need(role&&Object.keys(role).sort().join(',')==='id,public_spki'
+    &&typeof role.public_spki==='string'&&/^302a300506032b6570032100[0-9a-f]{64}$/.test(role.public_spki),'noncanonical Ed25519 SPKI');
+  const raw=role.public_spki.slice(24);
+  need(!distinctRaw.has(raw),'duplicate underlying Ed25519 public key');
+  distinctRaw.add(raw);
+ }
+ for(const role of Object.values(roles)){
+  const der=Buffer.from(role.public_spki,'hex'),key=publicKey(role.public_spki);
+  need(role.id===hex(H(der))&&key.asymmetricKeyType==='ed25519'&&key.export({format:'der',type:'spki'}).equals(der),'key ID or canonical public key mismatch');
+ }
+ return true
+}
 export function policy(keys){
  const roles=Object.fromEntries(Object.entries(keys).map(([name,key])=>[name,{id:key.id,public_spki:key.der}]));
- need(new Set(Object.values(roles).map(k=>k.id)).size===4,'roles must have different keys');
+ validateRoles(roles);
  return {schema:'ailee-40i-policy-v1',scope:SCOPE,roles,source_sha256:SOURCE_PIN,initial_epoch:1,max_entries:32,
    max_runs:2,operator_rotation_only:true,authority_transfer:false};
 }
@@ -97,7 +113,8 @@ function witnessBody(p,head,entries,event,output){
 }
 export class Witness {
  constructor(path,p,key){
-  need(key.id===p.roles.witness.id,'wrong witness key');this.p=p;this.key=key;
+  validateRoles(p.roles);need(same(p,policy(Object.fromEntries(Object.entries(p.roles).map(([name,r])=>[name,{id:r.id,der:r.public_spki}])))),'unexpected policy');
+  need(key.id===p.roles.witness.id&&hex(key.publicKey.export({format:'der',type:'spki'}))===p.roles.witness.public_spki,'wrong witness key');this.p=p;this.key=key;
   this.db=new DatabaseSync(path);this.db.exec('PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, record TEXT NOT NULL, checkpoint TEXT NOT NULL UNIQUE)');
  }
  close(){this.db.close()}

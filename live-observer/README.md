@@ -240,5 +240,8 @@ authority directive and replacement-key proof of possession. Actual
 separate producer processes and older database restoration exercise
 the local boundary. A separately protected retained checkpoint remains
 mandatory; rollback of both the journal and its anchor is not detected.
-No real production identity or live execution is attested.
+Independent witness equivocation audit retains both validly signed
+conflicting checkpoint records and detects size regression and raw-key
+role aliasing. No real production identity, threshold-witness service,
+or live execution is attested.
 See [the 40I qualification](research/phase40i/README.md).
