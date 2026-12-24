@@ -1,0 +1,28 @@
+{
+  "phase": "39E",
+  "title": "Governed Epoch Renewal, Revocation Isolation, and Durable Recovery",
+  "classification": "Observed Local Build & Multi-Fault Persistence Verification",
+  "invariants_enforced": {
+    "no_cross_epoch_approval_pooling": true,
+    "revocations_monotonic_across_reorgs": true,
+    "rejected_approvals_tombstoned_across_reorgs": true,
+    "rejection_evidence_separated_from_accepted_ledger": true,
+    "recovery_requires_recovery_authority_cryptographic_quorum": true,
+    "local_recovery_distinct_from_bitcoin_consensus_restoration": true,
+    "ledger_records_dynamic_epoch_id_policy_digest_transition_context": true
+  },
+  "durable_fault_cases_verified": [
+    "atomic_temp_fsync_rename_snapshot",
+    "checksummed_wal_replay_and_catchup_from_stale_snapshot",
+    "crash_interruption_partial_trailing_wal_write_recovery",
+    "mid_journal_corruption_fail_closed",
+    "corrupt_snapshot_root_strict_rejection_and_verified_wal_fallback",
+    "duplicate_event_replay_idempotency",
+    "stale_snapshot_rollback_rejection",
+    "external_checkpoint_orphan_rollback_preserving_local_revocations"
+  ],
+  "observed_test_results": {
+    "ctest": "17/17 passed (V39EpochRecoveryTests: 3/3 passed)",
+    "pytest_default": "60 passed, 1 deselected (-m 'not integration'; test_v39_epoch_recovery_api.py: 1/1 passed)"
+  }
+}

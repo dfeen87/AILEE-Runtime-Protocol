@@ -139,4 +139,15 @@ AlcoaEntry AlcoaLedger::get_latest_entry() const {
     return ledger_entries_.back();
 }
 
+bool AlcoaLedger::restore_verified_entries(std::vector<AlcoaEntry> entries, std::string* err) {
+    AlcoaLedger candidate;
+    candidate.ledger_entries_ = std::move(entries);
+    if (!candidate.verify_chain()) {
+        if (err) *err = "Restored ALCOA ledger failed chain integrity verification";
+        return false;
+    }
+    ledger_entries_ = std::move(candidate.ledger_entries_);
+    return true;
+}
+
 } // namespace ailee::ledger

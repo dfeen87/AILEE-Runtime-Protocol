@@ -740,6 +740,7 @@ add_library(ailee_adapters STATIC
     src/ailee/independence/TrustGraph.cpp
     src/ailee/independence/IndependenceOracle.cpp
     src/ailee/protocol/RuntimeProtocol.cpp
+    src/ailee/protocol/EpochLifecycleManager.cpp
     src/ailee/dual_clock/DualClockTypes.cpp
     src/ailee/dual_clock/BitcoinRpcObserver.cpp
     src/ailee/dual_clock/ObservationJournal.cpp
@@ -1222,6 +1223,11 @@ if(BUILD_TESTS)
     target_include_directories(v39_independence_tests PRIVATE include src)
     target_link_libraries(v39_independence_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
     add_test(NAME V39IndependenceTests COMMAND v39_independence_tests)
+
+    add_executable(v39_epoch_recovery_tests tests/test_v39_epoch_recovery.cpp)
+    target_include_directories(v39_epoch_recovery_tests PRIVATE include src)
+    target_link_libraries(v39_epoch_recovery_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
+    add_test(NAME V39EpochRecoveryTests COMMAND v39_epoch_recovery_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests

@@ -56,6 +56,9 @@ public:
     AlcoaEntry get_latest_entry() const;
     size_t size() const { return ledger_entries_.size(); }
 
+    /// Verifies hash & parent linkage across every restored entry before replacing ledger state.
+    bool restore_verified_entries(std::vector<AlcoaEntry> entries, std::string* err = nullptr);
+
     static std::string compute_entry_hash(const AlcoaEntry& entry);
 
 protected:
