@@ -1,0 +1,6 @@
+name = "ailee41e"
+version = "0.1.0"
+defaultTargets = ["Ailee41E"]
+
+[[lean_lib]]
+name = "Ailee41E"

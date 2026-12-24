@@ -1,0 +1,55 @@
+name: Phase 41E formal and historical header qualification
+on:
+  pull_request:
+    paths:
+      - 'formal/41e/**'
+      - '.github/workflows/formal-41e.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/41e/**'
+      - '.github/workflows/formal-41e.yml'
+permissions:
+  contents: read
+jobs:
+  formal-qualification:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Pin checksum-verified Lean 4.37.1 and Z3 5.5.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          lean_archive="$RUNNER_TEMP/lean-4.37.1-linux.tar.zst"
+          curl -fsSL https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst -o "$lean_archive"
+          echo "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  $lean_archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ailee-lean"
+          zstd -dc "$lean_archive" | tar -xf - --strip-components=1 -C "$RUNNER_TEMP/ailee-lean"
+          echo "$RUNNER_TEMP/ailee-lean/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/ailee-lean/bin/lean" --version
+          z3wheel="$RUNNER_TEMP/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl"
+          curl -fsSL https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl -o "$z3wheel"
+          echo "fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060  $z3wheel" | sha256sum -c -
+          python3 -m venv "$RUNNER_TEMP/ailee-z3"
+          "$RUNNER_TEMP/ailee-z3/bin/python" -m pip install --no-index "$z3wheel"
+          "$RUNNER_TEMP/ailee-z3/bin/python" -c 'import z3; assert z3.get_version_string()=="5.5.0"'
+      - name: Lean kernel build and exhaustive exported axiom inventory
+        working-directory: formal/41e/lean
+        run: |
+          set -euo pipefail
+          lake build
+          python3 check_axioms.py > "$RUNNER_TEMP/41e-axioms.json"
+          cmp "$RUNNER_TEMP/41e-axioms.json" axiom-audit.json
+          python3 -c 'import json; print("Kernel-audited declarations:",json.load(open("axiom-audit.json"))["theorems"])'
+      - name: Independent Z3 fresh model and retained SMT-LIB2 verdict checks
+        working-directory: formal/41e/z3
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/ailee-z3/bin/python" qualify.py --check
+          "$RUNNER_TEMP/ailee-z3/bin/python" replay_archived.py
+      - name: Actual historical mainnet header and Merkle evidence replay
+        working-directory: formal/41e/spv_adapter
+        run: python3 qualify.py --check
