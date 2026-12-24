@@ -1,0 +1,48 @@
+{
+  "phase": "39C",
+  "title": "Context-Bound Cryptographic Authorization",
+  "classification": "Observed Local Build & Multi-Language Verification",
+  "legacy_compatibility_preserved": {
+    "v36_gate_endpoint": "/v36/governance/gate/evaluate (advisory_only=true, qualified_authorization=false)",
+    "v37_gate_endpoint": "/v37/governance/gate/evaluate (advisory_only=true, qualified_authorization=false)",
+    "cpp_legacy_method": "ApprovalGate::evaluate_factors (advisory_only=true, qualified_authorization=false)",
+    "ts_legacy_method": "GovernanceMirror.evaluateFactors (advisoryOnly=true, qualifiedAuthorization=false)",
+    "metadata_version_preserved": "38.0.0"
+  },
+  "verified_capabilities": {
+    "cpp_backend": {
+      "ED25519": "OpenSSL EVP (verified enabled)",
+      "SECP256K1_ECDSA_SHA256": "libsecp256k1 + SHA-256 (verified enabled)",
+      "ML_DSA_65": "Runtime-probed via EVP_SIGNATURE_fetch (OpenSSL 3.6.3 supported; returns UNSUPPORTED_CAPABILITY when unavailable on older OpenSSL)"
+    },
+    "fastapi_backend": {
+      "ED25519": "python-cryptography (supported)",
+      "SECP256K1_ECDSA_SHA256": "python-cryptography (supported)",
+      "ML_DSA_65": "Explicit UNSUPPORTED_CAPABILITY (no silent downgrade)"
+    },
+    "typescript_backend": {
+      "ED25519": "node:crypto (supported)",
+      "SECP256K1_ECDSA_SHA256": "node:crypto (supported)",
+      "ML_DSA_65": "Explicit UNSUPPORTED_CAPABILITY (no silent downgrade)"
+    }
+  },
+  "negative_cases_verified_across_stacks": [
+    "wrong_action_operation_scope",
+    "wrong_key_epoch",
+    "wrong_or_revoked_key",
+    "stale_policy_digest_or_version",
+    "expired_envelope",
+    "duplicate_signer_multiple_keys",
+    "malformed_hex_or_delimiter",
+    "mixed_context_envelope_digest",
+    "replayed_nonce",
+    "insufficient_distinct_quorum",
+    "degraded_authoritative_posture_non_bypass",
+    "mandatory_pq_capability_non_downgrade"
+  ],
+  "observed_test_results": {
+    "ctest": "15/15 passed (V39AuthTests: 4/4 test cases passed)",
+    "pytest_default": "55 passed, 1 deselected (-m 'not integration'; test_v39_governance_api.py: 4/4 passed)",
+    "typescript": "tsc --noEmit exited 0; Jest 8/8 suites, 17/17 tests passed (v39_auth.test.ts: 2/2 passed)"
+  }
+}

@@ -1,11 +1,11 @@
 #include "ailee/ledger/AlcoaLedger.hpp"
-#include <openssl/sha.h>
-#include <sstream>
-#include <iomanip>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <locale>
+#include <openssl/sha.h>
+#include <sstream>
 
 namespace ailee::ledger {
 
@@ -29,7 +29,14 @@ std::string AlcoaLedger::compute_entry_hash(const AlcoaEntry& entry) {
        << entry.zk_recursion_root << "|"
        << entry.temporal_coherence_index << "|"
        << entry.signal_energy << "|"
-       << entry.coherence_score;
+       << entry.coherence_score << "|"
+       << entry.policy_version << "|"
+       << entry.policy_digest << "|"
+       << entry.envelope_digest << "|"
+       << entry.runtime_network_id << "|"
+       << entry.transition_context << "|"
+       << (entry.qualified_authorization ? 1 : 0) << "|"
+       << entry.distinct_verified_signers;
 
     std::string raw = ss.str();
     unsigned char hash[SHA256_DIGEST_LENGTH];
@@ -71,7 +78,6 @@ std::string AlcoaLedger::record_entry(AlcoaEntry entry) {
 bool AlcoaLedger::verify_entry(const std::string& entry_id) const {
     for (const auto& entry : ledger_entries_) {
         if (entry.entry_id == entry_id) {
-            // Check mandatory ALCOA properties
             bool attributable = !entry.operator_id.empty() && !entry.operator_signature.empty();
             bool legible = !entry.human_readable_summary.empty() && !entry.regime_label.empty();
             bool contemporaneous = entry.timestamp_utc > 0 && !entry.epoch_hash.empty();
@@ -85,8 +91,18 @@ bool AlcoaLedger::verify_entry(const std::string& entry_id) const {
                             entry.temporal_coherence_index >= 0.0 && entry.temporal_coherence_index <= 1.0 &&
                             entry.coherence_score >= 0.0 && entry.coherence_score <= 1.0;
 
+            bool context_valid = true;
+            if (entry.qualified_authorization) {
+                context_valid = !entry.policy_version.empty() &&
+                                !entry.policy_digest.empty() &&
+                                !entry.envelope_digest.empty() &&
+                                !entry.runtime_network_id.empty() &&
+                                entry.epoch_id > 0 &&
+                                entry.distinct_verified_signers > 0;
+            }
+
             bool content_bound = entry.entry_id == compute_entry_hash(entry);
-            return attributable && legible && contemporaneous && original && accurate && content_bound;
+            return attributable && legible && contemporaneous && original && accurate && context_valid && content_bound;
         }
     }
     return false;
@@ -109,7 +125,7 @@ bool AlcoaLedger::verify_chain() const {
             }
         } else {
             if (entry.parent_entry_id != ledger_entries_[i - 1].entry_id) {
-                return false; // Parent hash link broken
+                return false;
             }
         }
     }

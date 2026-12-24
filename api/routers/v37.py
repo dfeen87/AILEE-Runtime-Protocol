@@ -54,6 +54,8 @@ class ApprovalFactorsRequest(BaseModel):
 
 class GateDecisionResponse(BaseModel):
     approved: bool
+    qualified_authorization: bool = False
+    advisory_only: bool = True
     quorum_passed: bool
     signatures_valid: bool
     zk_valid: bool
@@ -234,6 +236,8 @@ async def evaluate_approval_gate(factors: ApprovalFactorsRequest):
 
     return GateDecisionResponse(
         approved=approved,
+        qualified_authorization=False,
+        advisory_only=True,
         quorum_passed=quorum_passed,
         signatures_valid=signatures_valid,
         zk_valid=zk_valid,

@@ -722,6 +722,8 @@ add_library(ailee_adapters STATIC
     src/ailee/interpretation/InterpretationEngine.cpp
     src/ailee/compartments/CompartmentStateMachine.cpp
     src/ailee/approval/ApprovalGate.cpp
+    src/ailee/auth/AuthorizationEnvelope.cpp
+    src/ailee/auth/CryptoVerifier.cpp
     src/ailee/protocol/RuntimeProtocol.cpp
     src/ailee/dual_clock/DualClockTypes.cpp
     src/ailee/dual_clock/BitcoinRpcObserver.cpp
@@ -1195,6 +1197,11 @@ if(BUILD_TESTS)
     target_include_directories(dual_clock_tests PRIVATE include src)
     target_link_libraries(dual_clock_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
     add_test(NAME DualClockTests COMMAND dual_clock_tests)
+
+    add_executable(v39_auth_tests tests/test_v39_auth.cpp)
+    target_include_directories(v39_auth_tests PRIVATE include src)
+    target_link_libraries(v39_auth_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
+    add_test(NAME V39AuthTests COMMAND v39_auth_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests
