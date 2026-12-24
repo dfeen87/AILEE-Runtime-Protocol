@@ -1,0 +1,37 @@
+{
+  "failed_hosted_run": {
+    "ctest_suites_passed": 16,
+    "ctest_suites_total": 18,
+    "failed_suites": [
+      "HeartbeatTests",
+      "DualClockTests"
+    ],
+    "id": 51529065170,
+    "result": "FAILURE"
+  },
+  "independent_epoch_root_fixtures": {
+    "1": "bf3f8a82da4c61c4a675610542f1dd45a7ee8d07d5115dabc0a5a6fc90bf5d89",
+    "10": "f9ca535706a6cc436849af2d694f83f29643c59f94dc63a9b686184c74949df7",
+    "256": "e14740eb80f35599d53d9e8c14700256a6a9594adab772f525537cfef3aa2309"
+  },
+  "local_qualification": {
+    "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+    "dual_clock_tests_passed": 6,
+    "flags": "-std=c++17 -O2",
+    "full_hosted_ci": "PENDING",
+    "heartbeat_tests_passed": 8,
+    "regtest": "NOT_RUN"
+  },
+  "local_reproduction": {
+    "heartbeat_failed_tests": 2,
+    "old_header": "vector::_M_range_insert"
+  },
+  "parent_remote_commit": "e1f92ee3bfa17e50e09c286b3918f57d9bda79e4",
+  "phase": "39I_HOSTED_PORTABILITY_CORRECTION",
+  "source_sha256_hashes": {
+    "docs/V39_PROPOSED_RELEASE_REPORT.md": "0xac2097d42e287978e8ad87d4c82a5a0290fed3083d55c7dd50e6155d72d67a26",
+    "src/protocol/ambient_ai_epoch.hpp": "0x4406bdaccb6f2cc2c4349acffa69d64fd7960609e9cfccd67a8b1ca4e3c9a327",
+    "tests/minigtest/gtest/gtest.h": "0x6d21b87a2e2946015732e343f60d02375c80e2fb67183ddf07fdd25dfd0b42a1",
+    "tests/test_heartbeat_activation.cpp": "0xa256617d6549ec694526f25316cd5f61150079e3c838871e3fdc4e76a30c4527"
+  }
+}

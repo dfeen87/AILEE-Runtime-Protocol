@@ -21,6 +21,29 @@ std::filesystem::path temp_test_dir(const std::string& name) {
 
 } // namespace
 
+TEST(HeartbeatActivationTest, AssertionsEvaluateStateMutatingOperandsExactlyOnce) {
+    int lhs = 0, rhs = 0;
+    EXPECT_EQ(++lhs, ++rhs);
+    EXPECT_EQ(lhs, 1);
+    EXPECT_EQ(rhs, 1);
+    ASSERT_EQ(++lhs, ++rhs);
+    EXPECT_EQ(lhs, 2);
+    EXPECT_EQ(rhs, 2);
+    EXPECT_NEAR(static_cast<double>(++lhs), static_cast<double>(++rhs), 1e-9);
+    EXPECT_EQ(lhs, 3);
+    EXPECT_EQ(rhs, 3);
+}
+
+TEST(HeartbeatActivationTest, CanonicalEmptyEpochRootsMatchIndependentBinaryFixtures) {
+    ailee::runtime::AmbientRuntime runtime(ailee::runtime::AmbientRuntimeConfig{});
+    ASSERT_TRUE(runtime.initialize());
+    // Independent SHA-256 of BE64(epoch,start,end), 32-byte L2 root
+    // with the low 16 bits in little-endian order, then four zero roots.
+    EXPECT_EQ(runtime.run_epoch(1).state_root, "bf3f8a82da4c61c4a675610542f1dd45a7ee8d07d5115dabc0a5a6fc90bf5d89");
+    EXPECT_EQ(runtime.run_epoch(10).state_root, "f9ca535706a6cc436849af2d694f83f29643c59f94dc63a9b686184c74949df7");
+    EXPECT_EQ(runtime.run_epoch(256).state_root, "e14740eb80f35599d53d9e8c14700256a6a9594adab772f525537cfef3aa2309");
+}
+
 TEST(HeartbeatActivationTest, CliArgValidationRejectsInvalidAndConflictingModes) {
     ailee::heartbeat::HeartbeatCliOptions opts;
     std::string err;
@@ -102,7 +125,7 @@ TEST(HeartbeatActivationTest, Bounded500TickSimulationSeparatesTicksFromEpochsAn
     ASSERT_TRUE(s2.success);
     EXPECT_EQ(s1.ticks_executed, 500u);
     EXPECT_EQ(s1.final_tick_index, 500u);
-    EXPECT_GT(s1.completed_epochs, 0u);
+    EXPECT_EQ(s1.completed_epochs, 10u);
     EXPECT_NE(s1.completed_epochs, s1.ticks_executed);
     EXPECT_EQ(s1.completed_epochs, s1.final_epoch_id);
     EXPECT_EQ(out1.str(), out2.str());

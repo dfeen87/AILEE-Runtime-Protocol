@@ -49,6 +49,11 @@
     "heartbeat_disabled_gate_rejected_nonzero_exit": 2
   },
   "phase": "39I",
+  "portability_recheck": {
+    "path": "artifacts/v39/phase39i_portability_recheck.json",
+    "result_scope": "Targeted native 8+6 tests; full hosted CI pending",
+    "sha256": "0xcc43e863eb83eed0d144a85aae9e6e3088de56eab48d52cc8206d736f1469d1f"
+  },
   "proposed_version": "39.0.0",
   "pytest_suite": {
     "command": ".venv/bin/python -m pytest -v",

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <exception>
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <sstream>
@@ -120,6 +121,15 @@ void ExpectBinary(bool result,
     }
 }
 
+// Evaluate both expressions exactly once, including state-mutating calls.
+// Passing them directly also preserves temporary lifetimes during comparison.
+template <typename A, typename B, typename Comparator>
+void ExpectComparison(const A& lhs, const B& rhs, Comparator compare,
+                      const char* op, const char* expr_lhs, const char* expr_rhs,
+                      const char* file, int line, bool fatal) {
+    ExpectBinary(compare(lhs, rhs), lhs, rhs, op, expr_lhs, expr_rhs, file, line, fatal);
+}
+
 inline void ExpectTrue(bool result,
                        const char* expr,
                        const char* file,
@@ -173,44 +183,44 @@ inline void ExpectTrue(bool result,
                                   #CONDITION, __FILE__, __LINE__, true)
 
 #define EXPECT_EQ(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) == (B), (A), (B), "==", #A, #B,        \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l == ailee_r; }, "==", #A, #B,        \
                                     __FILE__, __LINE__, false)
 
 #define EXPECT_NE(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) != (B), (A), (B), "!=", #A, #B,        \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l != ailee_r; }, "!=", #A, #B,        \
                                     __FILE__, __LINE__, false)
 
 #define EXPECT_LT(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) < (B), (A), (B), "<", #A, #B,          \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l < ailee_r; }, "<", #A, #B,          \
                                     __FILE__, __LINE__, false)
 
 #define EXPECT_GT(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) > (B), (A), (B), ">", #A, #B,          \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l > ailee_r; }, ">", #A, #B,          \
                                     __FILE__, __LINE__, false)
 
 // NEW: >= and <= support
 #define EXPECT_GE(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) >= (B), (A), (B), ">=", #A, #B,        \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l >= ailee_r; }, ">=", #A, #B,        \
                                     __FILE__, __LINE__, false)
 
 #define EXPECT_LE(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) <= (B), (A), (B), "<=", #A, #B,        \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l <= ailee_r; }, "<=", #A, #B,        \
                                     __FILE__, __LINE__, false)
 
 #define ASSERT_EQ(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) == (B), (A), (B), "==", #A, #B,        \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l == ailee_r; }, "==", #A, #B,        \
                                     __FILE__, __LINE__, true)
 
 #define ASSERT_NE(A, B)                                                       \
-    ::testing::detail::ExpectBinary((A) != (B), (A), (B), "!=", #A, #B,        \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return ailee_l != ailee_r; }, "!=", #A, #B,        \
                                     __FILE__, __LINE__, true)
 
 #define EXPECT_DOUBLE_EQ(A, B)                                                \
-    ::testing::detail::ExpectBinary(std::abs((A) - (B)) < 1e-9, (A), (B), "==", #A, #B, \
+    ::testing::detail::ExpectComparison((A), (B), [](const auto& ailee_l, const auto& ailee_r) { return std::abs(ailee_l - ailee_r) < 1e-9; }, "==", #A, #B, \
                                     __FILE__, __LINE__, false)
 
 #define EXPECT_NEAR(A, B, C)                                                  \
-    ::testing::detail::ExpectBinary(std::abs((A) - (B)) <= (C), (A), (B), "NEAR", #A, #B, \
+    ::testing::detail::ExpectComparison((A), (B), [&](const auto& ailee_l, const auto& ailee_r) { return std::abs(ailee_l - ailee_r) <= (C); }, "NEAR", #A, #B, \
                                     __FILE__, __LINE__, false)
 
 #define SUCCEED() ::testing::detail::DummyStream()
