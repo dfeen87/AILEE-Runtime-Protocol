@@ -678,6 +678,19 @@ target_link_libraries(ailee_dual_clock
         Threads::Threads
 )
 
+add_executable(ailee_independence_audit
+    src/tools/ailee_independence_cli.cpp
+)
+target_include_directories(ailee_independence_audit PRIVATE include src)
+target_link_libraries(ailee_independence_audit
+    PRIVATE
+        ailee_adapters
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
 # Link yaml-cpp if found (for policy system)
 if(yaml-cpp_FOUND)
     target_link_libraries(ailee_node PRIVATE yaml-cpp)
@@ -724,6 +737,8 @@ add_library(ailee_adapters STATIC
     src/ailee/approval/ApprovalGate.cpp
     src/ailee/auth/AuthorizationEnvelope.cpp
     src/ailee/auth/CryptoVerifier.cpp
+    src/ailee/independence/TrustGraph.cpp
+    src/ailee/independence/IndependenceOracle.cpp
     src/ailee/protocol/RuntimeProtocol.cpp
     src/ailee/dual_clock/DualClockTypes.cpp
     src/ailee/dual_clock/BitcoinRpcObserver.cpp
@@ -1202,6 +1217,11 @@ if(BUILD_TESTS)
     target_include_directories(v39_auth_tests PRIVATE include src)
     target_link_libraries(v39_auth_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
     add_test(NAME V39AuthTests COMMAND v39_auth_tests)
+
+    add_executable(v39_independence_tests tests/test_v39_independence.cpp)
+    target_include_directories(v39_independence_tests PRIVATE include src)
+    target_link_libraries(v39_independence_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
+    add_test(NAME V39IndependenceTests COMMAND v39_independence_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests
