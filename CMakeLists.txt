@@ -664,6 +664,20 @@ target_link_libraries(ailee_l2_verify
         OpenSSL::Crypto
 )
 
+add_executable(ailee_dual_clock
+    src/tools/ailee_dual_clock_cli.cpp
+)
+target_include_directories(ailee_dual_clock PRIVATE include src)
+target_link_libraries(ailee_dual_clock
+    PRIVATE
+        ailee_adapters
+        ailee_l5_compression
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
 # Link yaml-cpp if found (for policy system)
 if(yaml-cpp_FOUND)
     target_link_libraries(ailee_node PRIVATE yaml-cpp)
@@ -709,6 +723,11 @@ add_library(ailee_adapters STATIC
     src/ailee/compartments/CompartmentStateMachine.cpp
     src/ailee/approval/ApprovalGate.cpp
     src/ailee/protocol/RuntimeProtocol.cpp
+    src/ailee/dual_clock/DualClockTypes.cpp
+    src/ailee/dual_clock/BitcoinRpcObserver.cpp
+    src/ailee/dual_clock/ObservationJournal.cpp
+    src/ailee/dual_clock/CheckpointStateMachine.cpp
+    src/ailee/dual_clock/DualClockRuntime.cpp
     src/webserver/RouteRegistry.cpp
     src/kernel/Hooks.cpp
     src/runtime/StateProjection.cpp
@@ -1171,6 +1190,11 @@ if(BUILD_TESTS)
     target_include_directories(heartbeat_tests PRIVATE include src)
     target_link_libraries(heartbeat_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
     add_test(NAME HeartbeatTests COMMAND heartbeat_tests)
+
+    add_executable(dual_clock_tests tests/test_dual_clock.cpp src/rpc/RpcSandboxSimulator.cpp)
+    target_include_directories(dual_clock_tests PRIVATE include src)
+    target_link_libraries(dual_clock_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
+    add_test(NAME DualClockTests COMMAND dual_clock_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests

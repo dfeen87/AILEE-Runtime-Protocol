@@ -1,0 +1,341 @@
+#include "ailee/dual_clock/DualClockRuntime.hpp"
+#include "ailee/dual_clock/BitcoinRpcObserver.hpp"
+#include "ailee/dual_clock/CheckpointStateMachine.hpp"
+#include "ailee/dual_clock/ObservationJournal.hpp"
+#include "rpc/BitcoinRPCClient.h"
+#include <gtest/gtest.h>
+#include <filesystem>
+#include <memory>
+#include <vector>
+
+using namespace ailee::dual_clock;
+
+namespace {
+
+std::filesystem::path temp_dc_dir(const std::string& name) {
+    auto p = std::filesystem::temp_directory_path() / ("ailee_dc_test_" + name);
+    std::filesystem::remove_all(p);
+    std::filesystem::create_directories(p);
+    return p;
+}
+
+} // namespace
+
+TEST(DualClockTest, EnforcesExplicitModeSeparationAndReadOnlyBoundaries) {
+    auto sim_obs = std::make_shared<SimulatedChainObserver>();
+
+    // Mode mismatch must throw (no automatic fallback from mock to mainnet or regtest)
+    DualClockConfig mainnet_cfg;
+    mainnet_cfg.mode = OperatingMode::MAINNET_READ_ONLY;
+    bool threw = false;
+    try {
+        DualClockRuntime runtime(mainnet_cfg, sim_obs);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    // MAINNET_READ_ONLY requires explicit opt-in
+    BitcoinRpcEndpointConfig rpc_cfg;
+    rpc_cfg.mode = OperatingMode::MAINNET_READ_ONLY;
+    rpc_cfg.rpc_url = "http://127.0.0.1:8332";
+    rpc_cfg.rpc_user = "ext_user";
+    rpc_cfg.rpc_password = "ext_password";
+    rpc_cfg.opt_in_mainnet_read_only = false;
+    BitcoinCoreRpcObserver unopted(rpc_cfg);
+    std::string err;
+    EXPECT_FALSE(unopted.validate_config(&err));
+
+    // Read-only RPC observer strictly forbids write/wallet methods
+    rpc_cfg.opt_in_mainnet_read_only = true;
+    BitcoinCoreRpcObserver read_only_obs(rpc_cfg);
+    EXPECT_TRUE(read_only_obs.validate_config(&err));
+    EXPECT_TRUE(read_only_obs.is_method_allowed("getblockchaininfo"));
+    EXPECT_TRUE(read_only_obs.is_method_allowed("getblockheader"));
+    EXPECT_FALSE(read_only_obs.is_method_allowed("sendrawtransaction"));
+    EXPECT_FALSE(read_only_obs.is_method_allowed("createrawtransaction"));
+    EXPECT_FALSE(read_only_obs.is_method_allowed("signrawtransactionwithwallet"));
+    EXPECT_FALSE(read_only_obs.is_method_allowed("sendtoaddress"));
+
+    std::string dummy_res;
+    EXPECT_FALSE(read_only_obs.call_read_only_rpc("sendrawtransaction", "[\"00\"]", dummy_res, &err));
+
+    // Legacy BitcoinRPCClient also enforces readOnlyMode when requested
+    ailee::BitcoinRPCClient legacy_client("u", "p", "http://127.0.0.1:8332", true, true);
+    EXPECT_FALSE(legacy_client.broadcastCheckpoint("deadbeef"));
+}
+
+TEST(DualClockTest, FastClockRunsContinuouslyWithoutSettlementAndDistinguishesLocalCommitment) {
+    auto sim = std::make_shared<SimulatedChainObserver>();
+    sim->set_available(false); // External Bitcoin node unavailable
+
+    DualClockConfig cfg;
+    cfg.mode = OperatingMode::SIMULATED;
+    cfg.required_confirmations = 3;
+    DualClockRuntime runtime(cfg, sim);
+
+    // Reconciliation fails cleanly without crashing or falling back
+    std::string err;
+    EXPECT_FALSE(runtime.reconcile_with_external_clock(&err));
+    EXPECT_FALSE(runtime.is_external_connected());
+
+    // Fast execution clock continues advancing and making local commitments
+    ASSERT_TRUE(runtime.step_fast_clock(120, &err));
+    const auto sum = runtime.summary();
+    EXPECT_EQ(sum.fast_tick_index, 120u);
+    EXPECT_GT(sum.completed_epochs, 0u);
+    EXPECT_FALSE(sum.external_connected);
+
+    // Every locally committed checkpoint MUST report on_chain_settled == false
+    bool saw_locally_committed = false;
+    bool saw_provisional = false;
+    for (const auto& cp : runtime.checkpoints().checkpoints()) {
+        EXPECT_FALSE(cp.on_chain_settled);
+        if (cp.state == CheckpointState::LOCALLY_COMMITTED) saw_locally_committed = true;
+        if (cp.state == CheckpointState::PROVISIONAL) saw_provisional = true;
+    }
+    EXPECT_TRUE(saw_locally_committed);
+    EXPECT_TRUE(saw_provisional);
+    EXPECT_TRUE(runtime.journal().verify_integrity());
+}
+
+TEST(DualClockTest, ZmqMissingSequenceDuplicatesDelayedAndRpcReconciliation) {
+    auto sim = std::make_shared<SimulatedChainObserver>();
+    auto b1 = sim->mine_next_block();
+    auto b2 = sim->mine_next_block();
+    auto b3 = sim->mine_next_block();
+
+    DualClockConfig cfg;
+    cfg.mode = OperatingMode::SIMULATED;
+    cfg.required_confirmations = 3;
+    DualClockRuntime runtime(cfg, sim);
+
+    std::string err;
+    ASSERT_TRUE(runtime.step_fast_clock(60, &err)); // 1 local commitment
+
+    // Receive ZMQ seq=1 for b1
+    auto z1 = runtime.ingest_zmq_hint(ZmqBlockHint{b1.block_hash, 1, 0}, false);
+    EXPECT_TRUE(z1.accepted);
+    EXPECT_FALSE(z1.is_duplicate);
+
+    // Duplicate ZMQ seq=1 for b1 must be ignored idempotently
+    auto z1_dup = runtime.ingest_zmq_hint(ZmqBlockHint{b1.block_hash, 1, 0}, false);
+    EXPECT_TRUE(z1_dup.is_duplicate);
+    EXPECT_EQ(runtime.journal().duplicate_count(), 1u);
+
+    // Skip seq=2 (missing ZMQ notification!) and deliver seq=3 for b3
+    auto z3 = runtime.ingest_zmq_hint(ZmqBlockHint{b3.block_hash, 3, 0}, false);
+    EXPECT_TRUE(z3.accepted);
+    EXPECT_TRUE(z3.missing_sequence_detected);
+    EXPECT_EQ(runtime.journal().missing_sequence_count(), 1u);
+
+    // Delayed out-of-order ZMQ seq=2 for b2 arrives late
+    auto z2_late = runtime.ingest_zmq_hint(ZmqBlockHint{b2.block_hash, 2, 0}, false);
+    EXPECT_TRUE(z2_late.accepted);
+
+    // Reconcile via authoritative RPC: must backfill height 0, 1, 2, 3 in ancestry order
+    ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
+    EXPECT_TRUE(runtime.is_external_connected());
+    EXPECT_EQ(runtime.summary().external_height, 3u);
+    ASSERT_TRUE(runtime.journal().block_at_height(2).has_value());
+    EXPECT_EQ(runtime.journal().block_at_height(2)->block_hash, b2.block_hash);
+
+    // Checkpoint attached at height 3 starts EXTERNALLY_OBSERVED (1 conf < 3 required)
+    const auto& cps = runtime.checkpoints().checkpoints();
+    ASSERT_TRUE(cps.size() >= 2u);
+    EXPECT_EQ(cps[0].state, CheckpointState::EXTERNALLY_OBSERVED);
+    EXPECT_FALSE(cps[0].on_chain_settled);
+
+    // Mine 2 more blocks -> confirmations at height 3 reaches 3 -> CONFIRMATION_QUALIFIED
+    sim->mine_next_block();
+    sim->mine_next_block();
+    ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
+    auto qualified_cp = runtime.checkpoints().get_checkpoint(cps[0].checkpoint_id);
+    ASSERT_TRUE(qualified_cp.has_value());
+    EXPECT_EQ(qualified_cp->state, CheckpointState::CONFIRMATION_QUALIFIED);
+    EXPECT_TRUE(qualified_cp->on_chain_settled);
+    EXPECT_GE(qualified_cp->observed_confirmations, 3u);
+}
+
+TEST(DualClockTest, ReorgOrphansAffectedCheckpointsAndSupportsRollbackReconciliation) {
+    auto sim = std::make_shared<SimulatedChainObserver>();
+    sim->mine_next_block(); // height 1
+    sim->mine_next_block(); // height 2
+    sim->mine_next_block(); // height 3
+
+    DualClockConfig cfg;
+    cfg.mode = OperatingMode::SIMULATED;
+    cfg.required_confirmations = 2;
+    DualClockRuntime runtime(cfg, sim);
+
+    std::string err;
+    ASSERT_TRUE(runtime.step_fast_clock(60, &err)); // 1 local commitment
+    ASSERT_TRUE(runtime.reconcile_with_external_clock(&err)); // observed at height 3
+
+    sim->mine_next_block(); // height 4 -> height 3 now has 2 confs -> CONFIRMATION_QUALIFIED
+    ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
+    const std::string cp_id = runtime.checkpoints().checkpoints()[0].checkpoint_id;
+    auto before_reorg = runtime.checkpoints().get_checkpoint(cp_id);
+    ASSERT_TRUE(before_reorg.has_value());
+    EXPECT_EQ(before_reorg->state, CheckpointState::CONFIRMATION_QUALIFIED);
+    EXPECT_TRUE(before_reorg->on_chain_settled);
+
+    // Trigger 2-block reorg from fork height 2 (detaches blocks 3 and 4, mines 3', 4', 5')
+    auto new_branch = sim->trigger_reorg(2, 3, 4);
+    ASSERT_EQ(new_branch.size(), 3u);
+    ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
+
+    // Checkpoint observed on detached block 3 MUST transition to ORPHANED and clear on_chain_settled
+    auto after_reorg = runtime.checkpoints().get_checkpoint(cp_id);
+    ASSERT_TRUE(after_reorg.has_value());
+    EXPECT_EQ(after_reorg->state, CheckpointState::ORPHANED);
+    EXPECT_FALSE(after_reorg->on_chain_settled);
+    EXPECT_EQ(runtime.checkpoints().rollbacks().size(), 1u);
+    EXPECT_EQ(runtime.journal().reorg_count(), 1u);
+
+    // Execute explicit orphan rollback/reconciliation path -> re-anchored onto new canonical tip 5'
+    EXPECT_EQ(runtime.reconcile_orphaned_checkpoints("Re-anchor after 2-block reorg"), 1u);
+    auto reconciled = runtime.checkpoints().get_checkpoint(cp_id);
+    ASSERT_TRUE(reconciled.has_value());
+    EXPECT_EQ(reconciled->state, CheckpointState::EXTERNALLY_OBSERVED);
+    EXPECT_EQ(reconciled->observed_height, 5u);
+    EXPECT_EQ(reconciled->observed_block_hash, new_branch.back().block_hash);
+    EXPECT_FALSE(reconciled->on_chain_settled);
+}
+
+TEST(DualClockTest, IgnoresNonMonotonicBlockTimestampsAndQuarantinesContradictions) {
+    auto sim = std::make_shared<SimulatedChainObserver>();
+    DualClockConfig cfg;
+    cfg.mode = OperatingMode::SIMULATED;
+    DualClockRuntime runtime(cfg, sim);
+
+    // Direct valid blocks where block 2 has an earlier block timestamp than block 1
+    ExternalBlockObservation b1;
+    b1.height = 1;
+    b1.prev_block_hash = std::string(64, '0');
+    b1.block_hash = sha256_hex("b1");
+    b1.chainwork = std::string(63, '0') + "4";
+    b1.confirmations = 1;
+    b1.chain_name = "simulated";
+    b1.informational_block_time = 1700001000;
+    b1.connected = true;
+
+    ExternalBlockObservation b2;
+    b2.height = 2;
+    b2.prev_block_hash = b1.block_hash;
+    b2.block_hash = sha256_hex("b2");
+    b2.chainwork = std::string(63, '0') + "8";
+    b2.confirmations = 1;
+    b2.chain_name = "simulated";
+    b2.informational_block_time = 1700000500; // Backward timestamp must NOT block valid ancestry!
+    b2.connected = true;
+
+    EXPECT_EQ(runtime.ingest_direct_observation(ObservationSource::REPLAY_INPUT, 1, b1),
+              ValidationStatus::VALIDATED);
+    EXPECT_EQ(runtime.ingest_direct_observation(ObservationSource::REPLAY_INPUT, 2, b2),
+              ValidationStatus::VALIDATED);
+    EXPECT_EQ(runtime.summary().external_height, 2u);
+
+    // Stale lower-chainwork observation at height 1 must be marked STALE
+    ExternalBlockObservation stale_b1 = b1;
+    stale_b1.block_hash = sha256_hex("stale-b1");
+    stale_b1.chainwork = std::string(63, '0') + "3";
+    EXPECT_EQ(runtime.ingest_direct_observation(ObservationSource::REPLAY_INPUT, 3, stale_b1),
+              ValidationStatus::STALE);
+
+    // Contradictory equal-chainwork block at active tip height 2 must be quarantined
+    ExternalBlockObservation bad_b2 = b2;
+    bad_b2.block_hash = sha256_hex("contradictory-b2");
+    EXPECT_EQ(runtime.ingest_direct_observation(ObservationSource::REPLAY_INPUT, 4, bad_b2),
+              ValidationStatus::CONTRADICTORY);
+    EXPECT_TRUE(runtime.summary().quarantined);
+    EXPECT_TRUE(runtime.journal().verify_integrity());
+}
+
+TEST(DualClockTest, IndependentReplayAndRestartRecoveryProduceIdenticalState) {
+    const auto dir = temp_dc_dir("restart_replay");
+    const std::string state_dir = (dir / "state").string();
+
+    auto sim1 = std::make_shared<SimulatedChainObserver>();
+    auto b1 = sim1->mine_next_block();
+    auto b2 = sim1->mine_next_block();
+
+    // Build deterministic replay stream with fast ticks, ZMQ, delayed/duplicate, direct, and reorg events
+    std::vector<ReplayObservationEvent> events;
+    {
+        ReplayObservationEvent e;
+        e.kind = ReplayObservationEvent::Kind::FAST_TICKS;
+        e.fast_ticks = 55;
+        events.push_back(e);
+    }
+    {
+        ReplayObservationEvent e;
+        e.kind = ReplayObservationEvent::Kind::ZMQ_HINT;
+        e.zmq_hint = ZmqBlockHint{b1.block_hash, 1, 0};
+        events.push_back(e);
+    }
+    {
+        ReplayObservationEvent e;
+        e.kind = ReplayObservationEvent::Kind::ZMQ_HINT;
+        e.zmq_hint = ZmqBlockHint{b1.block_hash, 1, 0}; // duplicate
+        events.push_back(e);
+    }
+    {
+        ReplayObservationEvent e;
+        e.kind = ReplayObservationEvent::Kind::RECONCILE_RPC;
+        events.push_back(e);
+    }
+    {
+        ReplayObservationEvent e;
+        e.kind = ReplayObservationEvent::Kind::FAST_TICKS;
+        e.fast_ticks = 65;
+        events.push_back(e);
+    }
+
+    DualClockConfig cfg;
+    cfg.mode = OperatingMode::SIMULATED;
+    cfg.required_confirmations = 2;
+
+    DualClockRuntime rt_full(cfg, sim1);
+    std::string err;
+    ASSERT_TRUE(rt_full.replay_events(events, &err));
+    const auto full_sum = rt_full.summary();
+
+    // Independent second replay on fresh instance must match bit-for-bit
+    auto sim2 = std::make_shared<SimulatedChainObserver>();
+    sim2->mine_next_block();
+    sim2->mine_next_block();
+    DualClockRuntime rt_replay(cfg, sim2);
+    ASSERT_TRUE(rt_replay.replay_events(events, &err));
+    const auto replay_sum = rt_replay.summary();
+
+    EXPECT_EQ(replay_sum.fast_tick_index, full_sum.fast_tick_index);
+    EXPECT_EQ(replay_sum.local_state_root, full_sum.local_state_root);
+    EXPECT_EQ(replay_sum.last_journal_entry_hash, full_sum.last_journal_entry_hash);
+    EXPECT_EQ(replay_sum.checkpoint_count, full_sum.checkpoint_count);
+
+    // Restart recovery: run prefix, save snapshot, reload into fresh runtime, run suffix
+    auto sim3 = std::make_shared<SimulatedChainObserver>();
+    sim3->mine_next_block();
+    sim3->mine_next_block();
+    {
+        DualClockRuntime rt_part1(cfg, sim3);
+        std::vector<ReplayObservationEvent> prefix(events.begin(), events.begin() + 3);
+        ASSERT_TRUE(rt_part1.replay_events(prefix, &err));
+        ASSERT_TRUE(rt_part1.save_snapshot(state_dir, &err));
+    }
+    {
+        DualClockRuntime rt_part2(cfg, sim3);
+        ASSERT_TRUE(rt_part2.load_snapshot(state_dir, &err));
+        std::vector<ReplayObservationEvent> suffix(events.begin() + 3, events.end());
+        ASSERT_TRUE(rt_part2.replay_events(suffix, &err));
+        const auto part2_sum = rt_part2.summary();
+        EXPECT_EQ(part2_sum.fast_tick_index, full_sum.fast_tick_index);
+        EXPECT_EQ(part2_sum.local_state_root, full_sum.local_state_root);
+        EXPECT_EQ(part2_sum.last_journal_entry_hash, full_sum.last_journal_entry_hash);
+        EXPECT_EQ(part2_sum.checkpoint_count, full_sum.checkpoint_count);
+    }
+
+    (void)b2;
+    std::filesystem::remove_all(dir);
+}

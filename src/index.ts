@@ -13,3 +13,4 @@ export * from './config/CommClockConfig.js';
 export * from './governance.js';
 export * from './ledger.js';
 export * from './compartments.js';
+export * from './dual_clock.js';

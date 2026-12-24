@@ -25,6 +25,7 @@
 #include <atomic>
 #include <thread>
 #include <chrono>
+#include <functional>
 #include <iomanip>
 #include <sstream>
 #include <ctime>
@@ -46,6 +47,13 @@ public:
 
     void setReorgDetector(ailee::l1::ReorgDetector* detector) {
         reorgDetector_ = detector;
+    }
+
+    // Registers an untrusted ZMQ notification callback (blockHash, zmqSeq, hasZmqSeq).
+    void setBlockNotificationCallback(
+        std::function<void(const std::string& blockHash, uint64_t zmqSeq, bool hasZmqSeq)> cb
+    ) {
+        blockNotificationCallback_ = std::move(cb);
     }
 
     void setSidechainBridge(ailee::SidechainBridge* bridge, const std::vector<uint8_t>& bridgeAddress) {
@@ -95,11 +103,27 @@ public:
                     continue; 
                 }
 
-                // 2. Receive Payload
-                // If we got a topic, we MUST get a payload. If this blocks, it's a protocol error.
+                // 2. Receive Payload (and optional 4-byte LE sequence frame)
                 if (!subscriber_.recv(payload, zmq::recv_flags::none)) {
                     std::cerr << "[WARN] Received topic but no payload. Dropping frame." << std::endl;
                     continue;
+                }
+                uint64_t zmqSeq = 0;
+                bool hasZmqSeq = false;
+                if (subscriber_.get(zmq::sockopt::rcvmore)) {
+                    zmq::message_t seqFrame;
+                    if (subscriber_.recv(seqFrame, zmq::recv_flags::none) && seqFrame.size() == 4) {
+                        const auto* s = static_cast<const uint8_t*>(seqFrame.data());
+                        zmqSeq = static_cast<uint64_t>(s[0]) |
+                                 (static_cast<uint64_t>(s[1]) << 8) |
+                                 (static_cast<uint64_t>(s[2]) << 16) |
+                                 (static_cast<uint64_t>(s[3]) << 24);
+                        hasZmqSeq = true;
+                    }
+                    while (subscriber_.get(zmq::sockopt::rcvmore)) {
+                        zmq::message_t discard;
+                        if (!subscriber_.recv(discard, zmq::recv_flags::none)) break;
+                    }
                 }
 
                 // 3. Process Data
@@ -108,7 +132,7 @@ public:
                 if (topic_str == "rawtx") {
                     handleTransaction(payload);
                 } else if (topic_str == "hashblock") {
-                    handleBlock(payload);
+                    handleBlock(payload, zmqSeq, hasZmqSeq);
                 }
 
             } catch (const zmq::error_t& e) {
@@ -137,6 +161,7 @@ private:
     ailee::l1::ReorgDetector* reorgDetector_ = nullptr;
     ailee::SidechainBridge* bridge_ = nullptr;
     std::vector<uint8_t> bridgeAddressBytes_;
+    std::function<void(const std::string&, uint64_t, bool)> blockNotificationCallback_;
 
     // Helper: Convert Raw Bytes to Hex String (for Logs/Bridge)
     std::string toHex(const void* data, size_t size) {
@@ -157,17 +182,14 @@ private:
     }
 
     // Handler: Block Hash
-    void handleBlock(const zmq::message_t& payload) {
-        // Bitcoin Core sends block hashes as raw 32 bytes (Little Endian usually)
+    void handleBlock(const zmq::message_t& payload, uint64_t zmqSeq = 0, bool hasZmqSeq = false) {
         if (payload.size() == 32) {
             std::string blockHash = toHex(payload.data(), payload.size());
-            std::cout << ">>> NEW BLOCK MINED: " << blockHash << " <<<" << std::endl;
-            
-            // If ReorgDetector is connected, track this block
-            if (reorgDetector_) {
-                // ZMQ 'hashblock' does not carry the block height; we use a local
-                // sequential counter as a best-effort approximation until an RPC
-                // call can supply the real height.
+            std::cout << ">>> NEW BLOCK NOTIFICATION: " << blockHash << " <<<" << std::endl;
+
+            if (blockNotificationCallback_) {
+                blockNotificationCallback_(blockHash, zmqSeq, hasZmqSeq);
+            } else if (reorgDetector_) {
                 uint64_t approxHeight = ++zmqBlockSeq_;
                 uint64_t ts = static_cast<uint64_t>(std::time(nullptr));
                 auto reorgEvent = reorgDetector_->detectReorg(approxHeight, blockHash, ts);
@@ -180,7 +202,6 @@ private:
                 }
             }
 
-            // Trigger AILEE TPS Re-calibration
             std::cout << "[AILEE] Triggering TPS Optimization for new block..." << std::endl;
         } else {
             std::cerr << "[WARN] Invalid Block Hash size: " << payload.size() << std::endl;
@@ -212,6 +233,12 @@ private:
         reorgDetector_ = detector;
     }
 
+    void setBlockNotificationCallback(
+        std::function<void(const std::string& blockHash, uint64_t zmqSeq, bool hasZmqSeq)> cb
+    ) {
+        blockNotificationCallback_ = std::move(cb);
+    }
+
     void setSidechainBridge(ailee::SidechainBridge* bridge, const std::vector<uint8_t>& bridgeAddress) {
         bridge_ = bridge;
         bridgeAddressBytes_ = bridgeAddress;
@@ -232,6 +259,7 @@ private:
     ailee::l1::ReorgDetector* reorgDetector_;
     ailee::SidechainBridge* bridge_ = nullptr;
     std::vector<uint8_t> bridgeAddressBytes_;
+    std::function<void(const std::string&, uint64_t, bool)> blockNotificationCallback_;
 #endif
 };
 
