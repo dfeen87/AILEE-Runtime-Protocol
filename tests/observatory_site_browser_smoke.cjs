@@ -18,7 +18,7 @@ async function main(){
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),"ailee-browser-"));
  let tamper=false,proc,ws,server,result;
  const processGroup=process.platform!=="win32";
- const requests=[],errors=[],pending=new Map();let counter=0,browserExit;
+ const requests=[],errors=[],pending=new Map();let counter=0;
  try{
   server=http.createServer((req,res)=>{
    const part=req.url==="/"?"index.html":req.url.slice(1);
@@ -30,17 +30,9 @@ async function main(){
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const origin="http://127.0.0.1:"+server.address().port;
   proc=spawn(chromium,["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-first-run","--no-default-browser-check","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","pipe"],detached:processGroup});
-  let stderr="";proc.stderr.on("data",b=>{stderr=(stderr+b).slice(-3000)});
-  proc.on("error",e=>{browserExit=e.message});proc.on("exit",code=>{browserExit="Chrome exited: "+code+" "+stderr});
-  const portFile=path.join(profile,"DevToolsActivePort");
-  for(let i=0;i<100&&!fs.existsSync(portFile);i++){if(browserExit)throw Error(browserExit);await wait(100)}
-  assert.ok(fs.existsSync(portFile),"Chrome CDP did not initialize");
-  const port=fs.readFileSync(portFile,"utf8").split("\n")[0];
-  const base="http://127.0.0.1:"+port;
-  const version=await (await fetch(base+"/json/version")).json();
-  const tabs=await (await fetch(base+"/json/list")).json();
-  const tab=tabs.find(t=>t.type==="page");assert.ok(tab,"Chrome page target missing");
-  ws=new WebSocket(tab.webSocketDebuggerUrl);
+  const {waitForChrome}=await import("../live-observer/tests/browser-startup.mjs");
+  const {version,webSocketDebuggerUrl}=await waitForChrome(proc,profile);
+  ws=new WebSocket(webSocketDebuggerUrl);
   await new Promise((ok,bad)=>{const t=setTimeout(()=>bad(Error("CDP websocket timeout")),5000);ws.addEventListener("open",()=>{clearTimeout(t);ok()},{once:true});ws.addEventListener("error",e=>{clearTimeout(t);bad(Error("CDP websocket error"))},{once:true})});
   ws.addEventListener("message",ev=>{
    const m=JSON.parse(ev.data);
