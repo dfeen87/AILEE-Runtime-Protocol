@@ -39,6 +39,29 @@
     "heartbeat_verifier_output": "Heartbeat log verified: ticks=500, epochs=10, final_state_root=0x7c4da4df23b9a104628ba32aa3c33d006d2453119e4b6717d835b6add5337e64"
   },
   "historical_qualification_scope": "Phase 39I prior to boundary follow-up; historical counts and source hashes preserved",
+  "metadata_checker_recheck": {
+    "local_regressions": {
+      "checker_exit_code": 0,
+      "disposition": "matching runtime assignments accepted; conflicting, missing and malformed assignments rejected",
+      "tests_passed": 4,
+      "version": "38.0.0"
+    },
+    "new_hosted_run": "PENDING",
+    "parent_remote_commit": "19f022b83f9cba0adccc0a7f280a599e93a78258",
+    "prior_hosted_run": 51530516333,
+    "prior_hosted_steps": {
+      "heartbeat_ignite": "skipped",
+      "mempool_integration": "success",
+      "metadata": "failure",
+      "native_ctest": "success",
+      "python_tests": "success",
+      "typescript": "success"
+    },
+    "source_sha256_hashes": {
+      "scripts/check-metadata.sh": "0x2cdd38fb2a888ed4b5b4bb049b4215fb992ae8d8557e5cfbb1ee5f4e8d348cb5",
+      "tests/test_metadata_check.py": "0xc8cf099cd8fcc175577ae7bb9d10267da9df390dc83bec619a5eb373eb834bf3"
+    }
+  },
   "normal_build_off": {
     "cmake_flag": "-DENABLE_HEARTBEAT=OFF",
     "ctest": {
