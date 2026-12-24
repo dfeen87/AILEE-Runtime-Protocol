@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AILEE | Network Observatory Studio</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><header><div class="brand">AILEE <span>NETWORK OBSERVATORY</span></div><div class="tag">40E · LOCAL RESEARCH PREVIEW</div></header>
+<main><h1>One observatory. Two evidence domains.</h1><p class="lead">Explore verified <strong>model structure</strong> alongside independently inspected public Bitcoin reports. No shared execution identity, clock alignment, authority or settlement is inferred.</p>
+<div class="grid">
+<section class="panel" aria-labelledby="model-title"><div class="eyebrow">01 / MODEL · FROZEN</div><h2 id="model-title">Governed execution graph</h2><p class="muted">Pinned v39.1.0 bounded simulation; not live execution.</p><div class="metrics"><div><b id="node-count">—</b><span>Vertices</span></div><div><b id="edge-count">—</b><span>Relationships</span></div></div>
+<label for="kind">Filter node type</label><select id="kind"><option value="">All types</option></select><label for="search">Find vertex by ID</label><input id="search" type="search" placeholder="e.g. tick:250 or checkpoint" autocomplete="off">
+<div id="results" class="results" aria-live="polite"></div><p id="model-status" class="muted" role="status">Verifying pinned graph…</p>
+<div class="diagram"><svg id="neighborhood" role="img" aria-label="Selected model vertex and its incident neighbors" viewBox="0 0 660 300"></svg></div>
+<h3 id="selected">Select a vertex</h3><pre id="detail"></pre><h3>Incident relationships</h3><div id="relationships"></div><details><summary>Evidence digests</summary><code id="model-digest">—</code><code id="site-digest">—</code></details></section>
+<section class="panel" aria-labelledby="live-title"><div class="eyebrow">02 / OBSERVATION · READ ONLY</div><h2 id="live-title">Bitcoin observation journal</h2><p class="muted">Distinct public providers; not independent Bitcoin node validation.</p>
+<div class="status-row"><span id="live-badge" class="badge">WAITING</span><button id="refresh" type="button">Refresh reports</button></div><p id="live-context" class="muted" role="status"></p>
+<div class="metrics"><div><b id="bucket-count">—</b><span>Reported buckets</span></div><div><b id="agree-count">—</b><span>Two-source agreement</span></div><div><b id="partial-count">—</b><span>Not two-source agreement</span></div></div>
+<div id="observations" aria-live="polite"></div><p id="live-error" role="status" class="muted"></p></section></div>
+<section class="boundary"><strong>Boundary</strong> · Read-only local preview. No commands, wallet, transactions, execution control, authorizations or public deployment. Live source failures stay visible; old captures are labeled as frozen or stale. The two panels have no causal relationship.</section>
+</main></body></html>

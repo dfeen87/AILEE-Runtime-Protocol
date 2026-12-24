@@ -1,0 +1,124 @@
+name: Live observation lab (isolated test)
+on:
+  pull_request:
+    paths:
+      - 'live-observer/**'
+      - '.github/workflows/live-observer.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'live-observer/**'
+      - '.github/workflows/live-observer.yml'
+permissions:
+  contents: read
+jobs:
+  offline-qualification:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Bounded observer and browser-model tests
+        working-directory: live-observer
+        run: node --test tests/*.test.mjs
+      - name: Independent read-only evidence export and qualification tests
+        working-directory: live-observer
+        run: python3 -m unittest discover -s tests -p test_evidence_export.py -v
+      - name: Reproduce Phase 40B offline fault evidence
+        working-directory: live-observer
+        run: |
+          node research/phase40b/run.mjs --check
+          python3 research/phase40b/verify.py > /tmp/ailee-phase40b-independent.json
+          cmp /tmp/ailee-phase40b-independent.json research/phase40b/independent-replay.json
+      - name: Phase 40C frozen evidence adapter and byte replay
+        working-directory: live-observer/research/phase40c
+        run: |
+          python3 -m unittest -v test_adapter
+          PIN="$(cat capture-pin.sha256)"
+          python3 adapter.py build --inputs inputs --capture-pin "$PIN" --bundle /tmp/ailee-40c-replay.json
+          cmp /tmp/ailee-40c-replay.json composite.json
+          python3 adapter.py render --inputs inputs --capture-pin "$PIN" --bundle /tmp/ailee-40c-replay.json --html /tmp/ailee-40c-replay.html
+          cmp /tmp/ailee-40c-replay.html inspection.html
+      - name: Phase 40D local publication and interruption qualification
+        working-directory: live-observer/research/phase40d
+        run: |
+          python3 qualify.py --check
+          python3 verify_qualification.py > /tmp/ailee-40d-independent.json
+          cmp /tmp/ailee-40d-independent.json independent-replay.json
+      - name: Phase 40E read-only local preview qualification
+        working-directory: live-observer/research/phase40e
+        run: |
+          python3 -m unittest -v test_preview
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node browser-smoke.mjs
+      - name: Phase 40F governed event-driven graph and bounded receipt replay
+        working-directory: live-observer/research/phase40f
+        run: |
+          python3 -m unittest -v test_engine
+          python3 qualify.py --check
+          python3 verify_qualification.py > /tmp/ailee-40f-independent.json
+          cmp /tmp/ailee-40f-independent.json independent-replay.json
+      - name: Phase 40G offline VCP proposal and mutation qualification
+        working-directory: live-observer/research/phase40g
+        run: |
+          python3 qualify.py --check
+          node verify.mjs > /tmp/ailee-40g-independent.json
+          cmp /tmp/ailee-40g-independent.json independent-replay.json
+      - name: Phase 40H SCITT COSE receipt and governed policy qualification
+        working-directory: live-observer/research/phase40h
+        run: |
+          node qualify.mjs --check
+          python3 verify.py > /tmp/ailee-40h-independent.json
+          cmp /tmp/ailee-40h-independent.json independent-replay.json
+      - name: Phase 40I authenticated producer continuity and rollback qualification
+        working-directory: live-observer/research/phase40i
+        run: |
+          node qualify.mjs --check
+          python3 verify.py > /tmp/ailee-40i-independent.json
+          cmp /tmp/ailee-40i-independent.json independent-replay.json
+      - name: Phase 40I independent witness equivocation and raw-key uniqueness audit
+        working-directory: live-observer/research/phase40i
+        run: |
+          node witness-audit-fixtures.mjs --check
+          python3 audit_witness.py > /tmp/ailee-40i-witness-audit.json
+          cmp /tmp/ailee-40i-witness-audit.json witness-audit-report.json
+      - name: Phase 40J build isolated locked FIPS204 signer and verifier environment
+        working-directory: live-observer/research/phase40j
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml --target-dir "$RUNNER_TEMP/ailee-40j-rust"
+          python3 -m venv "$RUNNER_TEMP/ailee-40j-venv"
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r requirements.txt
+      - name: Phase 40J hybrid COSE receipt and witness independent qualification
+        working-directory: live-observer/research/phase40j
+        run: |
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-40j-rust/debug/ailee-phase40j-pq-lab"
+          node qualify.mjs --check --fresh-output "$RUNNER_TEMP/ailee-40j-fresh.json"
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" verify.py --fresh "$RUNNER_TEMP/ailee-40j-fresh.json" > /tmp/ailee-40j-independent.json
+          cmp /tmp/ailee-40j-independent.json independent-replay.json
+      - name: Phase 40K seven-strata hybrid witness quorum and independent fault-set oracle
+        working-directory: live-observer/research/phase40k
+        run: |
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-40j-rust/debug/ailee-phase40j-pq-lab"
+          node qualify.mjs --check
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" verify.py > /tmp/ailee-40k-independent.json
+          cmp /tmp/ailee-40k-independent.json independent-replay.json
+      - name: Phase 40L signed continuity actual SIGKILL and independent disk/log qualification
+        working-directory: live-observer/research/phase40l
+        run: |
+          python3 qualify.py --check
+          python3 verify_archive.py > /tmp/ailee-40l-independent.json
+          cmp /tmp/ailee-40l-independent.json independent-replay.json
+      - name: Phase 40L.1 actual same-inode advisory lock release after SIGKILL
+        working-directory: live-observer/research/phase40l
+        timeout-minutes: 3
+        run: python3 lock_qualification.py --check
+      - name: Real Chrome with mocked observations (no public network)
+        working-directory: live-observer
+        run: |
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node tests/browser-smoke.mjs

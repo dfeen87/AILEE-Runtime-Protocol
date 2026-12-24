@@ -1,0 +1,15 @@
+{
+  "independently_reconciled_cases": 25,
+  "rejected_mutations": [
+    "remove_case",
+    "duplicate_case",
+    "claim_rollback_succeeded",
+    "claim_early_visibility",
+    "false_count",
+    "false_authority",
+    "alter_source_pin",
+    "alter_admission_clock",
+    "false_scope_limitations"
+  ],
+  "scope": "OFFLINE_LOCAL_PUBLICATION_LAB_ONLY"
+}

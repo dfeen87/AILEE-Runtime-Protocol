@@ -1,0 +1,193 @@
+{
+  "schema": "ailee-live-fault-lab-spec-v1",
+  "scope": "SYNTHETIC_OFFLINE_OBSERVER_FAULTS_ONLY",
+  "baseline_slot_ms": 1800000000000,
+  "scheduler_offset_ms": 55000,
+  "slot_steps": [
+    1,
+    2
+  ],
+  "profiles": [
+    {
+      "id": "same_tip",
+      "kind": "block",
+      "block": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "height": 100,
+        "previousblockhash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "timestamp": 1700000000
+      },
+      "expected_transition": "SAME_REPORTED_TIP"
+    },
+    {
+      "id": "direct_extension",
+      "kind": "block",
+      "block": {
+        "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "height": 101,
+        "previousblockhash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "timestamp": 1700000001
+      },
+      "expected_transition": "REPORTED_DIRECT_EXTENSION"
+    },
+    {
+      "id": "same_height_fork",
+      "kind": "block",
+      "block": {
+        "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "height": 100,
+        "previousblockhash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "timestamp": 1700000001
+      },
+      "expected_transition": "POSSIBLE_REORGANIZATION"
+    },
+    {
+      "id": "wrong_parent",
+      "kind": "block",
+      "block": {
+        "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "height": 101,
+        "previousblockhash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "timestamp": 1700000002
+      },
+      "expected_transition": "POSSIBLE_REORGANIZATION"
+    },
+    {
+      "id": "skipped_ancestry",
+      "kind": "block",
+      "block": {
+        "id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "height": 103,
+        "previousblockhash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "timestamp": 1700000003
+      },
+      "expected_transition": "GAP_OR_NONADJACENT_SAMPLE"
+    },
+    {
+      "id": "reported_regression",
+      "kind": "block",
+      "block": {
+        "id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "height": 99,
+        "previousblockhash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "timestamp": 1699999999
+      },
+      "expected_transition": "POSSIBLE_REORGANIZATION"
+    },
+    {
+      "id": "contradictory_metadata",
+      "kind": "block",
+      "block": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "height": 100,
+        "previousblockhash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "timestamp": 1700000077
+      },
+      "expected_transition": "POSSIBLE_REORGANIZATION"
+    },
+    {
+      "id": "http_error",
+      "kind": "http",
+      "expected_error": "HTTP_ERROR",
+      "expected_requests": 1
+    },
+    {
+      "id": "network_error",
+      "kind": "network",
+      "expected_error": "TIMEOUT_OR_NETWORK",
+      "expected_requests": 1
+    },
+    {
+      "id": "malformed_hash",
+      "kind": "malformed_hash",
+      "expected_error": "INVALID_RESPONSE",
+      "expected_requests": 1
+    },
+    {
+      "id": "mismatched_metadata",
+      "kind": "mismatched_metadata",
+      "expected_error": "INVALID_RESPONSE",
+      "expected_requests": 2
+    },
+    {
+      "id": "oversized_metadata",
+      "kind": "oversized_metadata",
+      "expected_error": "INVALID_RESPONSE",
+      "expected_requests": 2
+    }
+  ],
+  "recovery_sequence": [
+    {
+      "step": 0,
+      "profiles": [
+        "same_tip",
+        "same_tip"
+      ],
+      "agreement": "TWO_SOURCES_AGREE",
+      "transition": "NO_COMPARABLE_PREVIOUS"
+    },
+    {
+      "step": 1,
+      "profiles": [
+        "http_error",
+        "network_error"
+      ],
+      "agreement": "UNAVAILABLE",
+      "transition": "UNCLASSIFIED"
+    },
+    {
+      "step": 2,
+      "profiles": [
+        "network_error",
+        "direct_extension"
+      ],
+      "agreement": "ONE_SOURCE_ONLY",
+      "transition": "UNCLASSIFIED"
+    },
+    {
+      "step": 3,
+      "profiles": [
+        "same_tip",
+        "contradictory_metadata"
+      ],
+      "agreement": "SOURCE_DISAGREEMENT",
+      "transition": "UNCLASSIFIED"
+    },
+    {
+      "step": 5,
+      "profiles": [
+        "direct_extension",
+        "direct_extension"
+      ],
+      "agreement": "TWO_SOURCES_AGREE",
+      "transition": "NO_COMPARABLE_PREVIOUS"
+    },
+    {
+      "step": 6,
+      "profiles": [
+        "direct_extension",
+        "direct_extension"
+      ],
+      "agreement": "TWO_SOURCES_AGREE",
+      "transition": "SAME_REPORTED_TIP"
+    },
+    {
+      "step": 7,
+      "profiles": [
+        "same_height_fork",
+        "same_height_fork"
+      ],
+      "agreement": "TWO_SOURCES_AGREE",
+      "transition": "POSSIBLE_REORGANIZATION"
+    },
+    {
+      "step": 8,
+      "profiles": [
+        "same_height_fork",
+        "same_height_fork"
+      ],
+      "agreement": "TWO_SOURCES_AGREE",
+      "transition": "SAME_REPORTED_TIP"
+    }
+  ]
+}

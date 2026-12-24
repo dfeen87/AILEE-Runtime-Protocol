@@ -1,0 +1,8 @@
+[package]
+name = "ailee-phase40j-pq-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+fips204 = { version = "=0.5.1", default-features = false, features = ["ml-dsa-65"] }

@@ -1,0 +1,39 @@
+{
+  "independent_replay": {
+    "agreement": {
+      "ONE_SOURCE_ONLY": 140,
+      "SOURCE_DISAGREEMENT": 84,
+      "TWO_SOURCES_AGREE": 14,
+      "UNAVAILABLE": 50
+    },
+    "case_count": 288,
+    "provider_outcomes": {
+      "HTTP_ERROR": 48,
+      "INVALID_RESPONSE": 144,
+      "OK": 336,
+      "TIMEOUT_OR_NETWORK": 48
+    },
+    "recovery_rejection_cases": 4,
+    "recovery_sequence_records": 8,
+    "transition": {
+      "GAP_OR_NONADJACENT_SAMPLE": 1,
+      "NO_COMPARABLE_PREVIOUS": 7,
+      "POSSIBLE_REORGANIZATION": 4,
+      "REPORTED_DIRECT_EXTENSION": 1,
+      "SAME_REPORTED_TIP": 1,
+      "UNCLASSIFIED": 274
+    }
+  },
+  "rejected_mutations": [
+    "missing_case",
+    "false_success",
+    "false_time",
+    "false_transition",
+    "false_authority",
+    "false_total",
+    "false_provider",
+    "false_backfill",
+    "false_recovery"
+  ],
+  "scope": "SYNTHETIC_OFFLINE_OBSERVER_FAULTS_ONLY"
+}

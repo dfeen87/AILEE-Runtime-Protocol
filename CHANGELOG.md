@@ -14,6 +14,41 @@ This change improves alignment between documentation and current implementation 
 
 ---
 
+## v40.0.0 — Layered Execution Evidence
+
+### Added
+- Isolated public Bitcoin tip-report collector with independent read-only
+  evidence export, explicit provider failure/gap classification and a
+  preregistered 24-hour campaign (288 expected slots; final results pending).
+- Compound provider-failure matrix, typed evidence-domain composition,
+  local publication/recovery laboratory, loopback preview and governed
+  event-driven graph extension; unknown ancestry holds receipt admission.
+- Offline Ambient AI VCP interoperability contract, SCITT/COSE inclusion
+  and consistency receipts, independent producer/witness continuity and
+  equivocation audit, and conjunctive Ed25519/ML-DSA-65 paired envelopes.
+- Seven-strata declared dependency and uniform threshold-family feasibility
+  qualification, including the eight-witness counterexample.
+- Signed failure/continuity harness with 13 local attempts, 14 signed entries,
+  nine genuine SIGKILLs, 11 rejected disk/log mutations and independent
+  archive/disk verification; supplemental same-inode lock-release test.
+
+### Changed
+- Reconciled active release identifiers and checks to 40.0.0. Preserve all
+  frozen phase artifacts, v39.0.0 governance policy and constitution,
+  legacy advisory ledger source identifier, Worker configuration and
+  fixed live campaign.
+
+### Qualification and scope
+The exact release-metadata commit requires fresh hosted CI and main-branch
+qualification. See [Phase 40 research records](live-observer/research/)
+for bounded, individually qualified laboratories. Registration, signatures,
+witness votes and provider agreement do not prove execution authority or
+Bitcoin mainnet settlement. Actual live external witness deployment, end-to-end
+composition, production security, and physical power-loss durability remain
+unqualified. The final 40A export is a separate evidence milestone.
+
+---
+
 ## v39.1.0 — Governed Observatory Publication
 
 ### Added

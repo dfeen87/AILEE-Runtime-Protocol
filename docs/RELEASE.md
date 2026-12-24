@@ -1,6 +1,18 @@
 # Release Process (Draft)
 
-## Release candidate: 39.1.0
+## Release candidate: 40.0.0
+
+Phase 40 adds the optional live Bitcoin tip-report observation surface and
+isolated layered evidence laboratories through 40L.1. All required hosted
+workflows must pass on the exact versioned head before an author-approved
+merge, and main-branch qualification must pass before tagging. Keep the
+preregistered 40A 24-hour collection untouched and archive the actual export
+after its eligibility cutoff. Software release qualification is separate
+from final operational campaign results. See [Phase 40](../live-observer/README.md).
+Existing governance identifiers, historical manifests, and deployed Worker
+configuration are not version-bumped with the software release.
+
+## Historical release candidate: 39.1.0
 
 The v39.1.0 candidate adds opt-in, governed publication of verified research
 snapshots using short-lived main-workflow identity, exact hosted file checks

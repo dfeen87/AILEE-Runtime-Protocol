@@ -1,0 +1,34 @@
+{
+  "independent_reconciliation": {
+    "genuine_report_replay": {
+      "edges": 38,
+      "entries": 12,
+      "receipts": 2,
+      "vertices": 27
+    },
+    "repeated_block": {
+      "edges": 14,
+      "entries": 5,
+      "receipts": 1,
+      "vertices": 11
+    },
+    "synthetic": {
+      "edges": 70,
+      "entries": 22,
+      "receipts": 5,
+      "vertices": 46
+    }
+  },
+  "rejected_mutations": [
+    "missing_check",
+    "false_decision",
+    "false_authority_rehashed",
+    "duplicate_receipt",
+    "false_graph_edge",
+    "false_capture_pin",
+    "alter_real_report",
+    "false_hold",
+    "false_reported_count"
+  ],
+  "scope": "OFFLINE_GOVERNED_REPORTED_BLOCK_REPLAY_ONLY"
+}

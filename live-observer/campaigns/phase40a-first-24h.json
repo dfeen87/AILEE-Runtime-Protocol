@@ -1,0 +1,9 @@
+{
+  "schema": "ailee-live-campaign-v1",
+  "campaign_id": "phase40a-first-24h",
+  "start_utc": "2026-12-24T17:00:00Z",
+  "end_utc": "2026-12-25T17:00:00Z",
+  "interval_ms": 300000,
+  "source_commit": "9eb8c9244ca704dee73ecaf974dd662d76491006",
+  "worker_version": "ccae3acd-ccf5-4a7a-bb9e-03bb1c50d49e"
+}
