@@ -691,6 +691,20 @@ target_link_libraries(ailee_independence_audit
         Threads::Threads
 )
 
+add_executable(ailee_resilience_lab
+    src/tools/ailee_resilience_lab.cpp
+)
+target_include_directories(ailee_resilience_lab PRIVATE include src)
+target_link_libraries(ailee_resilience_lab
+    PRIVATE
+        ailee_adapters
+        ailee_l5_compression
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
 # Link yaml-cpp if found (for policy system)
 if(yaml-cpp_FOUND)
     target_link_libraries(ailee_node PRIVATE yaml-cpp)
@@ -1228,6 +1242,11 @@ if(BUILD_TESTS)
     target_include_directories(v39_epoch_recovery_tests PRIVATE include src)
     target_link_libraries(v39_epoch_recovery_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
     add_test(NAME V39EpochRecoveryTests COMMAND v39_epoch_recovery_tests)
+
+    add_executable(v39_laboratory_tests tests/test_v39_laboratory.cpp)
+    target_include_directories(v39_laboratory_tests PRIVATE include src)
+    target_link_libraries(v39_laboratory_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
+    add_test(NAME V39LaboratoryTests COMMAND v39_laboratory_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests
