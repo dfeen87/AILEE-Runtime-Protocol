@@ -136,3 +136,17 @@ python3 research/phase40b/verify.py
 
 See `research/phase40b/README.md` for denominators, observed outcomes and
 scope. The hosted CI independently recomputes both committed evidence files.
+
+
+## Phase 40C: bounded read-only evidence adapter
+
+The adapter independently reconstructs the existing published v39.1.0
+synthetic model graph and co-presents it with a frozen public capture of
+the separate live observer. Namespaced model and observation vertices
+retain their respective inputs; the only bridge is a presentation context
+root. There is **no** direct model-to-observation edge, time alignment,
+authorization, verified settlement, or shared execution identity. The
+source graph is not altered, the live Worker is not redeployed, and no
+new service or external request is introduced by running the adapter.
+See `research/phase40c/README.md` for reproducibility, input pins,
+scope and the script-free inspection surface.

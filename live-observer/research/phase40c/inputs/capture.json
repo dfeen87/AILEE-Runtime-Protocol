@@ -1,0 +1,14 @@
+{
+  "acquired_at_utc": "2026-12-24T17:35:32.389Z",
+  "capture_scope": "CLIENT_CAPTURE_OF_PUBLIC_READ_ONLY_EVIDENCE",
+  "graph_url": "https://calintio-ailee-observatory.web.app/evidence/governed-graph.json",
+  "observation_url": "https://ailee-live-observer.ailee-live-observer.workers.dev/api/state",
+  "schema": "ailee-40c-frozen-inputs-v1",
+  "sha256": {
+    "governed-graph.json": "d2fa741c88bd27aff3f7da63d62749e44f018e4c2329acc2c2155223b6dd5b0a",
+    "live-state.json": "9ddc2c33352eac25e87107a3ad4b82a4b1df7241369ef72c6cef7f30d1bde54b",
+    "site-manifest.json": "b0f97e628a0f1e1b8122b5a4f205a5602aef64bfd4864c709883bcd280427fe3"
+  },
+  "site_manifest_url": "https://calintio-ailee-observatory.web.app/site-manifest.json",
+  "site_payload_sha256": "24017bfb541366c84c6ed125e1ddfe1217586562a1916bb9a5fa98f1b673062b"
+}

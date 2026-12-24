@@ -33,6 +33,15 @@ jobs:
           node research/phase40b/run.mjs --check
           python3 research/phase40b/verify.py > /tmp/ailee-phase40b-independent.json
           cmp /tmp/ailee-phase40b-independent.json research/phase40b/independent-replay.json
+      - name: Phase 40C frozen evidence adapter and byte replay
+        working-directory: live-observer/research/phase40c
+        run: |
+          python3 -m unittest -v test_adapter
+          PIN="$(cat capture-pin.sha256)"
+          python3 adapter.py build --inputs inputs --capture-pin "$PIN" --bundle /tmp/ailee-40c-replay.json
+          cmp /tmp/ailee-40c-replay.json composite.json
+          python3 adapter.py render --inputs inputs --capture-pin "$PIN" --bundle /tmp/ailee-40c-replay.json --html /tmp/ailee-40c-replay.html
+          cmp /tmp/ailee-40c-replay.html inspection.html
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
