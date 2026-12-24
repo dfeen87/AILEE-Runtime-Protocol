@@ -112,6 +112,10 @@ jobs:
           python3 qualify.py --check
           python3 verify_archive.py > /tmp/ailee-40l-independent.json
           cmp /tmp/ailee-40l-independent.json independent-replay.json
+      - name: Phase 40L.1 actual same-inode advisory lock release after SIGKILL
+        working-directory: live-observer/research/phase40l
+        timeout-minutes: 3
+        run: python3 lock_qualification.py --check
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

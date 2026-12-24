@@ -135,3 +135,45 @@ The driver invokes the separate Python/OpenSSL disk verifier as a
 subprocess against real temporary release directories, including
 the eleven mutated variants. The separate archive verifier checks
 the exact immutable report signatures and case inventory.
+
+## Phase 40L.1 — same-inode advisory-lock release
+
+The supplemental qualification uses the unchanged, SHA-256-pinned Phase
+40D lock through the actual signed publisher. A test-only observer calls the
+real kernel lock first, checks its descriptor identity and non-inheritable
+flag, then parks the writer inside the real durable commit-to-sign seam.
+No alternate lock implementation or mock successful acquisition is used.
+The permanent lock is a sibling of the release tree. Diagnostic PID and
+transaction bytes are written only while holding the exclusive lock, and a
+separate same-process open/close of that inode must not drop the lock.
+
+- A fresh writer and reader must both get the actual nonblocking `flock`
+  contention rejection while the holder is still alive. They call the
+  inherited lock directly, bypassing the pending-journal barrier.
+- An exec probe with `close_fds=False` must not inherit the same inode;
+  an explicit `pass_fds` positive control demonstrates that the probe can
+  detect intentional inheritance. The positive-control child is reaped
+  before the writer is killed.
+- The parent sends SIGKILL only to its parked child, waits for termination,
+  and requires exit status `-9`. The original inode and stale diagnostic
+  bytes must remain exactly unchanged.
+- A fresh recovery child must acquire the same inode with a single
+  nonblocking exclusive attempt, independently verify the current release,
+  sign its degraded outcome, and clear pending. The independent disk/log
+  verifier must accept the two-entry chain; a second recovery must be
+  idempotent, and fresh exclusive and shared acquisitions must work.
+
+Run `python3 lock_qualification.py --check` to execute the live process
+experiment and byte-compare its normalized observations against
+`lock-qualification.json`. Numeric process, descriptor, device and inode
+identities are checked during execution but not archived, so nondeterministic
+host identities are not presented as portable measurements. The original
+40L qualification and signed archive are unchanged. The supplemental gate
+runs in the isolated Ubuntu workflow.
+
+The lock is **advisory on a local filesystem**, requiring cooperative
+readers and writers to use the same permanent lock path. The experiment
+qualifies actual process-crash recovery and the tested descriptor behavior,
+not NFS/distributed locks, hostile replacement of the lock path, physical
+power loss or a maximum wall-clock recovery delay. No live collector,
+service, registration authority or deployment is touched.
