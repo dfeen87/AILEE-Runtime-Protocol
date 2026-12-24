@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>AILEE | Live Bitcoin Observation</title>
+<link rel="stylesheet" href="/styles.css"><script type="module" src="/app.mjs"></script></head>
+<body>
+<header><div class="wrap"><p class="eyebrow">AILEE RUNTIME PROTOCOL / RESEARCH LAB</p>
+<h1>Bitcoin observation<br><span>above the execution clock</span></h1>
+<p>Inspect public chain-tip reports alongside, not inside, the verified simulation record.</p>
+<a href="https://calintio-ailee-observatory.web.app/" rel="noreferrer">Open the qualified execution observatory ↗</a></div></header>
+<main class="wrap">
+<section class="notice"><strong>Evidence boundary</strong><p>Public source reports are not Bitcoin Core validation, consensus finality, authenticated execution, or authorization. No wallets, funds, transactions, or RPC credentials. Distinct providers may share upstream dependencies.</p></section>
+<section aria-labelledby="sample-title" class="panel">
+<div class="heading"><div><p class="eyebrow">PERSISTENT OBSERVATION • 5-MINUTE SAMPLE TARGET</p><h2 id="sample-title">Latest recorded sample</h2></div><span id="sample-badge" class="badge">UNAVAILABLE</span></div>
+<p id="sample-time">Waiting for a stored sample.</p><p id="sample-error" class="warn" role="status"></p>
+<div class="grid">
+<article><p class="eyebrow">SOURCE A</p><h3>mempool.space</h3><p id="a-height" class="number">—</p><p id="a-hash" class="hash">No report</p><small id="a-time">Not observed</small></article>
+<article><p class="eyebrow">SOURCE B</p><h3>blockstream.info</h3><p id="b-height" class="number">—</p><p id="b-hash" class="hash">No report</p><small id="b-time">Not observed</small></article>
+</div>
+<div class="summary"><div><small>Source agreement</small><p id="agreement">UNKNOWN</p></div><div><small>Comparison with preceding sample</small><p id="transition">UNKNOWN</p></div></div>
+<p>Sampled observations can miss intermediate blocks or reorganizations. Agreement is not independent consensus evidence.</p>
+<button id="refresh" type="button">Refresh stored samples</button>
+</section>
+<section class="panel" aria-labelledby="stream-title">
+<p class="eyebrow">OPTIONAL VIEWER-SIDE STREAM</p><h2 id="stream-title">Reported block events</h2>
+<p>Connect directly to mempool.space's public WebSocket only if you choose. The provider receives ordinary connection information, including your IP. This separate stream is neither archived by the observer nor used to qualify the execution graph.</p>
+<div class="heading"><button type="button" id="connect">Connect to public feed</button><span id="ws-status" class="badge" role="status">DISCONNECTED</span></div>
+<p class="number" id="ws-height">—</p><p id="ws-hash" class="hash">No reported block event</p><small id="ws-time">No observation</small>
+</section>
+<section class="panel"><p class="eyebrow">BOUNDED HISTORY • MOST RECENT 12 SAMPLES</p><h2>Observation journal</h2>
+<div id="history" class="history" aria-live="polite"><p>No journal entries yet.</p></div>
+<p class="muted">Samples retained for at most seven days; gaps are not filled with synthetic records. This journal is mutable retention storage, not a cryptographically authenticated append-only log.</p></section>
+<footer>Design Top-Down. Verify Bottom-Up. Iterate Across.<br>Open-source research • AILEE Runtime Protocol</footer>
+</main></body></html>

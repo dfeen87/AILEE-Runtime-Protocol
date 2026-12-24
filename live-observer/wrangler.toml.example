@@ -1,0 +1,17 @@
+# Copy locally to wrangler.toml after confirming the account is on Workers Free.
+# No deployment until the maintainer supplies a dedicated D1 database UUID.
+name = "ailee-live-observer"
+main = "worker.mjs"
+compatibility_date = "2026-12-24"
+workers_dev = true
+preview_urls = false
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+[triggers]
+crons = ["*/5 * * * *"]
+[[d1_databases]]
+binding = "DB"
+database_name = "ailee-live-observations"
+database_id = "REPLACE_WITH_DEDICATED_DATABASE_UUID"

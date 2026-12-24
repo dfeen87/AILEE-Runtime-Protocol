@@ -1,0 +1,63 @@
+# AILEE Live Observation Laboratory (separate experimental surface)
+
+This optional surface samples public Bitcoin mainnet chain-tip **reports**, not independently validated Bitcoin consensus. It is separate from the qualified execution observatory. It does not change the v39.1.0 publication pipeline, static evidence manifests, governance policy, execution state, or research artifact semantics.
+
+## Two separate observation channels
+
+- **Server-side periodic sample:** a Cloudflare Workers Cron Trigger requests the chain tip hash and associated block metadata from two fixed public Esplora-style HTTPS endpoints (mempool.space and blockstream.info). A sample is stored in an isolated D1 database. Five minutes is the configured cadence, not an availability guarantee. The sources are distinct providers; infrastructure and data independence are not established.
+- **Optional browser event stream:** a user must explicitly connect to the public mempool.space WebSocket. The UI presents recent reported block events separately. It closes when the page is hidden or the user disconnects. The stream is not inserted into the persistent journal, and no third-party WebSocket is opened automatically.
+- **Certified evidence:** the existing [qualified static observatory](https://calintio-ailee-observatory.web.app/) is a separate link, not merged into these records.
+
+### Classification and failure boundaries
+
+| Report classification | Meaning |
+|---|---|
+| TWO_SOURCES_AGREE | Both providers report the same hash, height, previous hash and block timestamp; neither provider is independently trusted. |
+| SOURCE_DISAGREEMENT | Two successful reports differ; do not choose a winner. |
+| ONE_SOURCE_ONLY | One provider returned a valid-shaped report, one did not. |
+| UNAVAILABLE | Neither report succeeded. |
+
+Adjacent, agreeing 5-minute samples can report SAME_REPORTED_TIP or REPORTED_DIRECT_EXTENSION if the parent hash and height match. A same/decreasing height or nonconnecting one-block advance is labeled POSSIBLE_REORGANIZATION; unknown skipped ancestry is GAP_OR_NONADJACENT_SAMPLE. Missing samples remain missing; no block arrival or fork history is reconstructed. No classification proves consensus, an actual reorganization, or settlement. Timestamp freshness is about the **sample**, not chain truth.
+
+The fixed URL allowlist, strict shape/size bounds, 8-second timeouts, no redirects, conservative stale labels, atomic conditional storage, bounded recent history, and GET-only endpoints prevent accidental interpretation of public reports as authorization. No wallet, keys, transaction broadcast, configurable upstream URL, user-submitted address, RPC credentials, writes from public endpoints, or execution control. The journal has seven-day retention, not cryptographically authenticated succession. The public stream explicitly warns that third-party WebSocket connections expose normal connection metadata to that provider.
+
+## Free-tier configuration (do not enable a paid plan)
+
+Use a new Cloudflare Workers **Free** account/project and one dedicated D1 database. The included wrangler configuration is a template, not a deployed configuration. Do not enter a paid plan, configure a custom domain, or access the existing Firebase publisher credentials.
+
+Nominal schedule: 288 samples/day; two fixed GETs per provider per successful sample = at most 576 requests/day per provider under the nominal no-retry cadence. Network failures are stored, not retried inside a sample. Scheduled duplicates after a committed sample perform no external requests; platform-delivery overlap may make additional calls but commits are deduplicated. At most one append per slot, 7 days' retention, and one capped 12-row read per public state request. Browser polling runs no more than once/minute while visible, except explicit refresh. Public GET does not trigger provider requests. Provider terms, rate limits, availability and Cloudflare Free quotas apply; loss of quota or service should produce unavailability, not any automatic paid upgrade.
+
+Official references:
+- https://developers.cloudflare.com/workers/platform/limits/
+- https://developers.cloudflare.com/workers/configuration/cron-triggers/
+- https://developers.cloudflare.com/d1/platform/pricing/
+- https://mempool.space/docs/api/websocket
+- https://github.com/Blockstream/esplora/blob/master/API.md
+
+## Local qualification
+
+From this directory, Node.js 24 or newer:
+
+```bash
+node --test tests/*.test.mjs
+CHROME_BIN=/path/to/chrome node tests/browser-smoke.mjs
+```
+
+The tests exercise the Worker handlers and real local SQLite schema through a D1-shaped adapter, mocked upstream responses, and actual localhost Chrome with an opt-in mocked stream. No external requests are made by the automated test suite. The suite does not qualify hosted D1 or a real live WebSocket connection.
+
+Single explicit local network observation (two fixed public sources, no database, no recurring calls):
+
+```bash
+node --input-type=module -e 'import {capture,INTERVAL} from "./observer.mjs"; const t=Date.now(); console.log(JSON.stringify(await capture(Math.floor(t/INTERVAL)*INTERVAL,null),null,2));'
+```
+
+## Deployment checklist
+
+1. Confirm the Cloudflare account is Free, with no billing upgrade or new paid service.
+2. Install/use the official pinned Wrangler 4.177.0 on a temporary local environment. Authenticate through the account owner's approved sign-in flow.
+3. Create one dedicated D1 database named ailee-live-observations. Copy wrangler.toml.example to the ignored local wrangler.toml file and set its database_id to the database UUID.
+4. Apply schema.sql to this specific database through Wrangler D1 execute. Verify the table and deploy to the dedicated workers.dev hostname, not the qualified observatory or any Calintio custom domain.
+5. Wait for the first real cron sample and verify the Worker response, capture and scheduled timestamps, states from both providers, and the source-labeled UI. Observe another scheduled sample before claiming recurring operation. Authenticate neither source merely because HTTPS succeeds.
+6. Verify that the existing qualified observatory still serves identical bytes. Inspect Free plan quotas and stop if unavailable. Never bypass the isolation or scope boundaries.
+
+To stop, remove the scheduled trigger or disable the standalone Worker. The verified snapshot publisher is unaffected. Do not expose a debug/scheduled-trigger endpoint on the public service.

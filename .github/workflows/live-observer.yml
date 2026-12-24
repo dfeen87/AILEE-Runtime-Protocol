@@ -1,0 +1,32 @@
+name: Live observation lab (isolated test)
+on:
+  pull_request:
+    paths:
+      - 'live-observer/**'
+      - '.github/workflows/live-observer.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'live-observer/**'
+      - '.github/workflows/live-observer.yml'
+permissions:
+  contents: read
+jobs:
+  offline-qualification:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Bounded observer and browser-model tests
+        working-directory: live-observer
+        run: node --test tests/*.test.mjs
+      - name: Real Chrome with mocked observations (no public network)
+        working-directory: live-observer
+        run: |
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node tests/browser-smoke.mjs
