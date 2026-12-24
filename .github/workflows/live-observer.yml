@@ -27,6 +27,12 @@ jobs:
       - name: Independent read-only evidence export and qualification tests
         working-directory: live-observer
         run: python3 -m unittest discover -s tests -p test_evidence_export.py -v
+      - name: Reproduce Phase 40B offline fault evidence
+        working-directory: live-observer
+        run: |
+          node research/phase40b/run.mjs --check
+          python3 research/phase40b/verify.py > /tmp/ailee-phase40b-independent.json
+          cmp /tmp/ailee-phase40b-independent.json research/phase40b/independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

@@ -104,3 +104,35 @@ provider or service availability. Any observed deployment-version change
 invalidates the single-version qualification. No percentage is reported for
 a zero closed-slot denominator. The result remains a bounded operational
 observation, not proof of authenticity, consensus, reorgs or uninterrupted service.
+
+
+## Phase 40B: compound observation failure laboratory
+
+A separate, deterministic and entirely offline fault campaign uses the
+unchanged collector and a real in-memory SQLite implementation of the
+D1 interface. The fixed matrix crosses 12 declarative provider profiles
+against 12 profiles in both adjacent and skipped observation buckets
+(288 cases, 576 source outcomes). Injections include conflicting tips
+and metadata, reported regression, wrong parents, skipped ancestry, HTTP
+failure, synthetic network rejection, malformed hashes, mismatched
+block metadata, and oversized responses. The network-rejection fixture
+does not measure real timeout duration.
+
+A separate ordered eight-record scenario covers dual outage, partial
+recovery, disagreement, a missing bucket, restored agreement, and
+possible reorganization. Duplicate/rejected late or future deliveries
+do not create history. The cross-language verifier rejects nine named
+mutations of the generated evidence. All source data in this directory
+are synthetic; this is not a claim of real Bitcoin reorganization,
+Cloudflare resilience, independent providers, settlement or continuous
+availability. The ongoing Phase 40A live measurement is not altered.
+
+Reproduce and verify from `live-observer/` (Node 24 and Python 3):
+
+```bash
+node research/phase40b/run.mjs --check
+python3 research/phase40b/verify.py
+```
+
+See `research/phase40b/README.md` for denominators, observed outcomes and
+scope. The hosted CI independently recomputes both committed evidence files.
