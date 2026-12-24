@@ -55,6 +55,13 @@ jobs:
           export CHROME_BIN="$(command -v google-chrome)"
           test -x "$CHROME_BIN"
           node browser-smoke.mjs
+      - name: Phase 40F governed event-driven graph and bounded receipt replay
+        working-directory: live-observer/research/phase40f
+        run: |
+          python3 -m unittest -v test_engine
+          python3 qualify.py --check
+          python3 verify_qualification.py > /tmp/ailee-40f-independent.json
+          cmp /tmp/ailee-40f-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

@@ -190,3 +190,19 @@ unavailable results with apparently fresh records. It binds only to
 loopback, denies cross-origin browser requests and exposes no writes.
 No changes are made to the Phase 40A deployed collector. See the local
 preview qualification guide in `research/phase40e/README.md`.
+
+
+## Phase 40F: governed event-driven graph extension (offline)
+
+The separate local research engine evaluates reported Bitcoin observations
+under an explicit bounded policy. It independently validates record
+shape, temporal context, source agreement and the reported parent/height
+relationship to its current local baseline. An admitted direct extension
+can execute only the deterministic hash-receipt operation and append its
+own journal/graph. It has no wallet, network command, arbitrary code,
+blockchain write or authority over any external system. Uncertain
+ancestry, conflicting slots and possible reorgs trigger a governed hold;
+an explicitly bound local rebaseline is the only recovery operation.
+No live service is activated or modified. See
+`research/phase40f/README.md` for exact admissibility, receipts,
+bounded results and scope.
