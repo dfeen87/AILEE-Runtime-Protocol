@@ -26,6 +26,42 @@
   "dual_clock_replay_deterministic_match": true,
   "dual_clock_replay_journal_hash": "cf29959a4150b9c6b3450fc699617323c9dd62feedf122b2844b21d231d27592",
   "dual_clock_replay_state_root": "0x5ce57aa89ef252ae245fe5c99a2951c44e32dfa7245fcb91330a9f19b7db6af1",
+  "governed_execution_graph_39h2": {
+    "authority_independently_verified": false,
+    "fixture_source_commit": "8d75c88257c4f56a325b98afc9583bfabf86a375",
+    "hosted_h2": "PENDING",
+    "local_verified": {
+      "cross_run_content_matches": 1,
+      "edges": 544,
+      "envelope_digests": 4,
+      "ledger_content_ids": 2,
+      "synthetic_observation_records": 2,
+      "tests_passed": 16,
+      "vertices": 541,
+      "wal_records": 4
+    },
+    "locally_executed_native_fixtures": [
+      "ailee_recovery_probe bootstrap-commit",
+      "ailee_dual_clock --mode SIMULATED --fast-ticks 60 --required-confs 2"
+    ],
+    "prior_39h1_hosted_ci": {
+      "conclusion": "success",
+      "regtest": "skipped_bitcoin_core_not_installed",
+      "run": 51533827297
+    },
+    "profile": "SYNTHETIC_BOOTSTRAP_RENEW_ENROLL_REVOKE_DUAL_CLOCK_V1",
+    "real_on_chain_settlement": false,
+    "sample_path": "artifacts/v39/phase39h2_governed_graph_sample.json",
+    "sample_sha256": "0x7c3a84a32c7b454dfaf63bb7f31e0d1cc52e82767f5db9ce453d8bbc96f101c6",
+    "snapshot_digest": "86fdfff63c4726052795b57094f632f55bfb748573576e43de257b575e0d6922",
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0xa895d6ff72ea699323bc80be04f6b7005cd318b8ac51c1e63780dcde60f0d916",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x3eddd111bae604cfd667251ba2b7b07ec60be22cc308df82333f30f040ef429c",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xe4eb5b5dd40406cd73fe35e1a9f682279f3d9c25e754327914ec775764a13b78",
+      "scripts/governed_graph.py": "0x0c7ac616deffd36e676d3ce6196db604798aaf35b2032732b96809b3f6658a17",
+      "tests/test_governed_graph.py": "0x8a27c46f4b854d31ebe8aac97576a861e00a372226b1539f03002b3e0b3151aa"
+    }
+  },
   "head_commit_before_manifest": "7bd6c0ea21f83b6e61bcf978ea06d6681f527bec",
   "heartbeat_build_on": {
     "cmake_flag": "-DENABLE_HEARTBEAT=ON",

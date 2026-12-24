@@ -179,7 +179,7 @@ jobs:
       - name: Heartbeat Gate & Mutation Tests
         run: |
           python -m pip install -e '.[dev]'
-          pytest tests/test_heartbeat_verification.py tests/test_observatory.py
+          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py
 
       - name: Build and independently verify read-only Network Observatory bundle
         shell: bash
@@ -192,6 +192,31 @@ jobs:
             --recorded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --run-id "${GITHUB_RUN_ID}"
           python3 scripts/observatory.py verify --bundle observatory.json
+
+      - name: Reconstruct governed execution graph from isolated native fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$probe_dir"' EXIT
+          ./build/ailee_recovery_probe bootstrap-commit --dir "$probe_dir" > "$probe_dir/probe-summary.json"
+          ./build/ailee_dual_clock --mode SIMULATED --fast-ticks 60 --required-confs 2 > "$probe_dir/dual-observation.json"
+          python3 scripts/governed_graph.py build \
+            --heartbeat observatory.json \
+            --wal "$probe_dir/accepted_journal.jsonl" \
+            --probe "$probe_dir/probe-summary.json" \
+            --dual "$probe_dir/dual-observation.json" \
+            --source-commit "$(git rev-parse HEAD)" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --out governed-graph.json
+          python3 scripts/governed_graph.py verify --bundle governed-graph.json
+
+      - name: Upload Governed Execution Graph
+        uses: actions/upload-artifact@v4
+        with:
+          name: governed-execution-graph
+          path: governed-graph.json
+          if-no-files-found: error
 
       - name: Upload Network Observatory Evidence
         uses: actions/upload-artifact@v4
