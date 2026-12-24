@@ -245,3 +245,16 @@ conflicting checkpoint records and detects size regression and raw-key
 role aliasing. No real production identity, threshold-witness service,
 or live execution is attested.
 See [the 40I qualification](research/phase40i/README.md).
+
+## Phase 40J: hybrid post-quantum COSE laboratory
+
+The optional research profile requires paired Ed25519 and RFC 9964
+ML-DSA-65 COSE_Sign1 signatures with RFC 9679 key thumbprints and
+protected companion/context binding. SCITT-style transparency receipts
+retain RFC 9942 inclusion-proof framing. Separate local authorization
+policy rejects missing, spliced, downgraded or semantically false
+evidence even if one or both signatures are independently valid.
+Locked Rust FIPS 204 code and a distinct Python/OpenSSL-backed verifier
+exercise actual signature bytes and reproducible test-only/fresh-key
+campaigns. No network quorum, production PQ deployment or authority
+transfer is claimed. See [the 40J qualification](research/phase40j/README.md).

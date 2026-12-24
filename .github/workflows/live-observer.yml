@@ -86,6 +86,19 @@ jobs:
           node witness-audit-fixtures.mjs --check
           python3 audit_witness.py > /tmp/ailee-40i-witness-audit.json
           cmp /tmp/ailee-40i-witness-audit.json witness-audit-report.json
+      - name: Phase 40J build isolated locked FIPS204 signer and verifier environment
+        working-directory: live-observer/research/phase40j
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml --target-dir "$RUNNER_TEMP/ailee-40j-rust"
+          python3 -m venv "$RUNNER_TEMP/ailee-40j-venv"
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r requirements.txt
+      - name: Phase 40J hybrid COSE receipt and witness independent qualification
+        working-directory: live-observer/research/phase40j
+        run: |
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-40j-rust/debug/ailee-phase40j-pq-lab"
+          node qualify.mjs --check --fresh-output "$RUNNER_TEMP/ailee-40j-fresh.json"
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" verify.py --fresh "$RUNNER_TEMP/ailee-40j-fresh.json" > /tmp/ailee-40j-independent.json
+          cmp /tmp/ailee-40j-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
