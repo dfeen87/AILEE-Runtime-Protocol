@@ -31,7 +31,7 @@ COPY . .
 
 # Build the C++ node
 RUN rm -rf build && mkdir build && cd build && \
-    cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DAILEE_USE_RUST_PROVER=OFF && \
+    cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DAILEE_USE_RUST_PROVER=OFF -DENABLE_HEARTBEAT=ON && \
     make -j2 ailee_node
 
 

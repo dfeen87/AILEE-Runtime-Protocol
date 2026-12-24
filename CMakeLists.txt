@@ -402,6 +402,7 @@ set(AILEE_CORE_SOURCES
     src/heartbeat/DeterministicEpochExecutorWrapper.cpp
     src/heartbeat/BitcoinAnchoringInterface.cpp
     src/heartbeat/HeartbeatOrchestrator.cpp
+    src/heartbeat/HeartbeatRunner.cpp
 )
 
 
@@ -850,6 +851,21 @@ elseif(ZeroMQ_LIBRARY)
 endif()
 
 # ============================================================================
+# Heartbeat Orchestrator Activation Gate
+# ============================================================================
+
+option(ENABLE_HEARTBEAT "Enable Heartbeat Orchestrator bounded simulation and daemon heartbeat mode" OFF)
+if(ENABLE_HEARTBEAT)
+    target_compile_definitions(ailee_node PRIVATE AILEE_ENABLE_HEARTBEAT=1)
+    target_compile_definitions(ailee_adapters PUBLIC AILEE_ENABLE_HEARTBEAT=1)
+    message(STATUS "Heartbeat Mode: ENABLED")
+else()
+    target_compile_definitions(ailee_node PRIVATE AILEE_ENABLE_HEARTBEAT=0)
+    target_compile_definitions(ailee_adapters PUBLIC AILEE_ENABLE_HEARTBEAT=0)
+    message(STATUS "Heartbeat Mode: DISABLED")
+endif()
+
+# ============================================================================
 # Bitcoin Write Safety Gate
 # ============================================================================
 
@@ -1087,6 +1103,7 @@ message(STATUS "   Governance:       DAO, Circuit Breaker")
 message(STATUS "   Multi-Chain:      Global Seven (7+ adapters)")
 message(STATUS "   AmbientAI:        Mesh Intelligence (Federated)")
 message(STATUS "   Policy System:    ${yaml-cpp_FOUND}")
+message(STATUS "   Heartbeat Mode:   ${ENABLE_HEARTBEAT}")
 message(STATUS "   Web Server:       Enabled (port 8080)")
 message(STATUS "   Build Tests:      ${BUILD_TESTS}")
 message(STATUS "=============================================================")
@@ -1149,6 +1166,11 @@ if(BUILD_TESTS)
     target_include_directories(test_isla_mode PRIVATE include src)
     target_link_libraries(test_isla_mode PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
     add_test(NAME IslaModeEngineTests COMMAND test_isla_mode)
+
+    add_executable(heartbeat_tests tests/test_heartbeat_activation.cpp)
+    target_include_directories(heartbeat_tests PRIVATE include src)
+    target_link_libraries(heartbeat_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
+    add_test(NAME HeartbeatTests COMMAND heartbeat_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests

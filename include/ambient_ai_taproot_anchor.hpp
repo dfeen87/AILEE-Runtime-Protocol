@@ -13,7 +13,7 @@ namespace anchoring {
 class TaprootAnchor {
 public:
     // Internal federation public key (Aggregate key)
-    std::array<uint8_t, 32> internalPubKey;
+    std::array<uint8_t, 32> internalPubKey{};
 
     // Builds the TapTree leaves
     // Leaf 0: L2 Epoch Commitment

@@ -50,6 +50,7 @@ protocol::AmbientAIAnchoringEpoch AmbientL2Merkleizer::buildEpochCommitment(
     epoch.energyLedgerRoot = energyLedgerRoot;
     epoch.participationRoot = participationRoot;
     epoch.ambientEventRoot = ambientEventRoot;
+    epoch.protocolBuildMetadata = Hash256{};
 
     return epoch;
 }
