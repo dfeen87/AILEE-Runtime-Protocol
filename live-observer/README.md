@@ -218,3 +218,15 @@ pinned to its reviewed source commit; its independent hybrid authorization,
 trusted verification key, worker receipt and proof gates are not replaced.
 No VCP task is submitted, no Internet work is dispatched, and the running
 40A collector remains unchanged. See [the 40G qualification](research/phase40g/README.md).
+
+## Phase 40H: offline SCITT receipt interoperability
+
+A bounded RFC 9943/9942 application laboratory wraps the pinned 40G
+local evidence digests in actual tagged COSE_Sign1 Ed25519 envelopes.
+The fixture transparency log emits detached-root RFC9162_SHA256
+inclusion and consistency receipts. Independent OpenSSL/Python
+verification checks the exact signed bytes and proofs, and a separate
+AILEE policy rejects validly registered but semantically false or stale
+claims. No public TS, genuine production identity, VCP execution,
+Bitcoin settlement or external execution authority is established.
+See [the 40H qualification](research/phase40h/README.md).

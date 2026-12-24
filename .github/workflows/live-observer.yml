@@ -68,6 +68,12 @@ jobs:
           python3 qualify.py --check
           node verify.mjs > /tmp/ailee-40g-independent.json
           cmp /tmp/ailee-40g-independent.json independent-replay.json
+      - name: Phase 40H SCITT COSE receipt and governed policy qualification
+        working-directory: live-observer/research/phase40h
+        run: |
+          node qualify.mjs --check
+          python3 verify.py > /tmp/ailee-40h-independent.json
+          cmp /tmp/ailee-40h-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
