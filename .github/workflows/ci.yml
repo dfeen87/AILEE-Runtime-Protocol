@@ -59,7 +59,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -DBUILD_TESTS=ON
+          cmake -S . -B build -DBUILD_TESTS=ON -DAILEE_REQUIRE_ZMQ=ON
 
       - name: Build
         run: |
@@ -201,7 +201,7 @@ jobs:
 
       - name: Configure (Heartbeat Mode)
         run: |
-          cmake -S . -B build -DENABLE_HEARTBEAT=ON -DBUILD_TESTS=ON
+          cmake -S . -B build -DENABLE_HEARTBEAT=ON -DBUILD_TESTS=ON -DAILEE_REQUIRE_ZMQ=ON
 
       - name: Build (Heartbeat Mode)
         run: |
