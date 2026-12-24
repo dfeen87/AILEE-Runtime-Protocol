@@ -106,6 +106,12 @@ jobs:
           node qualify.mjs --check
           "$RUNNER_TEMP/ailee-40j-venv/bin/python" verify.py > /tmp/ailee-40k-independent.json
           cmp /tmp/ailee-40k-independent.json independent-replay.json
+      - name: Phase 40L signed continuity actual SIGKILL and independent disk/log qualification
+        working-directory: live-observer/research/phase40l
+        run: |
+          python3 qualify.py --check
+          python3 verify_archive.py > /tmp/ailee-40l-independent.json
+          cmp /tmp/ailee-40l-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

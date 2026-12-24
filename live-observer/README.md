@@ -271,3 +271,17 @@ maximum independent-set diagnostics, unknown dependencies and
 configured thresholds. This is finite synthetic evidence admission,
 not an operational distributed witness quorum or production deployment.
 See [40K qualification](research/phase40k/README.md).
+
+## Phase 40L: signed failure and local crash continuity
+
+The actual 40D local filesystem primitives are exercised under nine
+real SIGKILL interruptions, including the commit-to-sign, partial
+temporary file and after-sign-before-clear seams. Stable-subject bare
+COSE statements commit measured bytes and explicit outcomes in a
+separate continuity directory. Fresh recovery processes never sign
+a transaction twice, and an independent Python/OpenSSL verifier
+recomputes actual live bytes and signed predecessor linkage.
+Mock transparency unavailability is distinct from local signed
+persistence. This is process-crash qualification, not production
+power-loss, remote rollback or live SCITT registration.
+See [40L qualification](research/phase40l/README.md).
