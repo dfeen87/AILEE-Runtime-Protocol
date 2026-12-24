@@ -4,7 +4,7 @@ This optional surface samples public Bitcoin mainnet chain-tip **reports**, not 
 
 ## Two separate observation channels
 
-- **Server-side periodic sample:** a Cloudflare Workers Cron Trigger requests the chain tip hash and associated block metadata from two fixed public Esplora-style HTTPS endpoints (mempool.space and blockstream.info). A sample is stored in an isolated D1 database. Five minutes is the configured cadence, not an availability guarantee. The sources are distinct providers; infrastructure and data independence are not established.
+- **Server-side periodic sample:** a Cloudflare Workers Cron Trigger requests the chain tip hash and associated block metadata from two fixed public Esplora-style HTTPS endpoints (mempool.space and blockstream.info). A sample is stored in an isolated D1 database. Five minutes is the configured cadence, not an availability guarantee. Cloudflare's reported trigger time is persisted verbatim as `trigger_scheduled_at_ms`; `slot_ms` is its containing five-minute UTC bucket, not a claim about the intended cron boundary. Delayed events are never assigned to an inferred earlier scheduled slot. Future, malformed, and over-age trigger times are rejected; duplicate buckets never overwrite stored history. The sources are distinct providers; infrastructure and data independence are not established.
 - **Optional browser event stream:** a user must explicitly connect to the public mempool.space WebSocket. The UI presents recent reported block events separately. It closes when the page is hidden or the user disconnects. The stream is not inserted into the persistent journal, and no third-party WebSocket is opened automatically.
 - **Certified evidence:** the existing [qualified static observatory](https://calintio-ailee-observatory.web.app/) is a separate link, not merged into these records.
 
@@ -57,7 +57,7 @@ node --input-type=module -e 'import {capture,INTERVAL} from "./observer.mjs"; co
 2. Install/use the official pinned Wrangler 4.177.0 on a temporary local environment. Authenticate through the account owner's approved sign-in flow.
 3. Create one dedicated D1 database named ailee-live-observations. Copy wrangler.toml.example to the ignored local wrangler.toml file and set its database_id to the database UUID.
 4. Apply schema.sql to this specific database through Wrangler D1 execute. Verify the table and deploy to the dedicated workers.dev hostname, not the qualified observatory or any Calintio custom domain.
-5. Wait for the first real cron sample and verify the Worker response, capture and scheduled timestamps, states from both providers, and the source-labeled UI. Observe another scheduled sample before claiming recurring operation. Authenticate neither source merely because HTTPS succeeds.
+5. Wait for the first real cron sample and verify the Worker response, capture, UTC bucket, and actual scheduler-reported timestamps, states from both providers, and the source-labeled UI. Observe another scheduled sample before claiming recurring operation. Authenticate neither source merely because HTTPS succeeds.
 6. Verify that the existing qualified observatory still serves identical bytes. Inspect Free plan quotas and stop if unavailable. Never bypass the isolation or scope boundaries.
 
 To stop, remove the scheduled trigger or disable the standalone Worker. The verified snapshot publisher is unaffected. Do not expose a debug/scheduled-trigger endpoint on the public service.

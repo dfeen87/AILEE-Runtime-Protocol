@@ -15,7 +15,7 @@ if(!chrome)throw Error('CHROME_BIN required');
 const publicDir=new URL('../public/',import.meta.url);
 const now=Date.now(),slot=Math.floor(now/INTERVAL)*INTERVAL;
 const hash='a'.repeat(64),parent='b'.repeat(64);
-const record=await capture(slot,null,async url=>new Response(url.endsWith('/hash')?hash:JSON.stringify({id:hash,height:123,previousblockhash:parent,timestamp:1700000000})),()=>now);
+const record=await capture(slot,null,async url=>new Response(url.endsWith('/hash')?hash:JSON.stringify({id:hash,height:123,previousblockhash:parent,timestamp:1700000000})),()=>now,now);
 let unavailable=false;
 const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
 const env={DB:{prepare(){return{bind(){return this;},async all(){if(unavailable)throw Error('unavailable');return{success:true,results:[{slot_ms:slot,record:JSON.stringify(record)}]};}};}},

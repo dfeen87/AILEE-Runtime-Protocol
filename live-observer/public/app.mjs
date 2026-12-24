@@ -9,7 +9,7 @@ function render(state) {
   const age=state.server_time_ms-(r?.slot_ms??0) + (Date.now()-loadedAt);
   const fresh=r && state.freshness==='RECENT_SAMPLE' && age>=0 && age<=900000;
   badge('sample-badge',r?(fresh?'RECENT SAMPLE':'STALE OR UNAVAILABLE'):'UNAVAILABLE',fresh);
-  set('sample-time',r?'Scheduled: '+utc(r.slot_ms)+' | Captured: '+utc(r.completed_at_ms):'Waiting for a stored sample.');
+  set('sample-time',r?'UTC bucket: '+utc(r.slot_ms)+' | Trigger reported: '+utc(r.trigger_scheduled_at_ms)+' | Captured: '+utc(r.completed_at_ms):'Waiting for a stored sample.');
   for(const [i,prefix] of [[0,'a'],[1,'b']]){
     const s=r?.reports[i];set(prefix+'-height',s?.ok?String(s.block.height):'—');
     set(prefix+'-hash',s?.ok?s.block.hash:(s?.error??'No report'));
@@ -21,7 +21,7 @@ function render(state) {
   for(const s of state.history){
     const p=document.createElement('div');p.className='entry';
     const title=document.createElement('strong');title.textContent=s.agreement;
-    const when=document.createElement('small');when.textContent=' '+utc(s.slot_ms);
+    const when=document.createElement('small');when.textContent=' Bucket '+utc(s.slot_ms)+' | Trigger '+utc(s.trigger_scheduled_at_ms);
     const t=document.createElement('div');t.textContent=s.reports.map(x=>x.source+': '+(x.ok?'#'+x.block.height:x.error)).join(' • ')+' | '+s.transition;
     p.append(title,when,t);list.append(p);
   }

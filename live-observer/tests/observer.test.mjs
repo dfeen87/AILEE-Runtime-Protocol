@@ -75,6 +75,32 @@ test('future, off-cadence, and delayed samples rejected',async()=>{
   await assert.rejects(capture(SLOT+1,null,fakeFetch().fetch,time),/INVALID_SCHEDULE/);
   await assert.rejects(capture(SLOT,null,fakeFetch().fetch,()=>SLOT+901000),/INVALID_SCHEDULE/);
 });
+test('real scheduler offset is preserved and bucketed, not rewritten into an exact scheduled time',async()=>{
+  const env=dbEnv();const {fetch,calls}=fakeFetch();
+  const reported=SLOT+55000;
+  assert.equal(await collect(env,reported,fetch,()=>reported+100),'STORED');
+  let s=await state(env,reported+100);
+  assert.equal(s.history[0].slot_ms,SLOT);
+  assert.equal(s.history[0].trigger_scheduled_at_ms,reported);
+  assert.equal(s.history[0].started_at_ms,reported+100);
+  assert.deepEqual(decodeState(s),s);
+  assert.equal(await collect(env,SLOT+299999,fetch,()=>SLOT+300000),'DUPLICATE_OR_SUPERSEDED');
+  assert.equal(calls.length,4);
+  const next=SLOT+INTERVAL+55000;
+  assert.equal(await collect(env,next,fetch,()=>next+100),'STORED');
+  s=await state(env,next+100);
+  assert.equal(s.history[0].transition,'SAME_REPORTED_TIP');
+  assert.equal(s.history[0].trigger_scheduled_at_ms,next);
+  for(const event of [-1,NaN,0.5,next+101,SLOT-INTERVAL*4]){
+    assert.equal(await collect(env,event,fetch,()=>next+100),'REJECTED_SCHEDULE');
+  }
+  assert.equal(calls.length,8);
+  for(const changed of [undefined,next+INTERVAL,next+1000,SLOT-1]){
+    const altered={...s.history[0],trigger_scheduled_at_ms:changed};
+    assert.equal(validRecord(altered),false);
+    assert.throws(()=>decodeState({...s,history:[altered,...s.history.slice(1)]}),/Invalid stored observation/);
+  }
+});
 test('freshness is bounded by scheduled time and cannot label a future or malformed record recent',async()=>{
   const r=await capture(SLOT,null,fakeFetch().fetch,time);
   assert.equal(freshness(r,SLOT+21),'RECENT_SAMPLE');assert.equal(freshness(r,SLOT+900001),'STALE');

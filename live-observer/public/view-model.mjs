@@ -23,7 +23,10 @@ export function decodeState(data) {
   const names = ['mempool.space','blockstream.info'];
   for (const r of data.history) {
     if (!r || r.schema !== 'ailee-live-observation-v1' || r.scope !== scopes
-      || !Number.isSafeInteger(r.slot_ms) || r.slot_ms < 0 || r.slot_ms % 300000 || !Number.isSafeInteger(r.started_at_ms) || !Number.isSafeInteger(r.completed_at_ms) || r.completed_at_ms < r.started_at_ms
+      || !Number.isSafeInteger(r.slot_ms) || r.slot_ms < 0 || r.slot_ms % 300000
+      || !Number.isSafeInteger(r.trigger_scheduled_at_ms) || r.trigger_scheduled_at_ms < r.slot_ms || r.trigger_scheduled_at_ms >= r.slot_ms + 300000
+      || !Number.isSafeInteger(r.started_at_ms) || r.started_at_ms < r.trigger_scheduled_at_ms || r.started_at_ms - r.slot_ms > 900000
+      || !Number.isSafeInteger(r.completed_at_ms) || r.completed_at_ms < r.started_at_ms || r.completed_at_ms - r.started_at_ms > 30000
       || !Array.isArray(r.reports) || r.reports.length !== 2 ||
       !['TWO_SOURCES_AGREE','SOURCE_DISAGREEMENT','ONE_SOURCE_ONLY','UNAVAILABLE'].includes(r.agreement)
       || !['NO_COMPARABLE_PREVIOUS','SAME_REPORTED_TIP','REPORTED_DIRECT_EXTENSION','GAP_OR_NONADJACENT_SAMPLE','POSSIBLE_REORGANIZATION','UNCLASSIFIED'].includes(r.transition)) throw new Error('Invalid stored observation');

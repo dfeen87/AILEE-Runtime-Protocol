@@ -1,4 +1,4 @@
-import { capture, validRecord, freshness, INTERVAL, MAX_AGE, RETENTION, HISTORY_LIMIT, SCOPE } from './observer.mjs';
+import { capture, validRecord, freshness, scheduledBucket, INTERVAL, RETENTION, HISTORY_LIMIT, SCOPE } from './observer.mjs';
 
 const securityHeaders = {
   'X-Content-Type-Options': 'nosniff',
@@ -16,14 +16,13 @@ function decode(row) {
   if (!validRecord(r) || r.slot_ms !== row.slot_ms) throw new Error('Invalid stored sample');
   return r;
 }
-export async function collect(env, slot, fetcher = fetch, now = Date.now) {
-  const t = now();
-  if (!Number.isSafeInteger(slot) || slot < 0 || slot % INTERVAL || slot > t + 5000 || t - slot > MAX_AGE)
-    return 'REJECTED_SCHEDULE';
+export async function collect(env, scheduledAt, fetcher = fetch, now = Date.now) {
+  const slot = scheduledBucket(scheduledAt, now());
+  if (slot === null) return 'REJECTED_SCHEDULE';
   const latest = await env.DB.prepare('SELECT slot_ms, record FROM samples ORDER BY slot_ms DESC LIMIT 1').first();
   if (latest && latest.slot_ms >= slot) return 'DUPLICATE_OR_SUPERSEDED';
   const previous = latest ? decode(latest) : null;
-  const record = await capture(slot, previous, fetcher, now);
+  const record = await capture(slot, previous, fetcher, now, scheduledAt);
   // Atomic D1 batch: deduplicate concurrent invocations and cap retention.
   // No assumptions about a missing invocation: gaps remain missing.
   const results = await env.DB.batch([

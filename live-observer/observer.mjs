@@ -93,13 +93,19 @@ export function transition(previous, current) {
   if (b.height <= a.height || b.height === a.height + 1) return 'POSSIBLE_REORGANIZATION';
   return 'GAP_OR_NONADJACENT_SAMPLE';
 }
-export async function capture(slot, previous, fetcher = fetch, now = Date.now) {
+// Keep the provider-reported event timestamp distinct from our UTC bucket.
+export function scheduledBucket(scheduledAt, now) {
+  if (!epochMs(scheduledAt) || !epochMs(now) || scheduledAt > now) return null;
+  const slot = Math.floor(scheduledAt / INTERVAL) * INTERVAL;
+  return now - slot <= MAX_AGE ? slot : null;
+}
+export async function capture(slot, previous, fetcher = fetch, now = Date.now, scheduledAt = slot) {
   const started = now();
-  if (!epochMs(slot) || slot % INTERVAL !== 0 || slot > started + 5000 || started - slot > MAX_AGE)
+  if (!epochMs(slot) || scheduledBucket(scheduledAt, started) !== slot)
     throw new Error('INVALID_SCHEDULE');
   const reports = await Promise.all(SOURCES.map(s => readProvider(s, fetcher, now)));
   const record = { schema: 'ailee-live-observation-v1', scope: SCOPE, slot_ms: slot,
-    started_at_ms: started, completed_at_ms: now(), reports, agreement: agreement(reports),
+    trigger_scheduled_at_ms: scheduledAt, started_at_ms: started, completed_at_ms: now(), reports, agreement: agreement(reports),
     transition: 'UNCLASSIFIED' };
   record.transition = transition(previous, record);
   if (!validRecord(record)) throw new Error('INVALID_RECORD');
@@ -108,7 +114,7 @@ export async function capture(slot, previous, fetcher = fetch, now = Date.now) {
 export function validRecord(r) {
   if (!r || r.schema !== 'ailee-live-observation-v1' || r.scope !== SCOPE ||
       !epochMs(r.slot_ms) || r.slot_ms % INTERVAL !== 0 || !epochMs(r.started_at_ms)
-      || r.started_at_ms < r.slot_ms - 5000 || r.started_at_ms - r.slot_ms > MAX_AGE
+      || scheduledBucket(r.trigger_scheduled_at_ms, r.started_at_ms) !== r.slot_ms
       || !epochMs(r.completed_at_ms) || r.completed_at_ms < r.started_at_ms
       || r.completed_at_ms - r.started_at_ms > 30_000 ||
       !Array.isArray(r.reports) || r.reports.length !== SOURCES.length ||
