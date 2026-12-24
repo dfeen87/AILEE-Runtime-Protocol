@@ -116,6 +116,14 @@ jobs:
         working-directory: live-observer/research/phase40l
         timeout-minutes: 3
         run: python3 lock_qualification.py --check
+      - name: Phase 41A governed quarantine exit, key rotation and asynchronous receipt backfill
+        working-directory: live-observer/research/phase41a
+        timeout-minutes: 10
+        run: |
+          python3 campaign.py --check
+          python3 audit.py --archive-mutations > /tmp/ailee-41a-independent.json
+          cmp /tmp/ailee-41a-independent.json independent-replay.json
+          python3 campaign.py --fresh
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
