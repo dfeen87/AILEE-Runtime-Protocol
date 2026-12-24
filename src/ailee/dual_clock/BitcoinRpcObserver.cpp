@@ -18,6 +18,7 @@ const std::set<std::string>& allowed_read_only_methods() {
         "getblockcount",
         "getblockhash",
         "getblockheader",
+        "getblock",
         "getchaintips"
     };
     return kAllowed;
@@ -210,6 +211,49 @@ bool SimulatedChainObserver::get_block_by_hash(
         out_block.confirmations = 0;
         out_block.connected = false;
     }
+    return true;
+}
+
+bool SimulatedChainObserver::record_commitment_in_block(
+    const std::string& block_hash,
+    const std::string& commitment_hex,
+    const std::string& txid_hex
+) {
+    const std::string norm_blk = normalize_hex_64(block_hash);
+    const std::string norm_comm = normalize_hex_64(commitment_hex);
+    if (blocks_by_hash_.count(norm_blk) == 0 || !is_hex_64(norm_comm)) {
+        return false;
+    }
+    const std::string tid = txid_hex.empty()
+        ? sha256_hex("AILEE_SIM_SETTLEMENT_TX|" + norm_blk + "|" + norm_comm)
+        : normalize_hex_64(txid_hex);
+    if (!is_hex_64(tid)) return false;
+    block_commitments_[norm_blk][norm_comm] = tid;
+    return true;
+}
+
+bool SimulatedChainObserver::verify_commitment_in_block(
+    const std::string& block_hash,
+    const std::string& commitment_hex,
+    std::string& out_txid,
+    std::string* err
+) {
+    if (!available_) {
+        if (err) *err = "Simulated Bitcoin node is unavailable";
+        return false;
+    }
+    const std::string norm_blk = normalize_hex_64(block_hash);
+    const std::string norm_comm = normalize_hex_64(commitment_hex);
+    auto bit = blocks_by_hash_.find(norm_blk);
+    if (bit == blocks_by_hash_.end() || !bit->second.connected) {
+        if (err) *err = "Block not connected on active simulated branch";
+        return false;
+    }
+    auto cit = block_commitments_.find(norm_blk);
+    if (cit == block_commitments_.end()) return false;
+    auto tit = cit->second.find(norm_comm);
+    if (tit == cit->second.end()) return false;
+    out_txid = tit->second;
     return true;
 }
 
@@ -461,6 +505,51 @@ bool BitcoinCoreRpcObserver::get_block_by_hash(
     out_block.chain_name = chain;
     out_block.informational_block_time = (j.isMember("time") && j["time"].isNumeric()) ? j["time"].asUInt64() : 0;
     return out_block.valid_format();
+}
+
+bool BitcoinCoreRpcObserver::verify_commitment_in_block(
+    const std::string& block_hash,
+    const std::string& commitment_hex,
+    std::string& out_txid,
+    std::string* err
+) {
+    const std::string norm_hash = normalize_hex_64(block_hash);
+    const std::string norm_comm = normalize_hex_64(commitment_hex);
+    if (!is_hex_64(norm_hash) || !is_hex_64(norm_comm)) {
+        if (err) *err = "Invalid hash/commitment format";
+        return false;
+    }
+    std::string block_json;
+    if (!call_read_only_rpc("getblock", "[\"" + norm_hash + "\", 2]", block_json, err)) {
+        return false;
+    }
+    Json::Value blk;
+    if (!parse_json_string(block_json, blk, err) || !blk.isObject()) {
+        return false;
+    }
+    if (blk.isMember("confirmations") && blk["confirmations"].isNumeric() && blk["confirmations"].asInt64() <= 0) {
+        return false;
+    }
+    if (!blk.isMember("tx") || !blk["tx"].isArray()) {
+        return false;
+    }
+    for (const auto& tx : blk["tx"]) {
+        if (!tx.isObject() || !tx.isMember("vout") || !tx["vout"].isArray()) continue;
+        for (const auto& vout : tx["vout"]) {
+            if (!vout.isObject() || !vout.isMember("scriptPubKey")) continue;
+            const auto& spk = vout["scriptPubKey"];
+            std::string asm_str = spk.isMember("asm") ? spk["asm"].asString() : "";
+            std::string hex_str = spk.isMember("hex") ? spk["hex"].asString() : "";
+            std::transform(asm_str.begin(), asm_str.end(), asm_str.begin(), ::tolower);
+            std::transform(hex_str.begin(), hex_str.end(), hex_str.begin(), ::tolower);
+            if ((asm_str.find("op_return") != std::string::npos && asm_str.find(norm_comm) != std::string::npos) ||
+                (hex_str.rfind("6a", 0) == 0 && hex_str.find(norm_comm) != std::string::npos)) {
+                out_txid = normalize_hex_64(tx["txid"].asString());
+                return is_hex_64(out_txid);
+            }
+        }
+    }
+    return false;
 }
 
 } // namespace ailee::dual_clock

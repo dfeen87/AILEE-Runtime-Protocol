@@ -1,13 +1,16 @@
 {
-  "phase": "39E",
-  "title": "Governed Epoch Renewal, Revocation Isolation, and Durable Recovery",
-  "classification": "Observed Local Build & Multi-Fault Persistence Verification",
+  "phase": "39I",
+  "title": "Governed Epoch Renewal, Revocation Isolation, and Atomic Durable Recovery",
+  "classification": "Observed Local Build, Multi-Fault & Cross-Process Recovery Verification",
   "invariants_enforced": {
     "no_cross_epoch_approval_pooling": true,
-    "revocations_monotonic_across_reorgs": true,
-    "rejected_approvals_tombstoned_across_reorgs": true,
+    "all_transition_parameters_bound_to_signed_payload_digest": true,
+    "policy_defined_recovery_quorum_non_overridable": true,
+    "revocations_authenticated_and_monotonic_across_reorgs": true,
+    "rejected_approvals_tombstoned_only_on_authenticated_revoked_attempts": true,
+    "unauthenticated_rejections_do_not_poison_valid_envelopes": true,
     "rejection_evidence_separated_from_accepted_ledger": true,
-    "recovery_requires_recovery_authority_cryptographic_quorum": true,
+    "prepare_wal_fsync_commit_atomicity_with_nonce_rollback": true,
     "local_recovery_distinct_from_bitcoin_consensus_restoration": true,
     "ledger_records_dynamic_epoch_id_policy_digest_transition_context": true
   },
@@ -19,10 +22,12 @@
     "corrupt_snapshot_root_strict_rejection_and_verified_wal_fallback",
     "duplicate_event_replay_idempotency",
     "stale_snapshot_rollback_rejection",
-    "external_checkpoint_orphan_rollback_preserving_local_revocations"
+    "external_checkpoint_orphan_rollback_preserving_local_revocations",
+    "injected_wal_write_failure_aborting_without_consuming_replay_nonce",
+    "fresh_4_process_os_restart_probe_via_ailee_recovery_probe"
   ],
   "observed_test_results": {
-    "ctest": "17/17 passed (V39EpochRecoveryTests: 3/3 passed)",
-    "pytest_default": "60 passed, 1 deselected (-m 'not integration'; test_v39_epoch_recovery_api.py: 1/1 passed)"
+    "ctest": "18/18 passed (V39EpochRecoveryTests: 4/4 passed)",
+    "pytest_default": "67 passed, 1 deselected (-m 'not integration'; test_v39_epoch_recovery_api.py: 2/2, test_v39_mutation_gates.py: 4/4 passed)"
   }
 }

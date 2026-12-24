@@ -370,3 +370,129 @@ TEST(V39AuthTest, PostQuantumBackendReportsExplicitCapabilityAndNeverSilentlyDow
         EXPECT_TRUE(pq_ok.last_gate_decision.qualified_authorization);
     }
 }
+
+
+namespace phase39i_auth_reg {
+
+struct KeyBundle {
+    std::string key_id;
+    std::string signer_id;
+    ailee::auth::KeyRole role;
+    ailee::auth::SignatureAlgorithm alg;
+    std::string pub_hex;
+    std::string priv_hex;
+};
+
+KeyBundle make_bundle(
+    const std::string& kid,
+    const std::string& sid,
+    ailee::auth::KeyRole role,
+    ailee::auth::SignatureAlgorithm alg
+) {
+    KeyBundle b{kid, sid, role, alg, "", ""};
+    std::string err;
+    EXPECT_TRUE(ailee::auth::CryptographicVerifier::generate_keypair(alg, b.pub_hex, b.priv_hex, &err));
+    return b;
+}
+
+ailee::auth::SignedApproval sign_it(const KeyBundle& b, const ailee::auth::AuthorizationEnvelope& env) {
+    ailee::auth::SignedApproval app;
+    app.key_id = b.key_id;
+    app.signer_id = b.signer_id;
+    app.algorithm = b.alg;
+    app.bound_envelope_digest = env.envelope_digest();
+    std::string err;
+    EXPECT_TRUE(ailee::auth::CryptographicVerifier::sign_message(
+        b.alg, b.priv_hex, env.canonical_signing_bytes(), app.signature_hex, &err
+    ));
+    return app;
+}
+
+} // namespace phase39i_auth_reg
+
+TEST(V39AuthTest, Phase39IBootstrapSealingKeyValidationRoleIsolationAndNoProofBypass) {
+    using namespace ailee;
+    governance::GovernanceConstitution con;
+    approval::ApprovalGate gate(con);
+    auth::TrustedKeyRegistry reg;
+    auth::ReplayNonceRegistry replay;
+
+    // 1. Malformed public key encoding MUST be rejected on registration
+    std::string err;
+    EXPECT_TRUE(!reg.register_key({
+        "k-bad-enc", "mallory", auth::KeyRole::OPERATOR, auth::SignatureAlgorithm::ED25519,
+        "deadbeef", "ailee-v39-sim", 1, 0, false, {}
+    }, &err));
+    EXPECT_TRUE(!reg.register_key({
+        "k-bad-secp", "mallory", auth::KeyRole::SYSTEM, auth::SignatureAlgorithm::SECP256K1_ECDSA_SHA256,
+        std::string(66, '0'), "ailee-v39-sim", 1, 0, false, {}
+    }, &err));
+
+    auto op = phase39i_auth_reg::make_bundle("k-op", "alice", auth::KeyRole::OPERATOR, auth::SignatureAlgorithm::ED25519);
+    auto sys = phase39i_auth_reg::make_bundle("k-sys", "bob", auth::KeyRole::SYSTEM, auth::SignatureAlgorithm::SECP256K1_ECDSA_SHA256);
+    auto val = phase39i_auth_reg::make_bundle("k-val", "carol", auth::KeyRole::VALIDATOR, auth::SignatureAlgorithm::ED25519);
+    auto rec = phase39i_auth_reg::make_bundle("k-rec", "rec1", auth::KeyRole::RECOVERY_AUTHORITY, auth::SignatureAlgorithm::ED25519);
+
+    ASSERT_TRUE(reg.register_key({op.key_id, op.signer_id, op.role, op.alg, op.pub_hex, "ailee-v39-sim", 1, 0, false, {}}, &err));
+    ASSERT_TRUE(reg.register_key({sys.key_id, sys.signer_id, sys.role, sys.alg, sys.pub_hex, "ailee-v39-sim", 1, 0, false, {}}, &err));
+    ASSERT_TRUE(reg.register_key({val.key_id, val.signer_id, val.role, val.alg, val.pub_hex, "ailee-v39-sim", 1, 0, false, {}}, &err));
+    ASSERT_TRUE(reg.register_key({rec.key_id, rec.signer_id, rec.role, rec.alg, rec.pub_hex, "ailee-v39-sim", 1, 0, false, {}}, &err));
+
+    // 2. Seal bootstrap locks unauthenticated register_key permanently
+    reg.seal_bootstrap();
+    EXPECT_TRUE(reg.bootstrap_sealed());
+    auto late_rogue = phase39i_auth_reg::make_bundle("k-rogue", "rogue", auth::KeyRole::OPERATOR, auth::SignatureAlgorithm::ED25519);
+    EXPECT_TRUE(!reg.register_key({
+        late_rogue.key_id, late_rogue.signer_id, late_rogue.role, late_rogue.alg,
+        late_rogue.pub_hex, "ailee-v39-sim", 1, 0, false, {}
+    }, &err));
+
+    auth::AuthorizationEnvelope env;
+    env.principal_id = "operator:alice";
+    env.operation = "ANCHOR_EPOCH_COMMIT";
+    env.payload_digest = "0x" + std::string(64, 'a');
+    env.policy_version = con.rules().policy_version;
+    env.policy_digest = con.policy_digest();
+    env.runtime_network_id = "ailee-v39-sim";
+    env.key_epoch = 1;
+    env.expiry_tick = 100;
+    env.replay_nonce = "auth-39i-1";
+
+    approval::AuthorizationContext ctx;
+    ctx.current_tick = 5;
+    ctx.current_epoch = 1;
+    ctx.runtime_network_id = "ailee-v39-sim";
+    ctx.authoritative_posture_score = 1.0;
+    ctx.authoritative_temporal_coherence = 0.95;
+
+    // 3. RECOVERY_AUTHORITY key cannot substitute on operational ANCHOR_EPOCH_COMMIT
+    const auto role_block = gate.evaluate_context_bound(
+        env,
+        {phase39i_auth_reg::sign_it(op, env), phase39i_auth_reg::sign_it(sys, env), phase39i_auth_reg::sign_it(rec, env)},
+        ctx, reg, replay, false
+    );
+    EXPECT_TRUE(!role_block.approved);
+
+    // 4. consume_replay_nonce=false validates quorum WITHOUT recording nonce
+    const auto dry_run = gate.evaluate_context_bound(
+        env,
+        {phase39i_auth_reg::sign_it(op, env), phase39i_auth_reg::sign_it(sys, env), phase39i_auth_reg::sign_it(val, env)},
+        ctx, reg, replay, false
+    );
+    EXPECT_TRUE(dry_run.approved);
+    EXPECT_TRUE(dry_run.caller_proof_assertion_ignored);
+    EXPECT_TRUE(!dry_run.proof_verified);
+    EXPECT_TRUE(!replay.has_seen("ailee-v39-sim", 1, "operator:alice", "auth-39i-1"));
+
+    // 5. Mandatory verified ZK proof policy MUST fail closed with UNSUPPORTED_CAPABILITY
+    approval::AuthorizationContext zk_ctx = ctx;
+    zk_ctx.require_verified_zk_proof = true;
+    const auto zk_block = gate.evaluate_context_bound(
+        env,
+        {phase39i_auth_reg::sign_it(op, env), phase39i_auth_reg::sign_it(sys, env), phase39i_auth_reg::sign_it(val, env)},
+        zk_ctx, reg, replay, true
+    );
+    EXPECT_TRUE(!zk_block.approved);
+    EXPECT_TRUE(!zk_block.capability_supported);
+    EXPECT_NE(zk_block.rejection_reason.find("UNSUPPORTED_CAPABILITY"), std::string::npos);
+}

@@ -141,9 +141,53 @@ void DualClockRuntime::attach_locally_committed_to_tip(const ExternalBlockObserv
     }
     for (const auto& cp : checkpoints_.checkpoints()) {
         if (cp.state == CheckpointState::LOCALLY_COMMITTED) {
-            (void)checkpoints_.observe_external(cp.checkpoint_id, tip);
+            std::string found_txid;
+            if (observer_ && observer_->verify_commitment_in_block(tip.block_hash, cp.local_anchor_commitment, found_txid)) {
+                AnchorSettlementEvidence ev{found_txid, cp.local_anchor_commitment, tip.block_hash, true};
+                (void)checkpoints_.confirm_settlement_inclusion(cp.checkpoint_id, tip, ev);
+            } else {
+                // Header observation only: never promotes on_chain_settled without verified anchor inclusion.
+                (void)checkpoints_.observe_external(cp.checkpoint_id, tip);
+            }
         }
     }
+}
+
+bool DualClockRuntime::confirm_anchor_settlement(
+    const std::string& checkpoint_id,
+    const AnchorSettlementEvidence& evidence,
+    std::string* err
+) {
+    if (journal_.is_quarantined()) {
+        if (err) *err = "Journal is quarantined";
+        return false;
+    }
+    if (!evidence.valid_format()) {
+        if (err) *err = "Malformed anchor settlement evidence";
+        return false;
+    }
+    const std::string target_block = normalize_hex_64(evidence.block_hash);
+    std::optional<ExternalBlockObservation> matched_blk;
+    for (const auto& [h, blk] : journal_.active_chain()) {
+        (void)h;
+        if (normalize_hex_64(blk.block_hash) == target_block && blk.connected) {
+            matched_blk = blk;
+            break;
+        }
+    }
+    if (!matched_blk.has_value()) {
+        if (err) *err = "Settlement block not present on connected active chain";
+        return false;
+    }
+    ExternalBlockObservation obs = *matched_blk;
+    if (journal_.best_tip().has_value() && journal_.best_tip()->height >= obs.height) {
+        obs.confirmations = (journal_.best_tip()->height - obs.height) + 1;
+    }
+    if (!checkpoints_.confirm_settlement_inclusion(checkpoint_id, obs, evidence)) {
+        if (err) *err = "Settlement evidence commitment/state check failed";
+        return false;
+    }
+    return true;
 }
 
 bool DualClockRuntime::reconcile_with_external_clock(std::string* err) {

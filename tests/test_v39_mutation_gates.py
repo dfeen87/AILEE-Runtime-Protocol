@@ -92,7 +92,7 @@ def test_malformed_evidence_and_invalid_transition_mutation_gates():
     )
     assert resp.status_code == 422
 
-    # 2. Invalid epoch renewal with wrong operation fails gate without mutating epoch
+        # 2. Invalid epoch renewal with wrong operation fails gate without mutating epoch
     bad_renew = {
         **bad_env,
         "payload_digest": "0x" + ("ab" * 32),
@@ -112,8 +112,8 @@ def test_malformed_evidence_and_invalid_transition_mutation_gates():
                 "signal_coherence": 0.95,
             },
             "envelope": bad_renew,
+            "base_payload_digest": "0x" + ("ab" * 32),
             "approvals": [],
-            "zk_recursion_root": "0x" + ("1" * 64),
         },
     )
     assert r_ren.status_code == 200
@@ -135,8 +135,8 @@ def test_malformed_evidence_and_invalid_transition_mutation_gates():
                 "signal_coherence": 0.95,
             },
             "envelope": wrong_ep,
+            "base_payload_digest": "0x" + ("cd" * 32),
             "approvals": [],
-            "zk_recursion_root": "0x" + ("1" * 64),
         },
     )
     assert r_ep.status_code == 200
@@ -165,3 +165,55 @@ def test_historical_v38_metadata_and_artifacts_preserved():
 
     assert set(versions.values()) == {"38.0.0"}, f"Unexpected version divergence: {versions}"
     assert (REPO_ROOT / "artifacts" / "v12").exists()
+
+
+def test_fresh_process_wal_failure_crash_tail_and_durable_replay_recovery(tmp_path: Path):
+    import subprocess
+
+    probe = REPO_ROOT / "build" / "ailee_recovery_probe"
+    if not probe.exists():
+        pytest.skip("ailee_recovery_probe binary not built")
+
+    wal_dir = tmp_path / "fresh_proc_wal"
+    wal_dir.mkdir(parents=True, exist_ok=True)
+
+    # Process 1: Commit tx1 + stale snapshot + renew epoch 2 + governed enroll k-op-2 + governed revoke k-val
+    p1 = subprocess.run(
+        [str(probe), "bootstrap-commit", "--dir", str(wal_dir)],
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    boot_info = json.loads(p1.stdout)
+    assert boot_info["ok"] is True
+    expected_root = boot_info["state_root"]
+
+    # Process 2: Fresh OS process recovers WAL, injects WAL write failure -> abort atomically without consuming nonce
+    p2 = subprocess.run(
+        [str(probe), "inject-wal-fail", "--dir", str(wal_dir)],
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    fail_info = json.loads(p2.stdout)
+    assert fail_info["ok"] is True
+    assert fail_info["durable_write_failed"] is True
+    assert fail_info["nonce_consumed"] is False
+    assert fail_info["state_root"] == expected_root
+
+    # Process 3: Append partial crash tail to accepted_journal.jsonl
+    p3 = subprocess.run(
+        [str(probe), "partial-crash-wal", "--dir", str(wal_dir)],
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    assert json.loads(p3.stdout)["ok"] is True
+
+    # Process 4: Brand-new OS process verifies stale snapshot + discarded partial tail + recovered k-op-2 + revoked k-val + blocked replay + retry succeeds
+    p4 = subprocess.run(
+        [str(probe), "verify-restart", "--dir", str(wal_dir), "--expected-root", expected_root],
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    res_info = json.loads(p4.stdout)
+    assert res_info["ok"] is True
+    assert res_info["stale_snapshot_detected"] is True
+    assert res_info["partial_journal_tail_discarded"] is True
+    assert res_info["enrolled_key_recovered"] is True
+    assert res_info["revoked_key_enforced"] is True
+    assert res_info["replay_blocked"] is True
+    assert res_info["retry_after_wal_fail_accepted"] is True

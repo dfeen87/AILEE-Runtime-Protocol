@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -36,56 +37,45 @@ def _is_heartbeat_enabled_in_build() -> bool | None:
     return None
 
 
-def _build_synthetic_valid_log(ticks: int = 10, rollover_tick: int = 5) -> str:
+def _rechain_and_resummary(recs: list[dict], ticks: int) -> str:
     prev_root = GENESIS_ROOT
-    epoch_id = 0
-    completed_epochs = 0
     last_anchor = "none"
+    completed_epochs = 0
+    final_epoch = 0
     lines = []
-
-    for idx in range(1, ticks + 1):
-        phase_val = 0.25 if idx == rollover_tick else (0.1 * (idx % 5 + 1))
-        phase_repr = f"{phase_val:.12f}"
-        if idx == rollover_tick:
-            epoch_id += 1
+    for rec in recs:
+        cp = dict(rec)
+        cp["previous_root"] = prev_root
+        outcome = cp["transition_outcome"]
+        epoch_id = int(cp["epoch_id"])
+        phase_repr = cp["phase_repr"]
+        if outcome == "EPOCH_ROLLOVER":
             completed_epochs += 1
-            outcome = "EPOCH_ROLLOVER"
+            final_epoch = epoch_id
+            cp["completed_epochs"] = completed_epochs
             epoch_exec_root = "0x" + hashlib.sha256(f"epoch-{epoch_id}".encode()).hexdigest()
         else:
-            outcome = "PHASE_ADVANCE"
+            cp["completed_epochs"] = completed_epochs
+            final_epoch = epoch_id
             epoch_exec_root = "none"
-
+        cp["epoch_exec_root"] = epoch_exec_root
         state_root = _compute_expected_state_root(
             previous_root=prev_root,
-            tick_index=idx,
+            tick_index=int(cp["tick_index"]),
             phase_repr=phase_repr,
             epoch_id=epoch_id,
             transition_outcome=outcome,
             epoch_exec_root=epoch_exec_root,
         )
-
+        cp["state_root"] = state_root
         if outcome == "EPOCH_ROLLOVER":
             local_anchor = _compute_expected_local_anchor(epoch_id, state_root)
             last_anchor = local_anchor
         else:
             local_anchor = "none"
-
-        rec = {
-            "record_type": "heartbeat_tick",
-            "tick_index": idx,
-            "phase": float(phase_repr),
-            "phase_repr": phase_repr,
-            "epoch_id": epoch_id,
-            "completed_epochs": completed_epochs,
-            "previous_root": prev_root,
-            "state_root": state_root,
-            "epoch_exec_root": epoch_exec_root,
-            "transition_outcome": outcome,
-            "local_anchor_commitment": local_anchor,
-            "state_accepted": True,
-        }
-        lines.append(json.dumps(rec))
+        cp["local_anchor_commitment"] = local_anchor
         prev_root = state_root
+        lines.append(json.dumps(cp))
 
     summary = {
         "record_type": "heartbeat_summary",
@@ -96,7 +86,7 @@ def _build_synthetic_valid_log(ticks: int = 10, rollover_tick: int = 5) -> str:
         "initial_tick_index": 0,
         "final_tick_index": ticks,
         "completed_epochs": completed_epochs,
-        "final_epoch_id": epoch_id,
+        "final_epoch_id": final_epoch,
         "genesis_root": GENESIS_ROOT,
         "final_state_root": prev_root,
         "final_local_anchor_commitment": last_anchor,
@@ -106,8 +96,50 @@ def _build_synthetic_valid_log(ticks: int = 10, rollover_tick: int = 5) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _build_synthetic_valid_records(ticks: int = 10, with_rollover: bool = True) -> list[dict]:
+    two_pi = 2.0 * math.pi
+    step = 1.15 if with_rollover else 0.50
+    epoch_id = 0
+    prev_cycle = 0
+    completed_epochs = 0
+    recs = []
+    for idx in range(1, ticks + 1):
+        raw_theta = idx * step
+        cur_cycle = math.floor(raw_theta / two_pi)
+        wrapped = raw_theta - cur_cycle * two_pi
+        phase_repr = f"{wrapped:.12f}"
+        if cur_cycle > prev_cycle:
+            epoch_id += cur_cycle - prev_cycle
+            completed_epochs += cur_cycle - prev_cycle
+            outcome = "EPOCH_ROLLOVER"
+        else:
+            outcome = "PHASE_ADVANCE"
+        prev_cycle = cur_cycle
+        recs.append({
+            "record_type": "heartbeat_tick",
+            "tick_index": idx,
+            "phase": float(phase_repr),
+            "phase_repr": phase_repr,
+            "raw_theta": raw_theta,
+            "epoch_id": epoch_id,
+            "completed_epochs": completed_epochs,
+            "previous_root": GENESIS_ROOT,
+            "state_root": GENESIS_ROOT,
+            "epoch_exec_root": "none",
+            "transition_outcome": outcome,
+            "local_anchor_commitment": "none",
+            "state_accepted": True,
+        })
+    return recs
+
+
+def _build_synthetic_valid_log(ticks: int = 10, rollover_tick: int = 6) -> str:
+    recs = _build_synthetic_valid_records(ticks=ticks, with_rollover=(rollover_tick <= ticks))
+    return _rechain_and_resummary(recs, ticks=ticks)
+
+
 def test_verifier_accepts_valid_log_and_rejects_empty_truncated_and_fabricated():
-    valid_log = _build_synthetic_valid_log(ticks=10, rollover_tick=5)
+    valid_log = _build_synthetic_valid_log(ticks=10, rollover_tick=6)
     report = verify_heartbeat_log_text(valid_log, expected_ticks=10, min_epochs=1)
     assert report["verified"] is True
     assert report["ticks_executed"] == 10
@@ -136,9 +168,9 @@ def test_verifier_accepts_valid_log_and_rejects_empty_truncated_and_fabricated()
         verify_heartbeat_log_text(tampered_log, expected_ticks=10, min_epochs=1)
 
     # Mutation 5: Fabricated local_anchor_commitment
-    rollover_obj = json.loads(lines[4])
+    rollover_obj = json.loads(lines[5])
     rollover_obj["local_anchor_commitment"] = "0x" + ("b" * 64)
-    tampered_anchor_log = "\n".join(lines[:4] + [json.dumps(rollover_obj)] + lines[5:]) + "\n"
+    tampered_anchor_log = "\n".join(lines[:5] + [json.dumps(rollover_obj)] + lines[6:]) + "\n"
     with pytest.raises(HeartbeatVerificationError, match="local_anchor_commitment mismatch"):
         verify_heartbeat_log_text(tampered_anchor_log, expected_ticks=10, min_epochs=1)
 
@@ -150,6 +182,22 @@ def test_verifier_accepts_valid_log_and_rejects_empty_truncated_and_fabricated()
     # Mutation 7: Non-canonical / unrelated daemon stdout rejected
     with pytest.raises(HeartbeatVerificationError, match="unexpected non-canonical"):
         verify_heartbeat_log_text("INFO AILEE-Core Node is now RUNNING\n", expected_ticks=10, min_epochs=1)
+
+    # Mutation 8 (Phase 39I): Bogus EPOCH_ROLLOVER without 2*pi crossing (even with valid SHA-256 chain!)
+    fake_roll_recs = _build_synthetic_valid_records(ticks=10, with_rollover=False)
+    for i in range(4, 10):
+        fake_roll_recs[i]["epoch_id"] = 1
+    fake_roll_recs[4]["transition_outcome"] = "EPOCH_ROLLOVER"
+    with pytest.raises(HeartbeatVerificationError):
+        verify_heartbeat_log_text(_rechain_and_resummary(fake_roll_recs, 10), expected_ticks=10, min_epochs=1)
+
+    # Mutation 9 (Phase 39I): Bogus PHASE_ADVANCE across a 2*pi crossing (suppressed rollover)
+    fake_adv_recs = _build_synthetic_valid_records(ticks=10, with_rollover=True)
+    for i in range(5, 10):
+        fake_adv_recs[i]["epoch_id"] = 0
+    fake_adv_recs[5]["transition_outcome"] = "PHASE_ADVANCE"
+    with pytest.raises(HeartbeatVerificationError):
+        verify_heartbeat_log_text(_rechain_and_resummary(fake_adv_recs, 10), expected_ticks=10, min_epochs=0)
 
 
 def test_ailee_node_cli_gates_and_bounded_execution(tmp_path: Path):

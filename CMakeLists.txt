@@ -705,6 +705,20 @@ target_link_libraries(ailee_resilience_lab
         Threads::Threads
 )
 
+add_executable(ailee_recovery_probe
+    src/tools/ailee_recovery_probe.cpp
+)
+target_include_directories(ailee_recovery_probe PRIVATE include src)
+target_link_libraries(ailee_recovery_probe
+    PRIVATE
+        ailee_adapters
+        ailee_l5_compression
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
 # Link yaml-cpp if found (for policy system)
 if(yaml-cpp_FOUND)
     target_link_libraries(ailee_node PRIVATE yaml-cpp)

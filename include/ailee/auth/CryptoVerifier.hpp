@@ -69,7 +69,17 @@ struct VerificationResult {
 
 class TrustedKeyRegistry {
 public:
+    // Registers a genesis/bootstrap key BEFORE bootstrap is sealed (fails once bootstrap_sealed_ is true).
     bool register_key(const TrustedKeyRecord& record, std::string* err = nullptr);
+
+    // Seals unauthenticated bootstrap enrollment; subsequent key additions require governed enrollment.
+    void seal_bootstrap() { bootstrap_sealed_ = true; }
+    bool bootstrap_sealed() const { return bootstrap_sealed_; }
+
+    // Governed post-bootstrap key insertion (caller must have already verified ENROLL_TRUSTED_KEY authorization
+    // or durably recovered a committed WAL enrollment record).
+    bool insert_governed_key(const TrustedKeyRecord& record, std::string* err = nullptr);
+
     bool revoke_key(const std::string& key_id);
 
     std::optional<TrustedKeyRecord> lookup_eligible_key(
@@ -81,9 +91,18 @@ public:
         std::string* rejection_reason = nullptr
     ) const;
 
+    const std::map<std::string, TrustedKeyRecord>& keys() const { return keys_; }
     size_t size() const { return keys_.size(); }
 
+    static std::string canonical_key_enrollment_digest(const TrustedKeyRecord& record);
+    static bool validate_public_key_encoding(
+        SignatureAlgorithm alg,
+        const std::string& public_key_hex,
+        std::string* err = nullptr
+    );
+
 private:
+    bool bootstrap_sealed_{false};
     std::map<std::string, TrustedKeyRecord> keys_;
 };
 

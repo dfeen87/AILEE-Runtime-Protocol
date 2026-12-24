@@ -58,26 +58,33 @@ class RegistryKey:
 
 class PolicyState:
     def __init__(self) -> None:
+        self.constitution_id: str = "v39.0.0-canonical-constitution"
         self.policy_version: str = "v39.0.0"
         self.runtime_network_id: str = "ailee-v39-sim"
         self.active_epoch: int = 1
         self.current_tick: int = 1
         self.min_quorum_threshold: int = 3
+        self.min_recovery_quorum: int = 2
+        self.min_epoch_duration_ticks: int = 1
+        self.max_epoch_duration_ticks: int = 10000
         self.max_allowable_posture_score: float = 2.5
         self.min_temporal_coherence: float = 0.70
         self.require_operator_signature: bool = True
         self.require_system_signature: bool = True
         self.require_pq: bool = False
+        self.require_verified_zk_proof: bool = False
+        self.bootstrap_sealed: bool = False
         self.keys: Dict[str, RegistryKey] = {}
         self.seen_nonces: Set[Tuple[str, int, str, str]] = set()
 
     def policy_digest(self) -> str:
         raw = (
-            f"AILEE_POLICY_V1|v39.0.0-canonical-constitution|{self.policy_version}|"
+            f"AILEE_POLICY_V2|{self.constitution_id}|{self.policy_version}|"
             f"{self.runtime_network_id}|{self.min_quorum_threshold}|"
+            f"{self.min_recovery_quorum}|{self.min_epoch_duration_ticks}|{self.max_epoch_duration_ticks}|"
             f"{self.max_allowable_posture_score}|{self.min_temporal_coherence}|"
             f"{int(self.require_operator_signature)}|{int(self.require_system_signature)}|"
-            f"{int(self.require_pq)}"
+            f"{int(self.require_pq)}|{int(self.require_verified_zk_proof)}"
         )
         return "0x" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -96,6 +103,57 @@ def reset_governance_state() -> None:
 
 def _clean_token(val: str) -> bool:
     return bool(val) and len(val) <= 256 and all(c not in val for c in ("|", "\n", "\r", "\x00"))
+
+
+def canonical_transition_payload_digest(
+    operation: str,
+    transition_context: str,
+    base_payload_digest: str,
+    duration_ticks: int = 0,
+    target_epoch: int = 0,
+) -> str:
+    raw = (
+        f"AILEE_TRANSITION_V1|{operation}|{transition_context}|"
+        f"{base_payload_digest.lower()}|{duration_ticks}|{target_epoch}"
+    )
+    return "0x" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def canonical_revocation_payload_digest(epoch_id: int, key_id: str, reason: str) -> str:
+    raw = f"AILEE_REVOKE_V1|{epoch_id}|{key_id}|{reason}"
+    return "0x" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def canonical_key_enrollment_digest(req: "RegisterKeyRequest") -> str:
+    ops = ",".join(sorted(req.allowed_operations))
+    pub_norm = bytes.fromhex(req.public_key_hex.removeprefix("0x")).hex()
+    raw = (
+        f"AILEE_KEY_ENROLL_V1|{req.key_id}|{req.signer_id}|{req.role.value}|{req.algorithm.value}|"
+        f"{pub_norm}|{req.allowed_network_id}|{req.valid_from_epoch}|{req.valid_until_epoch}|{ops}"
+    )
+    return "0x" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def validate_public_key_hex(alg: SignatureAlgorithmEnum, public_key_hex: str) -> Optional[str]:
+    try:
+        pub = bytes.fromhex(public_key_hex.removeprefix("0x"))
+    except ValueError:
+        return "Invalid public_key_hex"
+    if not pub:
+        return "Empty public key bytes"
+    if alg == SignatureAlgorithmEnum.ED25519:
+        if len(pub) != 32:
+            return "Ed25519 public key must be 32 raw bytes"
+        try:
+            ed25519.Ed25519PublicKey.from_public_bytes(pub)
+        except ValueError:
+            return "Invalid Ed25519 public key bytes"
+    elif alg == SignatureAlgorithmEnum.SECP256K1_ECDSA_SHA256:
+        try:
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256K1(), pub)
+        except ValueError:
+            return "Invalid secp256k1 encoded public key point"
+    return None
 
 
 def compute_envelope_bytes(env: "AuthorizationEnvelopeModel") -> bytes:
@@ -191,9 +249,21 @@ class ContextBoundAuthorizeRequest(BaseModel):
     telemetry: PostureEvaluationRequest
     envelope: AuthorizationEnvelopeModel
     approvals: List[SignedApprovalModel]
-    zk_recursion_root: str = Field(..., pattern=r"^0x[0-9a-fA-F]{64}$")
-    zk_state_consistent: bool = True
+    zk_recursion_root: str = Field(
+        default="0x" + ("0" * 64), pattern=r"^0x[0-9a-fA-F]{64}$"
+    )
+    zk_state_consistent: bool = False  # Ignored for authoritative decisions
     require_post_quantum: bool = False
+    require_verified_zk_proof: bool = False
+
+
+class GovernedKeyEnrollRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    new_key: RegisterKeyRequest
+    telemetry: PostureEvaluationRequest
+    envelope: AuthorizationEnvelopeModel
+    approvals: List[SignedApprovalModel]
 
 
 class ContextBoundAuthorizeResponse(BaseModel):
@@ -201,6 +271,8 @@ class ContextBoundAuthorizeResponse(BaseModel):
     qualified_authorization: bool
     advisory_only: bool = False
     capability_supported: bool
+    caller_proof_assertion_ignored: bool = True
+    proof_verified: bool = False
     distinct_verified_signers: int
     authoritative_posture_score: float
     authoritative_temporal_coherence: float
@@ -233,22 +305,34 @@ async def get_state():
         "runtime_network_id": st.runtime_network_id,
         "active_epoch": st.active_epoch,
         "current_tick": st.current_tick,
+        "bootstrap_sealed": st.bootstrap_sealed,
         "registered_keys": len(st.keys),
         "consumed_nonces": len(st.seen_nonces),
     }
 
 
+@router.post("/seal-bootstrap")
+async def seal_bootstrap():
+    st = get_governance_state()
+    st.bootstrap_sealed = True
+    return {"bootstrap_sealed": True}
+
+
 @router.post("/keys/register")
 async def register_key(req: RegisterKeyRequest):
     st = get_governance_state()
+    if st.bootstrap_sealed:
+        raise HTTPException(
+            status_code=403,
+            detail="Bootstrap registry is sealed; unauthenticated key registration forbidden",
+        )
     if req.key_id in st.keys:
         raise HTTPException(status_code=409, detail="Duplicate key_id")
     if req.valid_until_epoch != 0 and req.valid_until_epoch < req.valid_from_epoch:
         raise HTTPException(status_code=422, detail="valid_until_epoch precedes valid_from_epoch")
-    try:
-        bytes.fromhex(req.public_key_hex.removeprefix("0x"))
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid public_key_hex") from exc
+    pk_err = validate_public_key_hex(req.algorithm, req.public_key_hex)
+    if pk_err:
+        raise HTTPException(status_code=422, detail=pk_err)
 
     st.keys[req.key_id] = RegistryKey(
         key_id=req.key_id,
@@ -261,12 +345,51 @@ async def register_key(req: RegisterKeyRequest):
         valid_until_epoch=req.valid_until_epoch,
         allowed_operations=set(req.allowed_operations),
     )
-    return {"registered": True, "key_id": req.key_id}
+    return {"registered": True, "key_id": req.key_id, "bootstrap_sealed": st.bootstrap_sealed}
+
+
+@router.post("/keys/enroll")
+async def enroll_key_governed(req: GovernedKeyEnrollRequest):
+    st = get_governance_state()
+    if req.new_key.key_id in st.keys:
+        raise HTTPException(status_code=409, detail="Duplicate key_id")
+    pk_err = validate_public_key_hex(req.new_key.algorithm, req.new_key.public_key_hex)
+    if pk_err:
+        raise HTTPException(status_code=422, detail=pk_err)
+    if req.envelope.operation != "ENROLL_TRUSTED_KEY":
+        raise HTTPException(status_code=422, detail="Envelope operation must be ENROLL_TRUSTED_KEY")
+    expected_key_digest = canonical_key_enrollment_digest(req.new_key)
+    if req.envelope.payload_digest.lower() != expected_key_digest.lower():
+        raise HTTPException(status_code=403, detail="Envelope payload_digest does not bind enrolled key parameters")
+
+    auth_res = await authorize_context_bound(
+        ContextBoundAuthorizeRequest(
+            telemetry=req.telemetry,
+            envelope=req.envelope,
+            approvals=req.approvals,
+        )
+    )
+    if not auth_res.approved or not auth_res.qualified_authorization:
+        raise HTTPException(status_code=403, detail=auth_res.rejection_reason or "Key enrollment unauthorized")
+
+    st.keys[req.new_key.key_id] = RegistryKey(
+        key_id=req.new_key.key_id,
+        signer_id=req.new_key.signer_id,
+        role=req.new_key.role,
+        algorithm=req.new_key.algorithm,
+        public_key_hex=req.new_key.public_key_hex,
+        allowed_network_id=req.new_key.allowed_network_id,
+        valid_from_epoch=req.new_key.valid_from_epoch,
+        valid_until_epoch=req.new_key.valid_until_epoch,
+        allowed_operations=set(req.new_key.allowed_operations),
+    )
+    return {"enrolled": True, "key_id": req.new_key.key_id, "envelope_digest": auth_res.envelope_digest}
 
 
 @router.post("/authorize", response_model=ContextBoundAuthorizeResponse)
 async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
     st = get_governance_state()
+    st.bootstrap_sealed = True
     posture = await evaluate_posture(req.telemetry)
     env = req.envelope
     expected_digest = compute_envelope_digest(env)
@@ -278,6 +401,8 @@ async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
             qualified_authorization=False,
             advisory_only=False,
             capability_supported=cap_supported,
+            caller_proof_assertion_ignored=True,
+            proof_verified=False,
             distinct_verified_signers=distinct_count,
             authoritative_posture_score=posture.risk_score,
             authoritative_temporal_coherence=posture.temporal_coherence_index,
@@ -306,6 +431,11 @@ async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
 
     if req.require_post_quantum or st.require_pq:
         return reject("UNSUPPORTED_CAPABILITY: Post-quantum backend unavailable in FastAPI gateway", cap_supported=False)
+    if req.require_verified_zk_proof or st.require_verified_zk_proof:
+        return reject(
+            "UNSUPPORTED_CAPABILITY: Verified ZK SNARK backend unavailable in FastAPI gateway; caller-asserted proof validity forbidden",
+            cap_supported=False,
+        )
 
     msg = compute_envelope_bytes(env)
     distinct_signers: Set[str] = set()
@@ -320,6 +450,9 @@ async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
         key = st.keys.get(app.key_id)
         if not key or key.revoked:
             last_err = f"Unknown or revoked key: {app.key_id}"
+            continue
+        if key.role == KeyRoleEnum.RECOVERY_AUTHORITY and env.operation != "GOVERNED_EPOCH_RECOVERY":
+            last_err = "RECOVERY_AUTHORITY key cannot authorize operational transitions"
             continue
         if key.signer_id != app.signer_id or key.allowed_network_id != env.runtime_network_id:
             last_err = f"Key signer/network mismatch for {app.key_id}"
@@ -358,9 +491,6 @@ async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
     if st.require_system_signature and not system_ok:
         return reject("Required system cryptographic approval missing", distinct_count=len(distinct_signers))
 
-    root = req.zk_recursion_root.strip().lower()
-    if not req.zk_state_consistent or root == "0x" + ("0" * 64):
-        return reject("ZK proof state inconsistent or stale recursion root", distinct_count=len(distinct_signers))
     if posture.risk_score > st.max_allowable_posture_score:
         return reject("Authoritative posture risk score exceeds threshold", distinct_count=len(distinct_signers))
     if posture.temporal_coherence_index < st.min_temporal_coherence:
@@ -372,6 +502,8 @@ async def authorize_context_bound(req: ContextBoundAuthorizeRequest):
         qualified_authorization=True,
         advisory_only=False,
         capability_supported=True,
+        caller_proof_assertion_ignored=True,
+        proof_verified=False,
         distinct_verified_signers=len(distinct_signers),
         authoritative_posture_score=posture.risk_score,
         authoritative_temporal_coherence=posture.temporal_coherence_index,

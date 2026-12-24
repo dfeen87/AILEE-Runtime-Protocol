@@ -13,16 +13,16 @@ All timing data below were recorded exclusively from local C++ and isolated loca
 
 | Benchmark Workload | Warmup / Samples ($n$) | Mean ($\mu$s) | Median ($\mu$s) | p95 ($\mu$s) | Min / Max ($\mu$s) | StdDev ($\mu$s) | Measured Throughput |
 |---|---|---|---|---|---|---|---|
-| 500-tick WNN Heartbeat Simulation | 2 / 10 | 1265.53 | 1263.94 | 1314.54 | 1235.17 / 1314.54 | 25.45 | 790.19 runs/s (395k ticks/s eq.) |
-| Context-Bound 3-Signer Authorization (`Ed25519` + `secp256k1`) | 20 / 100 | 199.74 | 193.65 | 246.08 | 182.79 / 309.71 | 22.43 | 5006.62 ops/s |
-| Dual-Oracle 6-Node / $q=4$ Structural Cut Cross-Check | 10 / 50 | 399.86 | 383.19 | 500.17 | 378.29 / 548.13 | 38.43 | 2500.89 solves/s |
+| 500-tick WNN Heartbeat Simulation | 2 / 10 | 1206.87 | 1198.83 | 1264.42 | 1169.71 / 1264.42 | 30.08 | 828.59 runs/s (~414k ticks/s eq.) |
+| Context-Bound 3-Signer Authorization (`Ed25519` + `secp256k1`) | 20 / 100 | 195.48 | 194.06 | 213.04 | 180.96 / 221.79 | 10.29 | 5115.49 ops/s |
+| Dual-Oracle 6-Node / $q=4$ Structural Cut Cross-Check | 10 / 50 | 409.74 | 412.23 | 455.92 | 377.42 / 470.08 | 22.16 | 2440.58 solves/s |
 
 ## 3. Measured Isolated Bitcoin Core `-regtest` Dual-Clock Campaign
 
 | Campaign Metric | Samples ($n$) | Mean (ms) | Median (ms) | p95 (ms) | Min / Max (ms) | StdDev (ms) | Notes |
 |---|---|---|---|---|---|---|---|
-| Subprocess `ailee_dual_clock` RPC Poll & State Reconcile | 8 (2 warmup) | 21.45 | 21.60 | 22.04 | 20.44 / 22.04 | 0.61 | Includes OS process spawn, HTTP JSON-RPC local cookie auth, journal append, and 50 fast ticks |
-| Controlled 2-Block Regtest Reorg (`invalidateblock`) Reconcile | 1 | 28.95 | — | — | — | — | Observed 1 checkpoint orphan rollback cleanly (`rollbacks = 1`) |
+| Subprocess `ailee_dual_clock` RPC Poll & State Reconcile | 8 (2 warmup) | 21.74 | 21.79 | 23.31 | 20.70 / 23.31 | 0.94 | Includes OS process spawn, HTTP JSON-RPC local cookie auth, journal append, and 50 fast ticks |
+| Controlled 2-Block Regtest Reorg (`invalidateblock`) Reconcile | 1 | 21.63 | — | — | — | — | Observed 1 checkpoint orphan rollback cleanly (`rollbacks = 1`) |
 
 ## 4. Explicit Scientific Non-Extrapolation Boundaries
 

@@ -14,16 +14,18 @@ Let raw monotonic oscillator phase satisfy $\theta_k \in [\theta_{\min}, \theta_
 - **No Wall-Clock / Block-Timestamp Authority:** Block header `time` fields are retained purely as informational metadata (`informational_block_time`) and never drive local epoch scheduling or ordering.
 - **Causal Settlement State Machine:** Valid transitions obey:
   - `PROVISIONAL` $\to$ `LOCALLY_COMMITTED` (`on_chain_settled = false`)
-  - `LOCALLY_COMMITTED` $\to$ `EXTERNALLY_OBSERVED` (`confirmations >= 1`, still `on_chain_settled = false`)
-  - `EXTERNALLY_OBSERVED` $\to$ `CONFIRMATION_QUALIFIED` iff connected canonical chain depth $d \ge d_{\text{req}}$ (`on_chain_settled = true`)
-  - Any observed/qualified checkpoint whose `observed_block_hash` leaves `active_chain[h]` transitions deterministically to `ORPHANED` (`on_chain_settled = false`), preserving explicit rollback to `LOCALLY_COMMITTED` (`CheckpointRollbackRecord`). Contradictory/corrupt observations transition to `QUARANTINED`.
+  - `LOCALLY_COMMITTED` $\to$ `EXTERNALLY_OBSERVED` (`confirmations >= 1`, still `on_chain_settled = false`, regardless of confirmation depth on empty blocks)
+  - `EXTERNALLY_OBSERVED` $\to$ `CONFIRMATION_QUALIFIED` iff connected canonical chain depth $d \ge d_{\text{req}}$ **and** verified on-chain anchor commitment inclusion (`anchor_inclusion_verified = true`, non-empty `settlement_txid`, `settlement_block_hash == observed_block_hash`; sets `on_chain_settled = true`)
+  - Any observed/qualified checkpoint whose `observed_block_hash` leaves `active_chain[h]` transitions deterministically to `ORPHANED` (`on_chain_settled = false`, `anchor_inclusion_verified = false`), preserving explicit rollback to `LOCALLY_COMMITTED` (`CheckpointRollbackRecord`). Contradictory/corrupt observations transition to `QUARANTINED`.
 
-## 3. Context-Bound Authorization & Signer Distinctness (Phase 39C)
+## 3. Context-Bound Authorization & Signer Distinctness (Phase 39C / 39I)
 
 Every cryptographic signature binds to the canonical tuple digest:
 $$D_{\text{env}} = \mathrm{SHA256}(\texttt{AILEE\_AUTH\_ENVELOPE\_V1} \parallel \text{principal} \parallel \text{operation} \parallel d_{\text{payload}} \parallel v_{\text{policy}} \parallel d_{\text{policy}} \parallel \text{network} \parallel e_{\text{key}} \parallel t_{\text{expiry}} \parallel \nu)$$
-- **Distinct Signer Rule:** Two keys $k_1, k_2$ sharing the same `signer_id` contribute at most $1$ toward distinct signer quorum $|S_{\text{verified}}|$.
-- **No Silent Downgrade:** If `require_post_quantum_approval = true` and `query_capability(ML_DSA_65).supported == false`, verification fails closed with `UNSUPPORTED_CAPABILITY` across C++, Python, and TypeScript.
+under canonical constitution `AILEE_POLICY_V2` (`min_recovery_quorum`, `min_epoch_duration_ticks`, `max_epoch_duration_ticks`, `require_verified_zk_proof`).
+- **Parameter Binding:** Operations, renewals, governed recovery, key enrollments, and revocations bind all mutable transition parameters (`transition_context`, `duration_ticks`, `target_epoch`, key record, or revocation target) inside $d_{\text{payload}}$ via canonical domain-separated digests.
+- **Distinct Signer & Role Rule:** Two keys $k_1, k_2$ sharing the same `signer_id` contribute at most $1$ toward distinct signer quorum $|S_{\text{verified}}|$; `RECOVERY_AUTHORITY` keys are excluded from non-recovery operational quorums, and post-bootstrap key additions require `ENROLL_TRUSTED_KEY` signatures.
+- **No Caller Proof Bypass / No Silent Downgrade:** Caller `zk_state_consistent` booleans are ignored (`caller_proof_assertion_ignored = true`, `proof_verified = false`); if `require_verified_zk_proof = true` or `require_post_quantum_approval = true` without a verified backend, verification fails closed with `UNSUPPORTED_CAPABILITY`.
 
 ## 4. Structural Independence & Research Alignment (Phase 39D)
 

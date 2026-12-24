@@ -139,6 +139,7 @@ def verify_heartbeat_log_text(
         "tick_index",
         "phase",
         "phase_repr",
+        "raw_theta",
         "epoch_id",
         "completed_epochs",
         "previous_root",
@@ -154,6 +155,9 @@ def verify_heartbeat_log_text(
     current_completed_epochs = initial_completed_epochs
     last_rollover_anchor = "none"
     rollover_ticks: List[int] = []
+    prev_raw_theta: Optional[float] = None
+    prev_wrapped_phase: Optional[float] = None
+    prev_cycle_index: Optional[int] = None
 
     for offset, rec in enumerate(tick_records, start=1):
         missing = required_tick_fields - set(rec.keys())
@@ -180,17 +184,55 @@ def verify_heartbeat_log_text(
         try:
             phase_val = float(rec["phase"])
             phase_repr_val = float(phase_repr)
+            raw_theta_val = float(rec["raw_theta"])
         except (TypeError, ValueError) as exc:
-            raise HeartbeatVerificationError(f"Tick {tick_index}: invalid phase numeric value") from exc
+            raise HeartbeatVerificationError(f"Tick {tick_index}: invalid phase/raw_theta numeric value") from exc
 
         if not math.isfinite(phase_val) or phase_val < 0.0 or phase_val >= TWO_PI:
             raise HeartbeatVerificationError(
                 f"Tick {tick_index}: phase {phase_val} outside [0, 2*pi)"
             )
+        if not math.isfinite(raw_theta_val) or raw_theta_val < 0.0:
+            raise HeartbeatVerificationError(
+                f"Tick {tick_index}: invalid raw_theta {raw_theta_val}"
+            )
+        expected_wrapped = math.fmod(raw_theta_val, TWO_PI)
+        if expected_wrapped >= TWO_PI:
+            expected_wrapped = 0.0
+        if abs(phase_val - expected_wrapped) > 1e-9 and abs(abs(phase_val - expected_wrapped) - TWO_PI) > 1e-9:
+            raise HeartbeatVerificationError(
+                f"Tick {tick_index}: phase ({phase_val}) does not match raw_theta mod 2*pi ({expected_wrapped})"
+            )
         if phase_repr != f"{phase_repr_val:.12f}" or abs(phase_val - phase_repr_val) > 1e-12:
             raise HeartbeatVerificationError(
                 f"Tick {tick_index}: phase ({rec['phase']}) mismatches phase_repr ({phase_repr})"
             )
+
+        # Independent phase-to-epoch oracle verification:
+        # Derive expected EPOCH_ROLLOVER vs PHASE_ADVANCE strictly from raw_theta & wrapped phase progression.
+        cur_cycle = int(math.floor(raw_theta_val / TWO_PI))
+        if prev_raw_theta is not None:
+            delta_theta = raw_theta_val - prev_raw_theta
+            if delta_theta <= 0.0 or delta_theta >= TWO_PI:
+                raise HeartbeatVerificationError(
+                    f"Tick {tick_index}: invalid single-step delta_theta={delta_theta} (must be in (0, 2*pi))"
+                )
+            assert prev_cycle_index is not None and prev_wrapped_phase is not None
+            if cur_cycle < prev_cycle_index or cur_cycle - prev_cycle_index > 1:
+                raise HeartbeatVerificationError(
+                    f"Tick {tick_index}: invalid cycle transition {prev_cycle_index} -> {cur_cycle}"
+                )
+            independent_outcome = "EPOCH_ROLLOVER" if cur_cycle > prev_cycle_index else "PHASE_ADVANCE"
+            if independent_outcome == "EPOCH_ROLLOVER" and phase_val >= prev_wrapped_phase:
+                raise HeartbeatVerificationError(
+                    f"Tick {tick_index}: cycle incremented without wrapped phase crossing 2*pi boundary"
+                )
+            if independent_outcome == "PHASE_ADVANCE" and phase_val < prev_wrapped_phase:
+                raise HeartbeatVerificationError(
+                    f"Tick {tick_index}: wrapped phase dropped across 2*pi without cycle increment"
+                )
+        else:
+            independent_outcome = "EPOCH_ROLLOVER" if cur_cycle > current_epoch else "PHASE_ADVANCE"
 
         prev_root = rec["previous_root"]
         state_root = rec["state_root"]
@@ -211,6 +253,16 @@ def verify_heartbeat_log_text(
             raise HeartbeatVerificationError(f"Tick {tick_index}: invalid epoch_id")
         if not isinstance(completed_epochs, int) or isinstance(completed_epochs, bool):
             raise HeartbeatVerificationError(f"Tick {tick_index}: invalid completed_epochs")
+
+        if outcome != independent_outcome:
+            raise HeartbeatVerificationError(
+                f"Tick {tick_index}: independent oracle expected {independent_outcome} from phase/raw_theta, "
+                f"but log claimed {outcome!r}"
+            )
+        if epoch_id != cur_cycle and initial_epoch_id == 0:
+            raise HeartbeatVerificationError(
+                f"Tick {tick_index}: phase-derived cycle index {cur_cycle} != claimed epoch_id {epoch_id}"
+            )
 
         if outcome == "PHASE_ADVANCE":
             if epoch_id != current_epoch or completed_epochs != current_completed_epochs:
@@ -237,6 +289,10 @@ def verify_heartbeat_log_text(
             raise HeartbeatVerificationError(
                 f"Tick {tick_index}: unexpected transition_outcome={outcome!r}"
             )
+
+        prev_raw_theta = raw_theta_val
+        prev_wrapped_phase = phase_val
+        prev_cycle_index = cur_cycle
 
         expected_state_root = _compute_expected_state_root(
             previous_root=prev_root,

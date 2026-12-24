@@ -112,6 +112,15 @@ struct CheckpointRollbackRecord {
     std::string reason;
 };
 
+struct AnchorSettlementEvidence {
+    std::string anchor_txid;
+    std::string commitment_hash;
+    std::string block_hash;
+    bool inclusion_verified{false};
+
+    bool valid_format() const;
+};
+
 struct DualClockCheckpoint {
     std::string checkpoint_id;
     uint64_t fast_tick_index{0};
@@ -119,8 +128,12 @@ struct DualClockCheckpoint {
     std::string local_state_root;
     std::string local_anchor_commitment{"none"};
     CheckpointState state{CheckpointState::PROVISIONAL};
-    // True ONLY when externally observed & confirmation-qualified on the active chain.
+    // True ONLY when BOTH verified anchor inclusion evidence in a block AND
+    // confirmations >= required_confirmations hold on the active chain.
     bool on_chain_settled{false};
+    bool anchor_inclusion_verified{false};
+    std::string settlement_txid;
+    std::string settlement_block_hash;
     uint64_t observed_height{0};
     std::string observed_block_hash;
     std::string observed_prev_hash;

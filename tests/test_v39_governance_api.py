@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from api.main import app
 from api.routers.v39_governance import (
     AuthorizationEnvelopeModel,
+    canonical_key_enrollment_digest,
     compute_envelope_bytes,
     compute_envelope_digest,
     get_governance_state,
@@ -433,3 +434,145 @@ def test_attack_matrix_context_bound_rejections():
     assert body_pq["approved"] is False
     assert body_pq["capability_supported"] is False
     assert "UNSUPPORTED_CAPABILITY" in body_pq["rejection_reason"]
+
+
+def test_phase39i_bootstrap_sealing_governed_enrollment_and_no_proof_bypass():
+    signers = _register_default_signers()
+
+    # 1. Invalid key encoding rejected before sealing (both short ED25519 and invalid SECP256K1 curve point)
+    bad_key_resp = client.post(
+        "/v39/governance/keys/register",
+        json={
+            "key_id": "key-bad-enc",
+            "signer_id": "mallory",
+            "role": "OPERATOR",
+            "algorithm": "ED25519",
+            "public_key_hex": "abcd",
+            "allowed_network_id": "ailee-v39-sim",
+        },
+    )
+    assert bad_key_resp.status_code in (400, 422)
+    bad_secp_resp = client.post(
+        "/v39/governance/keys/register",
+        json={
+            "key_id": "key-bad-secp",
+            "signer_id": "mallory2",
+            "role": "SYSTEM",
+            "algorithm": "SECP256K1_ECDSA_SHA256",
+            "public_key_hex": "00" * 33,
+            "allowed_network_id": "ailee-v39-sim",
+        },
+    )
+    assert bad_secp_resp.status_code in (400, 422)
+
+    # 2. Seal bootstrap -> unauthenticated /keys/register returns 403
+    assert client.post("/v39/governance/seal-bootstrap").status_code == 200
+    assert get_governance_state().bootstrap_sealed is True
+
+    _, late_pub = _gen_ed25519()
+    sealed_reg = client.post(
+        "/v39/governance/keys/register",
+        json={
+            "key_id": "key-unauth-late",
+            "signer_id": "rogue",
+            "role": "OPERATOR",
+            "algorithm": "ED25519",
+            "public_key_hex": late_pub,
+            "allowed_network_id": "ailee-v39-sim",
+        },
+    )
+    assert sealed_reg.status_code == 403
+
+    # 3. Governed key enrollment via signed ENROLL_TRUSTED_KEY succeeds; RECOVERY_AUTHORITY misuse fails
+    rec_priv, rec_pub = _gen_ed25519()
+    # Enroll RECOVERY_AUTHORITY key using quorum signatures
+    from api.routers.v39_governance import RegisterKeyRequest
+
+    rec_key_req = RegisterKeyRequest(
+        key_id="key-rec-1",
+        signer_id="rec-one",
+        role="RECOVERY_AUTHORITY",
+        algorithm="ED25519",
+        public_key_hex=rec_pub,
+        allowed_network_id="ailee-v39-sim",
+        valid_from_epoch=1,
+        valid_until_epoch=0,
+        allowed_operations=[],
+    )
+    env_enroll = _make_envelope(
+        operation="ENROLL_TRUSTED_KEY",
+        payload_digest=canonical_key_enrollment_digest(rec_key_req),
+        replay_nonce="n-enroll-rec",
+    )
+    enroll_resp = client.post(
+        "/v39/governance/keys/enroll",
+        json={
+            "new_key": rec_key_req.model_dump(),
+            "telemetry": _healthy_telemetry(),
+            "envelope": env_enroll.model_dump(),
+            "approvals": [
+                _signed_approval(signers["op"], env_enroll),
+                _signed_approval(signers["sys"], env_enroll),
+                _signed_approval(signers["val"], env_enroll),
+            ],
+        },
+    )
+    assert enroll_resp.status_code == 200, enroll_resp.text
+    assert enroll_resp.json()["enrolled"] is True
+
+    # 4. RECOVERY_AUTHORITY key cannot authorize standard operational transitions
+    env_role_mix = _make_envelope(operation="ANCHOR_EPOCH_COMMIT", replay_nonce="n-rec-role-block")
+    role_resp = client.post(
+        "/v39/governance/authorize",
+        json={
+            "telemetry": _healthy_telemetry(),
+            "envelope": env_role_mix.model_dump(),
+            "approvals": [
+                _signed_approval(signers["op"], env_role_mix),
+                _signed_approval(signers["sys"], env_role_mix),
+                _signed_approval(("key-rec-1", "rec-one", "ED25519", rec_priv), env_role_mix),
+            ],
+        },
+    )
+    assert role_resp.json()["approved"] is False
+
+    # 5. Caller proof validity assertion is ignored, and mandatory ZK proof policy fails closed
+    env_ok = _make_envelope(replay_nonce="n-proof-ignore")
+    ok_resp = client.post(
+        "/v39/governance/authorize",
+        json={
+            "telemetry": _healthy_telemetry(),
+            "envelope": env_ok.model_dump(),
+            "approvals": [
+                _signed_approval(signers["op"], env_ok),
+                _signed_approval(signers["sys"], env_ok),
+                _signed_approval(signers["val"], env_ok),
+            ],
+            "zk_state_consistent": True,
+            "zk_recursion_root": VALID_ROOT,
+        },
+    )
+    ok_body = ok_resp.json()
+    assert ok_body["approved"] is True
+    assert ok_body["caller_proof_assertion_ignored"] is True
+    assert ok_body["proof_verified"] is False
+
+    env_zk = _make_envelope(replay_nonce="n-zk-req")
+    zk_resp = client.post(
+        "/v39/governance/authorize",
+        json={
+            "telemetry": _healthy_telemetry(),
+            "envelope": env_zk.model_dump(),
+            "approvals": [
+                _signed_approval(signers["op"], env_zk),
+                _signed_approval(signers["sys"], env_zk),
+                _signed_approval(signers["val"], env_zk),
+            ],
+            "zk_state_consistent": True,
+            "require_verified_zk_proof": True,
+        },
+    )
+    zk_body = zk_resp.json()
+    assert zk_body["approved"] is False
+    assert zk_body["capability_supported"] is False
+    assert "UNSUPPORTED_CAPABILITY" in zk_body["rejection_reason"]

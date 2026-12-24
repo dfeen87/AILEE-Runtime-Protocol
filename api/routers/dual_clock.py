@@ -65,6 +65,9 @@ class CheckpointEvaluateRequest(BaseModel):
     observed_chainwork: Optional[str] = None
     confirmations: int = Field(default=0, ge=0)
     required_confirmations: int = Field(default=6, ge=1, le=1000)
+    anchor_inclusion_verified: bool = False
+    settlement_txid: Optional[str] = None
+    settlement_commitment_hash: Optional[str] = None
     orphaned_by_reorg: bool = False
     contradictory_observation: bool = False
 
@@ -73,6 +76,8 @@ class CheckpointEvaluateResponse(BaseModel):
     checkpoint_id: str
     state: CheckpointStateEnum
     on_chain_settled: bool
+    anchor_inclusion_verified: bool = False
+    header_confirmations_qualified: bool = False
     local_commitment_present: bool
     confirmations: int
     required_confirmations: int
@@ -131,6 +136,8 @@ async def evaluate_checkpoint_state(req: CheckpointEvaluateRequest):
             checkpoint_id=req.checkpoint_id,
             state=CheckpointStateEnum.QUARANTINED,
             on_chain_settled=False,
+            anchor_inclusion_verified=False,
+            header_confirmations_qualified=False,
             local_commitment_present=True,
             confirmations=0,
             required_confirmations=req.required_confirmations,
@@ -143,6 +150,8 @@ async def evaluate_checkpoint_state(req: CheckpointEvaluateRequest):
             checkpoint_id=req.checkpoint_id,
             state=CheckpointStateEnum.ORPHANED,
             on_chain_settled=False,
+            anchor_inclusion_verified=False,
+            header_confirmations_qualified=False,
             local_commitment_present=True,
             confirmations=0,
             required_confirmations=req.required_confirmations,
@@ -155,6 +164,8 @@ async def evaluate_checkpoint_state(req: CheckpointEvaluateRequest):
             checkpoint_id=req.checkpoint_id,
             state=CheckpointStateEnum.LOCALLY_COMMITTED,
             on_chain_settled=False,
+            anchor_inclusion_verified=False,
+            header_confirmations_qualified=False,
             local_commitment_present=True,
             confirmations=0,
             required_confirmations=req.required_confirmations,
@@ -168,25 +179,43 @@ async def evaluate_checkpoint_state(req: CheckpointEvaluateRequest):
     if req.observed_chainwork is not None and not HEX_64_RE.match(req.observed_chainwork.removeprefix("0x")):
         raise HTTPException(status_code=422, detail="observed_chainwork must be 32-byte hex")
 
-    if req.confirmations >= req.required_confirmations:
+    depth_qualified = req.confirmations >= req.required_confirmations
+    norm_local_comm = req.local_anchor_commitment.removeprefix("0x").lower()
+    txid_ok = bool(req.settlement_txid and HEX_64_RE.match(req.settlement_txid.removeprefix("0x")))
+    comm_ok = bool(
+        req.settlement_commitment_hash
+        and HEX_64_RE.match(req.settlement_commitment_hash.removeprefix("0x"))
+        and req.settlement_commitment_hash.removeprefix("0x").lower() == norm_local_comm
+    )
+    inclusion_verified = bool(req.anchor_inclusion_verified and txid_ok and comm_ok)
+
+    if inclusion_verified and depth_qualified:
         return CheckpointEvaluateResponse(
             checkpoint_id=req.checkpoint_id,
             state=CheckpointStateEnum.CONFIRMATION_QUALIFIED,
             on_chain_settled=True,
+            anchor_inclusion_verified=True,
+            header_confirmations_qualified=True,
             local_commitment_present=True,
             confirmations=req.confirmations,
             required_confirmations=req.required_confirmations,
             rollback_required=False,
-            detail="Externally observed and confirmation-qualified on active chain",
+            detail="Anchor commitment inclusion verified and confirmation-qualified on active chain",
         )
 
     return CheckpointEvaluateResponse(
         checkpoint_id=req.checkpoint_id,
         state=CheckpointStateEnum.EXTERNALLY_OBSERVED,
         on_chain_settled=False,
+        anchor_inclusion_verified=inclusion_verified,
+        header_confirmations_qualified=depth_qualified,
         local_commitment_present=True,
         confirmations=req.confirmations,
         required_confirmations=req.required_confirmations,
         rollback_required=False,
-        detail="Externally observed below required confirmation depth; not yet confirmation-qualified",
+        detail=(
+            "External block confirmations reached depth without verified anchor inclusion; not settled"
+            if depth_qualified and not inclusion_verified
+            else "Externally observed below required confirmation depth; not yet confirmation-qualified"
+        ),
     )

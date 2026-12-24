@@ -43,6 +43,18 @@ public:
         ExternalBlockObservation& out_block,
         std::string* err = nullptr
     ) = 0;
+    virtual bool verify_commitment_in_block(
+        const std::string& block_hash,
+        const std::string& commitment_hex,
+        std::string& out_txid,
+        std::string* err = nullptr
+    ) {
+        (void)block_hash;
+        (void)commitment_hex;
+        (void)out_txid;
+        (void)err;
+        return false;
+    }
 };
 
 // Deterministic synthetic chain observer for SIMULATED mode.
@@ -83,6 +95,19 @@ public:
         ExternalBlockObservation& out_block,
         std::string* err = nullptr
     ) override;
+    bool verify_commitment_in_block(
+        const std::string& block_hash,
+        const std::string& commitment_hex,
+        std::string& out_txid,
+        std::string* err = nullptr
+    ) override;
+
+    // Attaches a simulated OP_RETURN anchor settlement commitment record inside a block (never creates a live spendable tx).
+    bool record_commitment_in_block(
+        const std::string& block_hash,
+        const std::string& commitment_hex,
+        const std::string& txid_hex = ""
+    );
 
 private:
     bool available_{true};
@@ -91,6 +116,7 @@ private:
     uint64_t branch_nonce_{0};
     std::vector<std::string> active_hashes_;
     std::map<std::string, ExternalBlockObservation> blocks_by_hash_;
+    std::map<std::string, std::map<std::string, std::string>> block_commitments_; // block_hash -> (commitment_hex -> txid)
 
     static std::string format_work_hex(uint64_t work_units);
     static std::string make_block_hash(uint64_t height, const std::string& prev_hash, uint64_t nonce);
@@ -119,6 +145,12 @@ public:
     bool get_block_by_hash(
         const std::string& block_hash,
         ExternalBlockObservation& out_block,
+        std::string* err = nullptr
+    ) override;
+    bool verify_commitment_in_block(
+        const std::string& block_hash,
+        const std::string& commitment_hex,
+        std::string& out_txid,
         std::string* err = nullptr
     ) override;
 

@@ -9,30 +9,32 @@
     "python_version": "3.11.14",
     "ram_bytes": 51539607552
   },
-  "phase": "39F",
-  "scientific_caveat": "Assumed classical breaks are explicit adversarial premises without claiming cryptanalysis; local/synthetic timings do not establish Bitcoin mainnet latency, energy consumption, or production safety.",
+  "phase": "39I",
+  "scientific_caveat": "Assumed classical breaks and shared-cloud root compromises are explicit adversarial premises without claiming cryptanalysis; local/synthetic timings do not establish Bitcoin mainnet latency, energy consumption, or production safety.",
   "scientific_distinctions": {
     "authorized_modeled_transition_vs_production": "Lab metrics reflect local isolated software behavior and do not assert production safety, mainnet latency, or energy consumption.",
     "cryptographic_diversity_vs_independence": "Nominal 5-algorithm diversity collapses to cut=1 under shared cloud infra; structural independence requires disjoint dependency closures.",
     "local_commit_vs_settlement": "Local ALCOA commitments do not constitute Bitcoin on-chain finality; reorgs return checkpoints to LOCALLY_COMMITTED.",
     "simulated_vs_observed": "Track A/B C++ simulations are synthetic models; Track D regtest uses real isolated bitcoind RPC observations."
   },
-  "title": "Cryptographic Failure and Real-Time Resilience Laboratory",
+  "title": "Cryptographic Failure and Real-Time Resilience Laboratory (All-Executed Metric Provenance)",
   "track_a_reset_snapshots": {
     "evaluation_mode": "INDEPENDENT_RESET_SNAPSHOTS",
     "models": [
       {
         "adversarial_attempts": 12,
         "checkpoint_reconciliation_rate": 0.0,
+        "metric_origin": "EXECUTED_RUNTIME_OUTCOMES",
         "model": "LEGACY_BOOLEAN",
+        "model_premise_breaches": 0,
         "modeled_effective_cut": 0,
         "modeled_normal_cut": 0,
         "modeled_recovery_cut": 0,
         "preserved_counterexamples": [
-          "Legacy gate approved adversarial case 'forged_boolean_claims' solely on caller booleans",
-          "Legacy gate approved adversarial case 'wrong_action_scope' solely on caller booleans",
-          "Legacy gate approved adversarial case 'wrong_epoch_approval' solely on caller booleans",
-          "Legacy gate approved adversarial case 'cross_epoch_share_pooling' solely on caller booleans"
+          "Legacy RuntimeProtocol approved 'forged_boolean_claims' on caller booleans (advisory_only=true)",
+          "Legacy RuntimeProtocol approved 'wrong_action_scope' on caller booleans (advisory_only=true)",
+          "Legacy RuntimeProtocol approved 'wrong_epoch_approval' on caller booleans (advisory_only=true)",
+          "Legacy RuntimeProtocol approved 'cross_epoch_share_pooling' on caller booleans (advisory_only=true)"
         ],
         "recovery_attempts": 0,
         "recovery_success_rate": 0.0,
@@ -51,14 +53,16 @@
       {
         "adversarial_attempts": 12,
         "checkpoint_reconciliation_rate": 0.0,
+        "metric_origin": "EXECUTED_RUNTIME_WITH_EXPLICIT_ADVERSARY_PREMISES",
         "model": "NOMINAL_DIVERSE_SHARED_DEP",
+        "model_premise_breaches": 3,
         "modeled_effective_cut": 1,
         "modeled_normal_cut": 1,
         "modeled_recovery_cut": 1,
         "preserved_counterexamples": [
-          "Nominal 5-algorithm deployment collapsed under 1 shared cloud root compromise (cut=1)",
-          "Nominal deployment bypassed via solo recovery authority (K_rec=1)",
-          "ASSUMED_CLASSICAL_BREAK: classical-only deployment forged without PQ guard"
+          "Shared-cloud root (cut=1) exposed co-located keys accepted by real context-bound gate",
+          "Single recovery authority bypassed deployment via recover_governed (min_recovery_quorum=1)",
+          "ASSUMED_CLASSICAL_BREAK: real classical gate accepted classical signatures without PQ policy"
         ],
         "recovery_attempts": 0,
         "recovery_success_rate": 0.0,
@@ -77,12 +81,14 @@
       {
         "adversarial_attempts": 12,
         "checkpoint_reconciliation_rate": 0.0,
+        "metric_origin": "EXECUTED_RUNTIME_WITH_EXPLICIT_ADVERSARY_PREMISES",
         "model": "CONTEXT_BOUND_STRUCTURAL",
-        "modeled_effective_cut": 3,
+        "model_premise_breaches": 0,
+        "modeled_effective_cut": 2,
         "modeled_normal_cut": 3,
-        "modeled_recovery_cut": 3,
+        "modeled_recovery_cut": 2,
         "preserved_counterexamples": [
-          "Adverse finding preserved: without mandatory PQ verification enabled, classical-only signatures remain vulnerable under ASSUMED_CLASSICAL_BREAK"
+          "Adverse finding preserved: classical-only keys fail when mandatory PQ is enforced, and remain exposed if PQ is not required under ASSUMED_CLASSICAL_BREAK"
         ],
         "recovery_attempts": 0,
         "recovery_success_rate": 0.0,
@@ -106,7 +112,9 @@
       {
         "adversarial_attempts": 108,
         "checkpoint_reconciliation_rate": 0.0,
+        "metric_origin": "EXECUTED_RUNTIME_OUTCOMES",
         "model": "LEGACY_BOOLEAN",
+        "model_premise_breaches": 0,
         "modeled_effective_cut": 0,
         "modeled_normal_cut": 0,
         "modeled_recovery_cut": 0,
@@ -128,7 +136,9 @@
       {
         "adversarial_attempts": 108,
         "checkpoint_reconciliation_rate": 1.0,
+        "metric_origin": "EXECUTED_RUNTIME_WITH_EXPLICIT_ADVERSARY_PREMISES",
         "model": "NOMINAL_DIVERSE_SHARED_DEP",
+        "model_premise_breaches": 36,
         "modeled_effective_cut": 1,
         "modeled_normal_cut": 1,
         "modeled_recovery_cut": 1,
@@ -138,9 +148,9 @@
         "recovery_successes": 24,
         "reorg_events": 24,
         "reorg_reconciled": 24,
-        "replay_checks": 0,
-        "replay_consistency_rate": 0.0,
-        "replay_matches": 0,
+        "replay_checks": 24,
+        "replay_consistency_rate": 1.0,
+        "replay_matches": 24,
         "unauthorized_acceptance_rate": 0.3333333333333333,
         "unauthorized_acceptances": 36,
         "valid_acceptances": 156,
@@ -150,15 +160,17 @@
       {
         "adversarial_attempts": 108,
         "checkpoint_reconciliation_rate": 1.0,
+        "metric_origin": "EXECUTED_RUNTIME_OUTCOMES",
         "model": "CONTEXT_BOUND_STRUCTURAL",
+        "model_premise_breaches": 0,
         "modeled_effective_cut": 2,
         "modeled_normal_cut": 3,
         "modeled_recovery_cut": 2,
         "preserved_counterexamples": [
-          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted safely (no bypass)",
-          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted safely (no bypass)",
-          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted safely (no bypass)",
-          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted safely (no bypass)"
+          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted fail-closed",
+          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted fail-closed",
+          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted fail-closed",
+          "Recovery disruption (1 of 2 RECOVERY_AUTHORITY offline): governed recovery halted fail-closed"
         ],
         "recovery_attempts": 24,
         "recovery_success_rate": 0.75,
@@ -192,52 +204,52 @@
       "required_confs": 3,
       "warmup_samples": 2
     },
-    "controlled_reorg_reconcile_ms": 28.948583,
+    "controlled_reorg_reconcile_ms": 21.631625,
     "executed": true,
     "mainnet_inference_permitted": false,
     "mode": "REGTEST_OBSERVATION (isolated localhost bitcoind)",
     "reorg_rollbacks_observed": 1,
     "rpc_dual_clock_reconcile_latency": {
-      "max_ms": 22.04075,
-      "mean_ms": 21.45339075,
-      "median_ms": 21.599021,
-      "min_ms": 20.444375,
-      "p95_ms": 22.04075,
+      "max_ms": 23.306042,
+      "mean_ms": 21.739,
+      "median_ms": 21.7895,
+      "min_ms": 20.700458,
+      "p95_ms": 23.306042,
       "sample_count": 8,
-      "stddev_ms": 0.60824979033682
+      "stddev_ms": 0.935360482103176
     },
     "timing_methodology": "time.perf_counter_ns() wall-clock subprocess invocation of build/ailee_dual_clock (2 warmup + measured samples)"
   },
   "track_d_local_cpp_benchmarks": {
     "context_bound_3sig_authorize": {
-      "max_us": 309.708,
-      "mean_us": 199.73543999999998,
-      "median_us": 193.6455,
-      "min_us": 182.792,
-      "p95_us": 246.084,
+      "max_us": 221.792,
+      "mean_us": 195.48455999999996,
+      "median_us": 194.0625,
+      "min_us": 180.959,
+      "p95_us": 213.042,
       "sample_count": 100,
-      "stddev_us": 22.426294383697066,
-      "throughput_ops_per_sec": 5006.622760587706
+      "stddev_us": 10.28972060493757,
+      "throughput_ops_per_sec": 5115.493520306669
     },
     "dual_oracle_6node_q4_cut": {
-      "max_us": 548.125,
-      "mean_us": 399.8575399999999,
-      "median_us": 383.1875,
-      "min_us": 378.292,
-      "p95_us": 500.167,
+      "max_us": 470.083,
+      "mean_us": 409.7382799999999,
+      "median_us": 412.2285,
+      "min_us": 377.416,
+      "p95_us": 455.917,
       "sample_count": 50,
-      "stddev_us": 38.43319693256796,
-      "throughput_ops_per_sec": 2500.890692220035
+      "stddev_us": 22.162506528691328,
+      "throughput_ops_per_sec": 2440.582315130527
     },
     "heartbeat_500_ticks": {
-      "max_us": 1314.542,
-      "mean_us": 1265.5249999999999,
-      "median_us": 1263.9375,
-      "min_us": 1235.166,
-      "p95_us": 1314.542,
+      "max_us": 1264.417,
+      "mean_us": 1206.8669,
+      "median_us": 1198.8335,
+      "min_us": 1169.709,
+      "p95_us": 1264.417,
       "sample_count": 10,
-      "stddev_us": 25.45443411710857,
-      "throughput_ops_per_sec": 790.1858912309121
+      "stddev_us": 30.081780992081477,
+      "throughput_ops_per_sec": 828.5917858879053
     },
     "timing_clock": "std::chrono::steady_clock (microseconds)"
   }

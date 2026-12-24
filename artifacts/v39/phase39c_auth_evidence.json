@@ -1,7 +1,8 @@
 {
-  "phase": "39C",
-  "title": "Context-Bound Cryptographic Authorization",
+  "phase": "39I",
+  "title": "Context-Bound Cryptographic Authorization (Corrective Qualification)",
   "classification": "Observed Local Build & Multi-Language Verification",
+  "policy_version": "AILEE_POLICY_V2",
   "legacy_compatibility_preserved": {
     "v36_gate_endpoint": "/v36/governance/gate/evaluate (advisory_only=true, qualified_authorization=false)",
     "v37_gate_endpoint": "/v37/governance/gate/evaluate (advisory_only=true, qualified_authorization=false)",
@@ -13,36 +14,34 @@
     "cpp_backend": {
       "ED25519": "OpenSSL EVP (verified enabled)",
       "SECP256K1_ECDSA_SHA256": "libsecp256k1 + SHA-256 (verified enabled)",
-      "ML_DSA_65": "Runtime-probed via EVP_SIGNATURE_fetch (OpenSSL 3.6.3 supported; returns UNSUPPORTED_CAPABILITY when unavailable on older OpenSSL)"
+      "ML_DSA_65": "Runtime-probed via EVP_SIGNATURE_fetch (OpenSSL 3.6.3 supported; returns UNSUPPORTED_CAPABILITY when unavailable on older OpenSSL)",
+      "ZK_PROOF": "UNSUPPORTED_CAPABILITY (Halo2 L6 backend uses SHA-256 stubs; caller zk_state_consistent ignored, proof_verified=false)"
     },
     "fastapi_backend": {
       "ED25519": "python-cryptography (supported)",
       "SECP256K1_ECDSA_SHA256": "python-cryptography (supported)",
-      "ML_DSA_65": "Explicit UNSUPPORTED_CAPABILITY (no silent downgrade)"
+      "ML_DSA_65": "Explicit UNSUPPORTED_CAPABILITY (no silent downgrade)",
+      "ZK_PROOF": "Explicit UNSUPPORTED_CAPABILITY (caller_proof_assertion_ignored=true, proof_verified=false)"
     },
     "typescript_backend": {
       "ED25519": "node:crypto (supported)",
       "SECP256K1_ECDSA_SHA256": "node:crypto (supported)",
-      "ML_DSA_65": "Explicit UNSUPPORTED_CAPABILITY (no silent downgrade)"
+      "ML_DSA_65": "Explicit UNSUPPORTED_CAPABILITY (no silent downgrade)",
+      "ZK_PROOF": "Explicit UNSUPPORTED_CAPABILITY (callerProofAssertionIgnored=true, proofVerified=false)"
     }
   },
-  "negative_cases_verified_across_stacks": [
-    "wrong_action_operation_scope",
-    "wrong_key_epoch",
-    "wrong_or_revoked_key",
-    "stale_policy_digest_or_version",
-    "expired_envelope",
-    "duplicate_signer_multiple_keys",
-    "malformed_hex_or_delimiter",
-    "mixed_context_envelope_digest",
-    "replayed_nonce",
-    "insufficient_distinct_quorum",
-    "degraded_authoritative_posture_non_bypass",
-    "mandatory_pq_capability_non_downgrade"
+  "corrective_controls_verified": [
+    "bootstrap_sealing_locks_unauthenticated_key_registration",
+    "cryptographic_public_key_encoding_validation_on_registration",
+    "governed_key_enrollment_bound_to_canonical_digest",
+    "recovery_authority_role_isolation_on_operational_paths",
+    "caller_proof_assertion_ignored_and_enforced_zk_fail_closed",
+    "deterministic_telemetry_posture_parity_across_cpp_py_ts",
+    "wrong_action_epoch_key_policy_expired_dup_malformed_mixed_replay_insufficient"
   ],
   "observed_test_results": {
-    "ctest": "15/15 passed (V39AuthTests: 4/4 test cases passed)",
-    "pytest_default": "55 passed, 1 deselected (-m 'not integration'; test_v39_governance_api.py: 4/4 passed)",
-    "typescript": "tsc --noEmit exited 0; Jest 8/8 suites, 17/17 tests passed (v39_auth.test.ts: 2/2 passed)"
+    "ctest": "18/18 passed (V39AuthTests: 5/5 test cases passed)",
+    "pytest_default": "67 passed, 1 deselected (-m 'not integration'; test_v39_governance_api.py: 5/5 passed)",
+    "typescript": "tsc --noEmit exited 0; Jest 8/8 suites, 18/18 tests passed (v39_auth.test.ts: 3/3 passed)"
   }
 }

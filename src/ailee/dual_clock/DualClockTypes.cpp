@@ -198,6 +198,13 @@ bool ExternalBlockObservation::valid_format() const {
     return !chain_name.empty();
 }
 
+bool AnchorSettlementEvidence::valid_format() const {
+    return inclusion_verified &&
+           is_hex_64(normalize_hex_64(anchor_txid)) &&
+           is_hex_64(normalize_hex_64(commitment_hash)) &&
+           is_hex_64(normalize_hex_64(block_hash));
+}
+
 std::string ObservationJournalEntry::to_json_line() const {
     std::ostringstream oss;
     oss.imbue(std::locale::classic());
@@ -231,6 +238,9 @@ std::string DualClockCheckpoint::to_json_line() const {
         << ",\"local_anchor_commitment\":\"" << json_escape(local_anchor_commitment) << "\""
         << ",\"state\":\"" << to_string(state) << "\""
         << ",\"on_chain_settled\":" << (on_chain_settled ? "true" : "false")
+        << ",\"anchor_inclusion_verified\":" << (anchor_inclusion_verified ? "true" : "false")
+        << ",\"settlement_txid\":\"" << json_escape(settlement_txid) << "\""
+        << ",\"settlement_block_hash\":\"" << json_escape(settlement_block_hash) << "\""
         << ",\"observed_height\":" << observed_height
         << ",\"observed_block_hash\":\"" << json_escape(observed_block_hash) << "\""
         << ",\"observed_prev_hash\":\"" << json_escape(observed_prev_hash) << "\""

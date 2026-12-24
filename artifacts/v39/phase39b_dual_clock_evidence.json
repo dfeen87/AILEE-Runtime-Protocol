@@ -3,6 +3,7 @@
 	"checkpoints" : 
 	[
 		{
+			"anchor_inclusion_verified" : false,
 			"checkpoint_id" : "ckpt-1-e0",
 			"fast_tick_index" : 50,
 			"local_anchor_commitment" : "0x38b7c25a7a8d856200c1bd84af83239c42653793f174d5511e5d7a05c4b1d995",
@@ -16,9 +17,12 @@
 			"on_chain_settled" : false,
 			"quarantine_reason" : "",
 			"required_confirmations" : 2,
+			"settlement_block_hash" : "",
+			"settlement_txid" : "",
 			"state" : "EXTERNALLY_OBSERVED"
 		},
 		{
+			"anchor_inclusion_verified" : false,
 			"checkpoint_id" : "ckpt-2-e1",
 			"fast_tick_index" : 100,
 			"local_anchor_commitment" : "0x9b7746c28c453cb4c72791370a13eaa6ddbcf8eadd04294f0768042f3c1a1867",
@@ -32,9 +36,12 @@
 			"on_chain_settled" : false,
 			"quarantine_reason" : "",
 			"required_confirmations" : 2,
+			"settlement_block_hash" : "",
+			"settlement_txid" : "",
 			"state" : "EXTERNALLY_OBSERVED"
 		},
 		{
+			"anchor_inclusion_verified" : false,
 			"checkpoint_id" : "ckpt-3-e2",
 			"fast_tick_index" : 100,
 			"local_anchor_commitment" : "none",
@@ -48,6 +55,8 @@
 			"on_chain_settled" : false,
 			"quarantine_reason" : "",
 			"required_confirmations" : 2,
+			"settlement_block_hash" : "",
+			"settlement_txid" : "",
 			"state" : "PROVISIONAL"
 		}
 	],

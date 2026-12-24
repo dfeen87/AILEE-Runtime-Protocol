@@ -85,6 +85,13 @@ public:
     // Queries authoritative external observer and reconciles missed blocks, confirmations, and reorgs.
     bool reconcile_with_external_clock(std::string* err = nullptr);
 
+    // Verifies and attaches explicit on-chain anchor settlement evidence for a checkpoint.
+    bool confirm_anchor_settlement(
+        const std::string& checkpoint_id,
+        const AnchorSettlementEvidence& evidence,
+        std::string* err = nullptr
+    );
+
     // Explicitly rolls back ORPHANED checkpoints to LOCALLY_COMMITTED so they can re-anchor.
     size_t reconcile_orphaned_checkpoints(const std::string& reason = "");
 

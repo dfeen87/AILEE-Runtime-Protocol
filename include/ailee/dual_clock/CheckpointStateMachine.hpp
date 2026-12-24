@@ -28,10 +28,19 @@ public:
         const std::string& local_anchor_commitment
     );
 
-    // Attaches external Bitcoin settlement evidence to a LOCALLY_COMMITTED checkpoint.
+    // Attaches external block header/ancestry observation to a LOCALLY_COMMITTED checkpoint.
+    // Header observation alone NEVER marks on_chain_settled = true.
     bool observe_external(
         const std::string& checkpoint_id,
         const ExternalBlockObservation& observation
+    );
+
+    // Verifies actual on-chain anchor inclusion evidence bound to `local_anchor_commitment`
+    // and promotes to CONFIRMATION_QUALIFIED (on_chain_settled = true) ONLY when depth >= required_confirmations.
+    bool confirm_settlement_inclusion(
+        const std::string& checkpoint_id,
+        const ExternalBlockObservation& observation,
+        const AnchorSettlementEvidence& evidence
     );
 
     // Updates confirmation depths across active checkpoints against the current active chain.

@@ -109,4 +109,36 @@ bool ReplayNonceRegistry::record_nonce(
     return seen_nonces_.insert(std::move(key)).second;
 }
 
+std::string canonical_transition_payload_digest(
+    const std::string& operation,
+    const std::string& transition_context,
+    const std::string& base_payload_digest,
+    uint64_t duration_ticks,
+    uint64_t target_epoch
+) {
+    const std::string norm_base = is_prefixed_hex_64(base_payload_digest)
+        ? to_lower_hex_prefixed(base_payload_digest)
+        : base_payload_digest;
+    std::ostringstream oss;
+    oss.imbue(std::locale::classic());
+    oss << "AILEE_TRANSITION_V1|"
+        << operation << "|"
+        << transition_context << "|"
+        << norm_base << "|"
+        << duration_ticks << "|"
+        << target_epoch;
+    return sha256_prefixed(oss.str());
+}
+
+std::string canonical_revocation_payload_digest(
+    uint64_t epoch_id,
+    const std::string& key_id,
+    const std::string& reason
+) {
+    std::ostringstream oss;
+    oss.imbue(std::locale::classic());
+    oss << "AILEE_REVOKE_V1|" << epoch_id << "|" << key_id << "|" << reason;
+    return sha256_prefixed(oss.str());
+}
+
 } // namespace ailee::auth

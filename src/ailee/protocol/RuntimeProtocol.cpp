@@ -132,6 +132,7 @@ RuntimeState RuntimeProtocol::authorize_and_record(
     auth_ctx.zk_recursion_root = zk_recursion_root;
     auth_ctx.zk_state_consistent = zk_state_consistent;
     auth_ctx.require_post_quantum = constitution_.rules().require_post_quantum_approval;
+    auth_ctx.require_verified_zk_proof = constitution_.rules().require_verified_zk_proof;
 
     state.last_gate_decision = approval_gate_.evaluate_context_bound(
         envelope, approvals, auth_ctx, registry, replay_cache

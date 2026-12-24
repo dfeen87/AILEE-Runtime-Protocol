@@ -24,11 +24,25 @@ describe('Phase 39B Dual-Clock TypeScript Mirror', () => {
     expect(cp.state).toBe(DualClockCheckpointState.EXTERNALLY_OBSERVED);
     expect(cp.onChainSettled).toBe(false);
 
-    // Block 2 reaches 2 confirmations -> CONFIRMATION_QUALIFIED
+    // Block 2 reaches 2 header confirmations WITHOUT settlement proof -> MUST remain EXTERNALLY_OBSERVED / not settled
     coord.reconcileExternalBranch([
       { height: 1, blockHash: hash('2'), prevBlockHash: hash('1'), chainworkHex: work(4), connected: true },
       { height: 2, blockHash: hash('3'), prevBlockHash: hash('2'), chainworkHex: work(6), connected: true },
     ]);
+    cp = coord.getCheckpoint('cp-1')!;
+    expect(cp.observedConfirmations).toBeGreaterThanOrEqual(2);
+    expect(cp.state).toBe(DualClockCheckpointState.EXTERNALLY_OBSERVED);
+    expect(cp.onChainSettled).toBe(false);
+
+    // Attach verified anchor inclusion proof -> now transitions to CONFIRMATION_QUALIFIED + onChainSettled=true
+    expect(
+      coord.confirmAnchorSettlement('cp-1', {
+        anchorTxid: hash('f1'),
+        commitmentHash: '0x' + 'b'.repeat(64),
+        blockHash: hash('2'),
+        inclusionVerified: true,
+      })
+    ).toBe(true);
     cp = coord.getCheckpoint('cp-1')!;
     expect(cp.state).toBe(DualClockCheckpointState.CONFIRMATION_QUALIFIED);
     expect(cp.onChainSettled).toBe(true);

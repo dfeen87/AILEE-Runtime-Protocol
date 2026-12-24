@@ -109,12 +109,16 @@ GateDecision ApprovalGate::evaluate_context_bound(
     const std::vector<auth::SignedApproval>& approvals,
     const AuthorizationContext& context,
     const auth::TrustedKeyRegistry& registry,
-    auth::ReplayNonceRegistry& replay_cache
+    auth::ReplayNonceRegistry& replay_cache,
+    bool consume_replay_nonce
 ) const {
     const auto& rules = constitution_.rules();
     GateDecision decision;
     decision.advisory_only = false;
     decision.qualified_authorization = false;
+    decision.caller_proof_assertion_ignored = true;
+    decision.proof_verified = false;
+    decision.zk_valid = false;
 
     if (!constitution_.validate_rules()) {
         decision.rejection_reason = "Invalid governance constitution";
@@ -161,9 +165,15 @@ GateDecision ApprovalGate::evaluate_context_bound(
     }
     decision.replay_checked = true;
 
-    // 3. Evaluate ZK root, authoritative posture & temporal coherence
-    bool root_non_zero = (context.zk_recursion_root != "0x0000000000000000000000000000000000000000000000000000000000000000");
-    decision.zk_valid = context.zk_state_consistent && is_sha256_hex(context.zk_recursion_root) && root_non_zero;
+    // 3. No reliance on caller-asserted proof booleans; fail closed if policy mandates verified ZK SNARK backend.
+    const bool zk_required = rules.require_verified_zk_proof || context.require_verified_zk_proof;
+    if (zk_required) {
+        decision.capability_supported = false;
+        decision.rejection_reason =
+            "UNSUPPORTED_CAPABILITY: Verified ZK SNARK backend unavailable; caller-asserted proof validity forbidden";
+        return decision;
+    }
+
     decision.posture_passed = std::isfinite(context.authoritative_posture_score) &&
                               context.authoritative_posture_score >= 0.0 &&
                               context.authoritative_posture_score <= 10.0 &&
@@ -207,6 +217,11 @@ GateDecision ApprovalGate::evaluate_context_bound(
             continue;
         }
         const auto& key = key_opt.value();
+        if (key.role == auth::KeyRole::RECOVERY_AUTHORITY &&
+            envelope.operation != "GOVERNED_EPOCH_RECOVERY") {
+            sig_failure_detail = "RECOVERY_AUTHORITY key cannot authorize operational transitions";
+            continue;
+        }
         if (key.algorithm != approval.algorithm) {
             sig_failure_detail = "Algorithm mismatch against trusted key registry";
             continue;
@@ -252,7 +267,6 @@ GateDecision ApprovalGate::evaluate_context_bound(
                         decision.capability_supported &&
                         decision.quorum_passed &&
                         decision.signatures_valid &&
-                        decision.zk_valid &&
                         decision.posture_passed &&
                         decision.coherence_passed;
 
@@ -265,8 +279,6 @@ GateDecision ApprovalGate::evaluate_context_bound(
             decision.rejection_reason = !pq_ok
                 ? "Required post-quantum approval missing"
                 : "Required operator or system cryptographic signature missing";
-        } else if (!decision.zk_valid) {
-            decision.rejection_reason = "ZK proof state inconsistent or invalid recursion root";
         } else if (!decision.posture_passed) {
             decision.rejection_reason = "Authoritative posture risk score exceeds threshold";
         } else if (!decision.coherence_passed) {
@@ -275,10 +287,11 @@ GateDecision ApprovalGate::evaluate_context_bound(
         return decision;
     }
 
-    // Consume replay nonce ONLY on qualified approval (rejected attempts remain non-mutating).
-    replay_cache.record_nonce(
-        envelope.runtime_network_id, envelope.key_epoch, envelope.principal_id, envelope.replay_nonce
-    );
+    if (consume_replay_nonce) {
+        replay_cache.record_nonce(
+            envelope.runtime_network_id, envelope.key_epoch, envelope.principal_id, envelope.replay_nonce
+        );
+    }
     decision.qualified_authorization = true;
     return decision;
 }

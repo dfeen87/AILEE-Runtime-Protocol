@@ -204,4 +204,72 @@ describe('Phase 39C TypeScript Context-Bound Cryptographic Authorization', () =>
     expect(pqRes.approved).toBe(false);
     expect(pqRes.capabilitySupported).toBe(false);
   });
+
+  test('Phase 39I rejects sealed unauthenticated registration, bad PEM, RECOVERY_AUTHORITY misuse, and enforced ZK policy', () => {
+    const mirror = new GovernanceMirror();
+    const op = makeEdSigner(mirror, 'k-op', 'alice', KeyRole.OPERATOR);
+    const sys = makeSecpSigner(mirror, 'k-sys', 'bob', KeyRole.SYSTEM);
+    const val = makeEdSigner(mirror, 'k-val', 'carol', KeyRole.VALIDATOR);
+    const rec = makeEdSigner(mirror, 'k-rec', 'rec1', KeyRole.RECOVERY_AUTHORITY);
+
+    // 1. Bad PEM encoding throws / rejects at registration
+    expect(() =>
+      mirror.registerTrustedKey({
+        keyId: 'k-bad-pem',
+        signerId: 'mallory',
+        role: KeyRole.OPERATOR,
+        algorithm: SignatureAlgorithm.ED25519,
+        publicKeyPem: 'NOT_A_VALID_PEM',
+        allowedNetworkId: 'ailee-v39-sim',
+        validFromEpoch: 1,
+        validUntilEpoch: 0,
+      })
+    ).toThrow();
+
+    // 2. Seal bootstrap locks unauthenticated registration
+    mirror.sealBootstrap();
+    expect(() => makeEdSigner(mirror, 'k-late', 'rogue', KeyRole.OPERATOR)).toThrow();
+
+    const baseCtx = {
+      currentTick: 10,
+      currentEpoch: 1,
+      runtimeNetworkId: 'ailee-v39-sim',
+      authoritativePostureScore: 1.0,
+      authoritativeTemporalCoherence: 0.95,
+      zkRecursionRoot: VALID_ROOT,
+      zkStateConsistent: true,
+      requirePostQuantum: false,
+    };
+
+    // 3. RECOVERY_AUTHORITY key cannot sign standard operational commits
+    const envRole = makeEnv(mirror, { replayNonce: 'ts-role-iso' });
+    expect(
+      mirror.authorizeContextBound(
+        envRole,
+        [signEnvelope(op, envRole), signEnvelope(sys, envRole), signEnvelope(rec, envRole)],
+        baseCtx
+      ).approved
+    ).toBe(false);
+
+    // 4. Caller proof assertion is explicitly ignored, and mandatory ZK proof fails closed
+    const envOk = makeEnv(mirror, { replayNonce: 'ts-proof-flags' });
+    const resOk = mirror.authorizeContextBound(
+      envOk,
+      [signEnvelope(op, envOk), signEnvelope(sys, envOk), signEnvelope(val, envOk)],
+      baseCtx
+    );
+    expect(resOk.approved).toBe(true);
+    expect(resOk.callerProofAssertionIgnored).toBe(true);
+    expect(resOk.proofVerified).toBe(false);
+
+    const envZk = makeEnv(mirror, { replayNonce: 'ts-zk-req' });
+    const resZk = mirror.authorizeContextBound(
+      envZk,
+      [signEnvelope(op, envZk), signEnvelope(sys, envZk), signEnvelope(val, envZk)],
+      { ...baseCtx, requireVerifiedZkProof: true }
+    );
+    expect(resZk.approved).toBe(false);
+    expect(resZk.capabilitySupported).toBe(false);
+    expect(resZk.rejectionReason).toContain('UNSUPPORTED_CAPABILITY');
+  });
 });

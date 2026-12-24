@@ -146,14 +146,29 @@ TEST(DualClockTest, ZmqMissingSequenceDuplicatesDelayedAndRpcReconciliation) {
     EXPECT_EQ(cps[0].state, CheckpointState::EXTERNALLY_OBSERVED);
     EXPECT_FALSE(cps[0].on_chain_settled);
 
-    // Mine 2 more blocks -> confirmations at height 3 reaches 3 -> CONFIRMATION_QUALIFIED
+    // Mine 2 more EMPTY blocks without anchor inclusion proof -> depth >= 3 yet on_chain_settled MUST stay false!
     sim->mine_next_block();
     sim->mine_next_block();
     ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
+    auto empty_blocks_cp = runtime.checkpoints().get_checkpoint(cps[0].checkpoint_id);
+    ASSERT_TRUE(empty_blocks_cp.has_value());
+    EXPECT_EQ(empty_blocks_cp->state, CheckpointState::EXTERNALLY_OBSERVED);
+    EXPECT_FALSE(empty_blocks_cp->on_chain_settled);
+    EXPECT_FALSE(empty_blocks_cp->anchor_inclusion_verified);
+
+    // Attach verified on-chain anchor settlement inclusion evidence matching b3 + local_anchor_commitment -> CONFIRMATION_QUALIFIED!
+    AnchorSettlementEvidence ev;
+    ev.anchor_txid = sha256_hex("sim-anchor-tx-1");
+    ev.commitment_hash = empty_blocks_cp->local_anchor_commitment;
+    ev.block_hash = b3.block_hash;
+    ev.inclusion_verified = true;
+    ASSERT_TRUE(runtime.confirm_anchor_settlement(cps[0].checkpoint_id, ev, &err));
+
     auto qualified_cp = runtime.checkpoints().get_checkpoint(cps[0].checkpoint_id);
     ASSERT_TRUE(qualified_cp.has_value());
     EXPECT_EQ(qualified_cp->state, CheckpointState::CONFIRMATION_QUALIFIED);
     EXPECT_TRUE(qualified_cp->on_chain_settled);
+    EXPECT_TRUE(qualified_cp->anchor_inclusion_verified);
     EXPECT_GE(qualified_cp->observed_confirmations, 3u);
 }
 
@@ -161,7 +176,7 @@ TEST(DualClockTest, ReorgOrphansAffectedCheckpointsAndSupportsRollbackReconcilia
     auto sim = std::make_shared<SimulatedChainObserver>();
     sim->mine_next_block(); // height 1
     sim->mine_next_block(); // height 2
-    sim->mine_next_block(); // height 3
+    auto b3 = sim->mine_next_block(); // height 3
 
     DualClockConfig cfg;
     cfg.mode = OperatingMode::SIMULATED;
@@ -172,9 +187,14 @@ TEST(DualClockTest, ReorgOrphansAffectedCheckpointsAndSupportsRollbackReconcilia
     ASSERT_TRUE(runtime.step_fast_clock(60, &err)); // 1 local commitment
     ASSERT_TRUE(runtime.reconcile_with_external_clock(&err)); // observed at height 3
 
-    sim->mine_next_block(); // height 4 -> height 3 now has 2 confs -> CONFIRMATION_QUALIFIED
+    const auto cp0 = runtime.checkpoints().checkpoints()[0];
+    ASSERT_TRUE(sim->record_commitment_in_block(b3.block_hash, cp0.local_anchor_commitment));
+    AnchorSettlementEvidence ev{sha256_hex("reorg-anchor-tx"), cp0.local_anchor_commitment, b3.block_hash, true};
+    ASSERT_TRUE(runtime.confirm_anchor_settlement(cp0.checkpoint_id, ev, &err));
+
+    sim->mine_next_block(); // height 4 -> height 3 now has 2 confs + inclusion -> CONFIRMATION_QUALIFIED
     ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
-    const std::string cp_id = runtime.checkpoints().checkpoints()[0].checkpoint_id;
+    const std::string cp_id = cp0.checkpoint_id;
     auto before_reorg = runtime.checkpoints().get_checkpoint(cp_id);
     ASSERT_TRUE(before_reorg.has_value());
     EXPECT_EQ(before_reorg->state, CheckpointState::CONFIRMATION_QUALIFIED);
@@ -185,11 +205,12 @@ TEST(DualClockTest, ReorgOrphansAffectedCheckpointsAndSupportsRollbackReconcilia
     ASSERT_EQ(new_branch.size(), 3u);
     ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
 
-    // Checkpoint observed on detached block 3 MUST transition to ORPHANED and clear on_chain_settled
+    // Checkpoint observed on detached block 3 MUST transition to ORPHANED and clear on_chain_settled + inclusion
     auto after_reorg = runtime.checkpoints().get_checkpoint(cp_id);
     ASSERT_TRUE(after_reorg.has_value());
     EXPECT_EQ(after_reorg->state, CheckpointState::ORPHANED);
     EXPECT_FALSE(after_reorg->on_chain_settled);
+    EXPECT_FALSE(after_reorg->anchor_inclusion_verified);
     EXPECT_EQ(runtime.checkpoints().rollbacks().size(), 1u);
     EXPECT_EQ(runtime.journal().reorg_count(), 1u);
 

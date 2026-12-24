@@ -19,7 +19,6 @@ bool CheckpointStateMachine::is_valid_transition(CheckpointState from, Checkpoin
                    to == CheckpointState::QUARANTINED;
         case CheckpointState::LOCALLY_COMMITTED:
             return to == CheckpointState::EXTERNALLY_OBSERVED ||
-                   to == CheckpointState::CONFIRMATION_QUALIFIED ||
                    to == CheckpointState::QUARANTINED;
         case CheckpointState::EXTERNALLY_OBSERVED:
             return to == CheckpointState::CONFIRMATION_QUALIFIED ||
@@ -95,12 +94,8 @@ bool CheckpointStateMachine::observe_external(
         return false;
     }
 
-    const bool qualified = observation.confirmations >= cp->required_confirmations;
-    const CheckpointState target = qualified
-        ? CheckpointState::CONFIRMATION_QUALIFIED
-        : CheckpointState::EXTERNALLY_OBSERVED;
-
-    if (!is_valid_transition(cp->state, target)) {
+    // Header observation alone NEVER establishes on_chain_settled = true without anchor inclusion proof.
+    if (!is_valid_transition(cp->state, CheckpointState::EXTERNALLY_OBSERVED)) {
         return false;
     }
 
@@ -109,8 +104,61 @@ bool CheckpointStateMachine::observe_external(
     cp->observed_prev_hash = normalize_hex_64(observation.prev_block_hash);
     cp->observed_chainwork = normalize_hex_64(observation.chainwork);
     cp->observed_confirmations = observation.confirmations;
-    cp->state = target;
-    cp->on_chain_settled = qualified;
+    cp->state = CheckpointState::EXTERNALLY_OBSERVED;
+    const bool settled = cp->anchor_inclusion_verified &&
+                         !cp->settlement_txid.empty() &&
+                         cp->settlement_block_hash == cp->observed_block_hash &&
+                         observation.confirmations >= cp->required_confirmations;
+    if (settled) {
+        cp->state = CheckpointState::CONFIRMATION_QUALIFIED;
+    }
+    cp->on_chain_settled = settled;
+    return true;
+}
+
+bool CheckpointStateMachine::confirm_settlement_inclusion(
+    const std::string& checkpoint_id,
+    const ExternalBlockObservation& observation,
+    const AnchorSettlementEvidence& evidence
+) {
+    auto* cp = find_mutable(checkpoint_id);
+    if (!cp || !observation.connected || !observation.valid_format() || !evidence.valid_format()) {
+        return false;
+    }
+    if (cp->state != CheckpointState::LOCALLY_COMMITTED &&
+        cp->state != CheckpointState::EXTERNALLY_OBSERVED &&
+        cp->state != CheckpointState::CONFIRMATION_QUALIFIED) {
+        return false;
+    }
+
+    const std::string norm_obs_hash = normalize_hex_64(observation.block_hash);
+    const std::string norm_ev_block = normalize_hex_64(evidence.block_hash);
+    const std::string norm_ev_comm = normalize_hex_64(evidence.commitment_hash);
+    const std::string norm_local_comm = normalize_hex_64(cp->local_anchor_commitment);
+
+    if (norm_ev_block != norm_obs_hash) {
+        return false;
+    }
+    if (!is_hex_64(norm_local_comm) || norm_ev_comm != norm_local_comm) {
+        return false;
+    }
+
+    cp->observed_height = observation.height;
+    cp->observed_block_hash = norm_obs_hash;
+    cp->observed_prev_hash = normalize_hex_64(observation.prev_block_hash);
+    cp->observed_chainwork = normalize_hex_64(observation.chainwork);
+    cp->observed_confirmations = observation.confirmations;
+    cp->anchor_inclusion_verified = true;
+    cp->settlement_txid = normalize_hex_64(evidence.anchor_txid);
+    cp->settlement_block_hash = norm_obs_hash;
+
+    if (observation.confirmations >= cp->required_confirmations) {
+        cp->state = CheckpointState::CONFIRMATION_QUALIFIED;
+        cp->on_chain_settled = true;
+    } else {
+        cp->state = CheckpointState::EXTERNALLY_OBSERVED;
+        cp->on_chain_settled = false;
+    }
     return true;
 }
 
@@ -154,6 +202,9 @@ std::vector<std::string> CheckpointStateMachine::reconcile_against_active_chain(
 
             cp.state = CheckpointState::ORPHANED;
             cp.on_chain_settled = false;
+            cp.anchor_inclusion_verified = false;
+            cp.settlement_txid.clear();
+            cp.settlement_block_hash.clear();
             cp.observed_confirmations = 0;
             orphaned_ids.push_back(cp.checkpoint_id);
             continue;
@@ -161,7 +212,10 @@ std::vector<std::string> CheckpointStateMachine::reconcile_against_active_chain(
 
         const uint64_t confs = (active_tip_height - cp.observed_height) + 1;
         cp.observed_confirmations = confs;
-        if (confs >= cp.required_confirmations) {
+        if (cp.anchor_inclusion_verified &&
+            !cp.settlement_txid.empty() &&
+            cp.settlement_block_hash == cp.observed_block_hash &&
+            confs >= cp.required_confirmations) {
             cp.state = CheckpointState::CONFIRMATION_QUALIFIED;
             cp.on_chain_settled = true;
         } else {
@@ -195,6 +249,9 @@ bool CheckpointStateMachine::reconcile_orphaned(
 
     cp->state = CheckpointState::LOCALLY_COMMITTED;
     cp->on_chain_settled = false;
+    cp->anchor_inclusion_verified = false;
+    cp->settlement_txid.clear();
+    cp->settlement_block_hash.clear();
     cp->observed_height = 0;
     cp->observed_block_hash.clear();
     cp->observed_prev_hash.clear();
@@ -240,6 +297,9 @@ bool CheckpointStateMachine::save_to_file(const std::string& path, std::string* 
         item["local_anchor_commitment"] = cp.local_anchor_commitment;
         item["state"] = to_string(cp.state);
         item["on_chain_settled"] = cp.on_chain_settled;
+        item["anchor_inclusion_verified"] = cp.anchor_inclusion_verified;
+        item["settlement_txid"] = cp.settlement_txid;
+        item["settlement_block_hash"] = cp.settlement_block_hash;
         item["observed_height"] = static_cast<Json::UInt64>(cp.observed_height);
         item["observed_block_hash"] = cp.observed_block_hash;
         item["observed_prev_hash"] = cp.observed_prev_hash;
@@ -331,8 +391,14 @@ bool CheckpointStateMachine::load_from_file(const std::string& path, CheckpointS
             return false;
         }
         cp.on_chain_settled = item["on_chain_settled"].asBool();
-        if (cp.on_chain_settled && cp.state != CheckpointState::CONFIRMATION_QUALIFIED) {
-            if (err) *err = "Corrupt checkpoint claiming on_chain_settled in state " + to_string(cp.state);
+        cp.anchor_inclusion_verified = item["anchor_inclusion_verified"].asBool();
+        cp.settlement_txid = item["settlement_txid"].asString();
+        cp.settlement_block_hash = item["settlement_block_hash"].asString();
+        if (cp.on_chain_settled &&
+            (cp.state != CheckpointState::CONFIRMATION_QUALIFIED ||
+             !cp.anchor_inclusion_verified ||
+             cp.settlement_txid.empty())) {
+            if (err) *err = "Corrupt checkpoint claiming on_chain_settled without verified anchor inclusion";
             return false;
         }
         cp.observed_height = item["observed_height"].asUInt64();

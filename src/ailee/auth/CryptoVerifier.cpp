@@ -91,7 +91,82 @@ bool is_post_quantum(SignatureAlgorithm alg) {
 // TrustedKeyRegistry
 // ---------------------------------------------------------------------------
 
-bool TrustedKeyRegistry::register_key(const TrustedKeyRecord& record, std::string* err) {
+bool TrustedKeyRegistry::validate_public_key_encoding(
+    SignatureAlgorithm alg,
+    const std::string& public_key_hex,
+    std::string* err
+) {
+    std::vector<uint8_t> pub;
+    if (!hex_to_bytes(public_key_hex, pub) || pub.empty()) {
+        if (err) *err = "Malformed public_key_hex";
+        return false;
+    }
+    if (alg == SignatureAlgorithm::ED25519) {
+        if (pub.size() != 32) {
+            if (err) *err = "Ed25519 public key must be 32 raw bytes";
+            return false;
+        }
+        EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr, pub.data(), pub.size());
+        if (!pkey) {
+            if (err) *err = "Invalid Ed25519 public key bytes";
+            return false;
+        }
+        EVP_PKEY_free(pkey);
+        return true;
+    }
+    if (alg == SignatureAlgorithm::SECP256K1_ECDSA_SHA256) {
+        secp256k1_context* ctx = secp_context();
+        secp256k1_pubkey pk;
+        if (!ctx || secp256k1_ec_pubkey_parse(ctx, &pk, pub.data(), pub.size()) != 1) {
+            if (err) *err = "Invalid secp256k1 public key point";
+            return false;
+        }
+        return true;
+    }
+    if (alg == SignatureAlgorithm::ML_DSA_65 && CryptographicVerifier::query_capability(alg).supported) {
+        EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key_ex(nullptr, "ML-DSA-65", nullptr, pub.data(), pub.size());
+        if (!pkey) {
+            if (err) *err = "Invalid ML-DSA-65 public key encoding";
+            return false;
+        }
+        EVP_PKEY_free(pkey);
+        return true;
+    }
+    return true;
+}
+
+std::string TrustedKeyRegistry::canonical_key_enrollment_digest(const TrustedKeyRecord& record) {
+    std::vector<std::string> ops = record.allowed_operations;
+    std::sort(ops.begin(), ops.end());
+    std::ostringstream ops_ss;
+    for (size_t i = 0; i < ops.size(); ++i) {
+        if (i > 0) ops_ss << ",";
+        ops_ss << ops[i];
+    }
+    std::vector<uint8_t> pub;
+    std::string norm_pub = record.public_key_hex;
+    if (hex_to_bytes(record.public_key_hex, pub)) {
+        norm_pub = bytes_to_hex(pub.data(), pub.size());
+    }
+    std::ostringstream oss;
+    oss.imbue(std::locale::classic());
+    oss << "AILEE_KEY_ENROLL_V1|"
+        << record.key_id << "|"
+        << record.signer_id << "|"
+        << to_string(record.role) << "|"
+        << to_string(record.algorithm) << "|"
+        << norm_pub << "|"
+        << record.allowed_network_id << "|"
+        << record.valid_from_epoch << "|"
+        << record.valid_until_epoch << "|"
+        << ops_ss.str();
+    unsigned char hash[SHA256_DIGEST_LENGTH];
+    const std::string raw = oss.str();
+    SHA256(reinterpret_cast<const unsigned char*>(raw.data()), raw.size(), hash);
+    return "0x" + bytes_to_hex(hash, SHA256_DIGEST_LENGTH);
+}
+
+bool TrustedKeyRegistry::insert_governed_key(const TrustedKeyRecord& record, std::string* err) {
     if (record.key_id.empty() || record.signer_id.empty() || record.allowed_network_id.empty()) {
         if (err) *err = "key_id, signer_id, and allowed_network_id must be non-empty";
         return false;
@@ -100,9 +175,7 @@ bool TrustedKeyRegistry::register_key(const TrustedKeyRecord& record, std::strin
         if (err) *err = "Duplicate key_id: " + record.key_id;
         return false;
     }
-    std::vector<uint8_t> pub;
-    if (!hex_to_bytes(record.public_key_hex, pub)) {
-        if (err) *err = "Malformed public_key_hex";
+    if (!validate_public_key_encoding(record.algorithm, record.public_key_hex, err)) {
         return false;
     }
     if (record.valid_until_epoch != 0 && record.valid_until_epoch < record.valid_from_epoch) {
@@ -111,6 +184,14 @@ bool TrustedKeyRegistry::register_key(const TrustedKeyRecord& record, std::strin
     }
     keys_[record.key_id] = record;
     return true;
+}
+
+bool TrustedKeyRegistry::register_key(const TrustedKeyRecord& record, std::string* err) {
+    if (bootstrap_sealed_) {
+        if (err) *err = "Bootstrap registry is sealed; unauthenticated key enrollment forbidden";
+        return false;
+    }
+    return insert_governed_key(record, err);
 }
 
 bool TrustedKeyRegistry::revoke_key(const std::string& key_id) {

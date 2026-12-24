@@ -70,7 +70,24 @@ def test_dual_clock_checkpoint_lifecycle_distinctions():
     assert r_obs.json()["state"] == "EXTERNALLY_OBSERVED"
     assert r_obs.json()["on_chain_settled"] is False
 
-    # Confirmation-qualified
+    # Negative regression: sufficient confirmations WITHOUT anchor inclusion proof MUST NOT settle!
+    r_depth_only = client.post(
+        "/v39/dual-clock/checkpoint/evaluate",
+        json={
+            **base,
+            "external_connected": True,
+            "observed_height": 100,
+            "observed_block_hash": "c" * 64,
+            "confirmations": 3,
+            "anchor_inclusion_verified": False,
+        },
+    )
+    assert r_depth_only.status_code == 200
+    assert r_depth_only.json()["state"] == "EXTERNALLY_OBSERVED"
+    assert r_depth_only.json()["header_confirmations_qualified"] is True
+    assert r_depth_only.json()["on_chain_settled"] is False
+
+    # Confirmation-qualified ONLY when BOTH confirmations >= required AND matching inclusion proof exist
     r_qual = client.post(
         "/v39/dual-clock/checkpoint/evaluate",
         json={
@@ -79,11 +96,15 @@ def test_dual_clock_checkpoint_lifecycle_distinctions():
             "observed_height": 100,
             "observed_block_hash": "c" * 64,
             "confirmations": 3,
+            "anchor_inclusion_verified": True,
+            "settlement_txid": "d" * 64,
+            "settlement_commitment_hash": "0x" + "b" * 64,
         },
     )
     assert r_qual.status_code == 200
     assert r_qual.json()["state"] == "CONFIRMATION_QUALIFIED"
     assert r_qual.json()["on_chain_settled"] is True
+    assert r_qual.json()["anchor_inclusion_verified"] is True
 
     # Orphaned by reorg
     r_orph = client.post(

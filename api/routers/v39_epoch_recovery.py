@@ -1,11 +1,12 @@
 """
-Phase 39E Governed Epoch Renewal, Revocation Non-Resurrection, and Durable Recovery (/v39/epoch).
+Phase 39E / 39I Governed Epoch Renewal, Revocation Isolation, and Durable Recovery (/v39/epoch).
 
-Enforces epoch-bound authorization continuity, strict per-epoch approval non-pooling,
-monotonic revocations and rejected-approval tombstones unaffected by external chain
-reorganizations, governed recovery authorization (no normal policy bypass), atomic
-JSON snapshot + checksummed WAL recovery, and explicit separation of local recovery from
-Bitcoin consensus settlement guarantees.
+Enforces:
+- Policy-defined recovery quorum & epoch duration bounds (no caller override).
+- Signed binding of transition parameters (`transition_context`, duration, target_epoch, base_payload_digest).
+- Authenticated revocation (403 on unsigned / unauthorized /revoke).
+- Non-poisoning rejection evidence isolation (unauthenticated failures cannot block valid envelopes).
+- Atomic WAL append + fsync before committing state or replay nonces, plus deterministic disk recovery.
 """
 
 from __future__ import annotations
@@ -13,12 +14,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.routers.v37 import PostureEvaluationRequest, evaluate_posture
@@ -26,6 +26,8 @@ from api.routers.v39_governance import (
     AuthorizationEnvelopeModel,
     KeyRoleEnum,
     SignedApprovalModel,
+    canonical_revocation_payload_digest,
+    canonical_transition_payload_digest,
     compute_envelope_bytes,
     compute_envelope_digest,
     get_governance_state,
@@ -59,7 +61,7 @@ class EpochRecord:
     transition_context: str
     activated_tick: int
     expires_tick: int
-    status: str = "ACTIVE"  # ACTIVE, EXPIRED, RENEWED, REVOKED, RECOVERED_LOCAL_ONLY
+    status: str = "ACTIVE"
     revoked_tick: int = 0
     status_reason: str = ""
 
@@ -67,6 +69,7 @@ class EpochRecord:
 class EpochRuntimeStore:
     def __init__(self, journal_dir: Optional[str] = None) -> None:
         self.journal_dir: Optional[Path] = Path(journal_dir) if journal_dir else None
+        self.fail_wal_write_for_test: bool = False
         self.current_tick: int = 1
         self.active_epoch_id: int = 1
         self.highest_epoch_id: int = 1
@@ -82,7 +85,7 @@ class EpochRuntimeStore:
                 policy_digest=gov.policy_digest(),
                 transition_context="genesis-activation",
                 activated_tick=1,
-                expires_tick=1000,
+                expires_tick=gov.max_epoch_duration_ticks,
                 status="ACTIVE",
             )
         }
@@ -90,6 +93,7 @@ class EpochRuntimeStore:
         self.revoked_epochs: Set[int] = set()
         self.rejected_digests: Set[str] = set()
         self.applied_events: Set[str] = set()
+        self.consumed_nonces: Set[Tuple[str, int, str, str]] = set()
         self.accepted_entries: List[Dict[str, object]] = []
         self.rejection_evidence: List[Dict[str, object]] = []
 
@@ -102,19 +106,28 @@ class EpochRuntimeStore:
     def state_root(self) -> str:
         last_eid = self.accepted_entries[-1]["entry_id"] if self.accepted_entries else ""
         eps = ",".join(
-            f"{eid}:{r.status}:{r.policy_digest}" for eid, r in sorted(self.epochs.items())
+            f"{eid}:{r.status}:{r.expires_tick}:{r.policy_digest}" for eid, r in sorted(self.epochs.items())
         )
         raw = (
-            f"PY_EPOCH_STATE_V1|{self.active_epoch_id}|{self.highest_epoch_id}|"
+            f"PY_EPOCH_STATE_V2|{self.active_epoch_id}|{self.highest_epoch_id}|"
             f"{self.current_tick}|{self.last_seq}|{self.last_wal_digest}|{last_eid}|"
-            f"{len(self.accepted_entries)}|{eps}|REV_K:{','.join(sorted(self.revoked_keys))}|"
+            f"{len(self.accepted_entries)}|{len(self.consumed_nonces)}|{eps}|"
+            f"REV_K:{','.join(sorted(self.revoked_keys))}|"
             f"REV_E:{','.join(map(str, sorted(self.revoked_epochs)))}|"
             f"TOMB:{','.join(sorted(self.rejected_digests))}"
         )
         return _sha256_prefixed(raw)
 
-    def record_rejection(self, env_digest: str, operation: str, policy_digest: str, reason: str) -> Dict[str, object]:
-        if env_digest:
+    def record_rejection(
+        self,
+        env_digest: str,
+        operation: str,
+        policy_digest: str,
+        reason: str,
+        authenticated_revoked_tombstone: bool = False,
+    ) -> Dict[str, object]:
+        # Only cryptographically authentic approvals under a revoked key/epoch tombstone env_digest.
+        if authenticated_revoked_tombstone and env_digest:
             self.rejected_digests.add(env_digest)
         rec = {
             "sequence": len(self.rejection_evidence) + 1,
@@ -123,6 +136,7 @@ class EpochRuntimeStore:
             "operation": operation,
             "envelope_digest": env_digest,
             "policy_digest": policy_digest,
+            "authenticated_revoked_tombstone": authenticated_revoked_tombstone,
             "reason": reason,
         }
         rec["evidence_digest"] = _sha256_prefixed(json.dumps(rec, sort_keys=True, separators=(",", ":")))
@@ -135,37 +149,43 @@ class EpochRuntimeStore:
                 os.fsync(fh.fileno())
         return rec
 
-    def _append_wal(self, event_type: str, event_digest: str, payload: Dict[str, object]) -> None:
+    def _stage_wal_append(
+        self, event_type: str, event_digest: str, payload: Dict[str, object]
+    ) -> Optional[Tuple[int, str]]:
         if event_digest in self.applied_events:
-            return
-        self.last_seq += 1
+            return (self.last_seq, self.last_wal_digest)
+        next_seq = self.last_seq + 1
         prev = self.last_wal_digest
         canon_payload = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         rec_dig = _sha256_prefixed(
-            f"WAL_V1|{self.last_seq}|{event_type}|{prev}|{event_digest}|{canon_payload}"
+            f"WAL_V1|{next_seq}|{event_type}|{prev}|{event_digest}|{canon_payload}"
         )
-        self.last_wal_digest = rec_dig
-        self.applied_events.add(event_digest)
         if self.journal_dir:
+            if self.fail_wal_write_for_test:
+                return None
             row = {
-                "seq": self.last_seq,
+                "seq": next_seq,
                 "event_type": event_type,
                 "prev_digest": prev,
                 "event_digest": event_digest,
                 "record_digest": rec_dig,
                 "payload": payload,
             }
-            self.journal_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.journal_dir / "accepted_journal.jsonl", "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
+            try:
+                self.journal_dir.mkdir(parents=True, exist_ok=True)
+                with open(self.journal_dir / "accepted_journal.jsonl", "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            except OSError:
+                return None
+        return (next_seq, rec_dig)
 
     def save_snapshot(self) -> Path:
         if not self.journal_dir:
             raise ValueError("No persistence directory configured")
         snap = {
-            "schema": "ailee_py_epoch_snapshot_v1",
+            "schema": "ailee_py_epoch_snapshot_v2",
             "current_tick": self.current_tick,
             "active_epoch_id": self.active_epoch_id,
             "highest_epoch_id": self.highest_epoch_id,
@@ -191,11 +211,12 @@ class EpochRuntimeStore:
             "revoked_epochs": sorted(self.revoked_epochs),
             "rejected_digests": sorted(self.rejected_digests),
             "applied_events": sorted(self.applied_events),
+            "consumed_nonces": [list(nk) for nk in sorted(self.consumed_nonces)],
             "accepted_entries": self.accepted_entries,
             "state_root": self.state_root(),
         }
         snap["snapshot_root"] = _sha256_prefixed(
-            "AILEE_PY_SNAP_V1|" + json.dumps(snap, sort_keys=True, separators=(",", ":"))
+            "AILEE_PY_SNAP_V2|" + json.dumps(snap, sort_keys=True, separators=(",", ":"))
         )
         out = self.journal_dir / "state.json"
         _atomic_write_text(out, json.dumps(snap, sort_keys=True, indent=2))
@@ -218,15 +239,18 @@ class EpochTransitionRequest(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     telemetry: PostureEvaluationRequest
     envelope: AuthorizationEnvelopeModel
+    base_payload_digest: str = Field(..., pattern=r"^0x[0-9a-fA-F]{64}$")
     approvals: List[SignedApprovalModel]
     approval_claimed_epochs: List[int] = Field(default_factory=list)
-    zk_recursion_root: str = Field(..., pattern=r"^0x[0-9a-fA-F]{64}$")
-    zk_state_consistent: bool = True
     transition_context: str = "governed-operation"
     new_epoch_duration_ticks: int = Field(default=1000, ge=1)
 
 
 class RevokeAuthorityRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    telemetry: PostureEvaluationRequest
+    envelope: AuthorizationEnvelopeModel
+    approvals: List[SignedApprovalModel]
     epoch_id: int = Field(default=0, ge=0)
     key_id: str = ""
     reason: str = "Operator key compromise detected"
@@ -236,11 +260,25 @@ class GovernedRecoveryRequest(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     telemetry: PostureEvaluationRequest
     envelope: AuthorizationEnvelopeModel
+    base_payload_digest: str = Field(..., pattern=r"^0x[0-9a-fA-F]{64}$")
     recovery_approvals: List[SignedApprovalModel]
-    zk_recursion_root: str = Field(..., pattern=r"^0x[0-9a-fA-F]{64}$")
-    zk_state_consistent: bool = True
-    min_recovery_quorum: int = Field(default=2, ge=1)
     recovered_epoch_duration_ticks: int = Field(default=1000, ge=1)
+
+
+def _has_authentic_sig_ignoring_revocation(env: AuthorizationEnvelopeModel, approvals: List[SignedApprovalModel]) -> bool:
+    gov = get_governance_state()
+    env_dig = compute_envelope_digest(env)
+    msg = compute_envelope_bytes(env)
+    for app in approvals:
+        if app.bound_envelope_digest.lower() != env_dig.lower():
+            continue
+        k = gov.keys.get(app.key_id)
+        if not k or k.signer_id != app.signer_id or k.algorithm != app.algorithm:
+            continue
+        ok, _, _ = verify_signature_backend(k.algorithm, k.public_key_hex, msg, app.signature_hex)
+        if ok:
+            return True
+    return False
 
 
 @router.get("/state")
@@ -252,6 +290,7 @@ async def get_epoch_state():
         "active_epoch_id": st.active_epoch_id,
         "epoch_status": ep.status,
         "policy_digest": ep.policy_digest,
+        "min_recovery_quorum": get_governance_state().min_recovery_quorum,
         "current_tick": st.current_tick,
         "expires_tick": ep.expires_tick,
         "accepted_entries": len(st.accepted_entries),
@@ -271,81 +310,59 @@ async def set_tick(tick: int):
     return {"current_tick": st.current_tick, "epoch_status": st.epochs[st.active_epoch_id].status}
 
 
-@router.post("/execute")
-async def execute_in_epoch(req: EpochTransitionRequest):
+async def _verify_standard_approvals(
+    req_telemetry: PostureEvaluationRequest,
+    env: AuthorizationEnvelopeModel,
+    approvals: List[SignedApprovalModel],
+    allow_recovery_role: bool = False,
+) -> Tuple[Optional[str], int]:
     st = get_epoch_store()
     gov = get_governance_state()
-    st.sync_expiry()
-    gov.active_epoch = st.active_epoch_id
-    gov.current_tick = st.current_tick
-
-    env = req.envelope
-    env_dig = compute_envelope_digest(env)
     pol_dig = gov.policy_digest()
-
-    def reject(reason: str):
-        ev = st.record_rejection(env_dig, env.operation, pol_dig, reason)
-        return {
-            "accepted": False,
-            "active_epoch_id": st.active_epoch_id,
-            "rejection_reason": reason,
-            "rejection_evidence_digest": ev["evidence_digest"],
-            "accepted_entries": len(st.accepted_entries),
-        }
-
-    if env_dig in st.rejected_digests:
-        return reject("Previously rejected approval digest tombstoned")
-
-    ep = st.epochs.get(st.active_epoch_id)
-    if not ep or ep.status != "ACTIVE" or st.active_epoch_id in st.revoked_epochs:
-        return reject("Active epoch is expired or revoked")
-
-    if req.approval_claimed_epochs:
-        if len(req.approval_claimed_epochs) != len(req.approvals) or any(
-            ce != st.active_epoch_id for ce in req.approval_claimed_epochs
-        ):
-            return reject("Cross-epoch approval pooling rejected")
-
-    for app in req.approvals:
-        if app.key_id in st.revoked_keys:
-            return reject(f"Permanently revoked key {app.key_id} rejected")
+    env_dig = compute_envelope_digest(env)
 
     if env.key_epoch != st.active_epoch_id:
-        return reject(f"Envelope epoch {env.key_epoch} != active epoch {st.active_epoch_id}")
+        return f"Envelope epoch {env.key_epoch} != active epoch {st.active_epoch_id}", 0
     if env.policy_digest.lower() != pol_dig.lower() or env.policy_version != gov.policy_version:
-        return reject("Policy digest mismatch")
+        return "Policy digest mismatch", 0
     if env.runtime_network_id != gov.runtime_network_id:
-        return reject("Network mismatch")
+        return "Network mismatch", 0
     if env.expiry_tick < st.current_tick:
-        return reject("Envelope expired")
+        return "Envelope expired", 0
+    if gov.require_pq:
+        return "UNSUPPORTED_CAPABILITY: PQ backend unavailable", 0
+    if gov.require_verified_zk_proof:
+        return "UNSUPPORTED_CAPABILITY: Verified ZK SNARK backend unavailable", 0
 
     nonce_key = (env.runtime_network_id, env.key_epoch, env.principal_id, env.replay_nonce)
-    if nonce_key in gov.seen_nonces:
-        return reject("Replayed nonce")
+    if nonce_key in gov.seen_nonces or nonce_key in st.consumed_nonces:
+        return "Replayed nonce", 0
 
-    posture = await evaluate_posture(req.telemetry)
+    posture = await evaluate_posture(req_telemetry)
     if posture.risk_score > gov.max_allowable_posture_score or posture.temporal_coherence_index < gov.min_temporal_coherence:
-        return reject("Authoritative telemetry posture/coherence check failed")
-    if not req.zk_state_consistent or req.zk_recursion_root == "0x" + "0" * 64:
-        return reject("ZK state inconsistent")
+        return "Authoritative telemetry posture/coherence check failed", 0
 
     msg = compute_envelope_bytes(env)
     distinct: Set[str] = set()
     op_ok = False
     sys_ok = False
-    for app in req.approvals:
-        if app.bound_envelope_digest.lower() != env_dig.lower():
+    for app in approvals:
+        if app.bound_envelope_digest.lower() != env_dig.lower() or app.key_id in st.revoked_keys:
             continue
         k = gov.keys.get(app.key_id)
-        if not k or k.revoked or k.key_id in st.revoked_keys:
+        if not k or k.revoked or k.signer_id != app.signer_id or k.allowed_network_id != env.runtime_network_id:
             continue
-        if k.signer_id != app.signer_id or k.allowed_network_id != env.runtime_network_id:
+        if not allow_recovery_role and k.role == KeyRoleEnum.RECOVERY_AUTHORITY:
+            continue
+        if env.key_epoch < k.valid_from_epoch or (k.valid_until_epoch != 0 and env.key_epoch > k.valid_until_epoch):
+            continue
+        if k.allowed_operations and env.operation not in k.allowed_operations:
             continue
         if k.algorithm != app.algorithm:
             continue
         verified, cap_ok, _ = verify_signature_backend(k.algorithm, k.public_key_hex, msg, app.signature_hex)
         if not cap_ok:
-            return reject("UNSUPPORTED_CAPABILITY")
+            return "UNSUPPORTED_CAPABILITY", 0
         if not verified:
             continue
         distinct.add(k.signer_id)
@@ -355,9 +372,63 @@ async def execute_in_epoch(req: EpochTransitionRequest):
             sys_ok = True
 
     if len(distinct) < gov.min_quorum_threshold or (gov.require_operator_signature and not op_ok) or (gov.require_system_signature and not sys_ok):
-        return reject("Insufficient verified distinct signers or missing role")
+        return "Insufficient verified distinct signers or missing role", len(distinct)
+    return None, len(distinct)
 
-    gov.seen_nonces.add(nonce_key)
+
+@router.post("/execute")
+async def execute_in_epoch(req: EpochTransitionRequest):
+    st = get_epoch_store()
+    gov = get_governance_state()
+    gov.bootstrap_sealed = True
+    st.sync_expiry()
+    gov.active_epoch = st.active_epoch_id
+    gov.current_tick = st.current_tick
+
+    env = req.envelope
+    env_dig = compute_envelope_digest(env)
+    pol_dig = gov.policy_digest()
+
+    def reject(reason: str, tombstone: bool = False, wal_err: bool = False):
+        ev = st.record_rejection(env_dig, env.operation, pol_dig, reason, tombstone)
+        return {
+            "accepted": False,
+            "durable_write_failed": wal_err,
+            "active_epoch_id": st.active_epoch_id,
+            "rejection_reason": reason,
+            "rejection_evidence_digest": ev["evidence_digest"],
+            "accepted_entries": len(st.accepted_entries),
+        }
+
+    if env_dig in st.rejected_digests:
+        return reject("Tombstoned revoked-authority approval cannot be resurrected")
+
+    expected_bound = canonical_transition_payload_digest(
+        env.operation, req.transition_context, req.base_payload_digest, 0, st.active_epoch_id
+    )
+    if env.payload_digest.lower() != expected_bound.lower():
+        return reject("Unbound transition_context/payload: envelope payload_digest mismatch")
+
+    auth_signed = _has_authentic_sig_ignoring_revocation(env, req.approvals)
+    ep = st.epochs.get(st.active_epoch_id)
+    if not ep or ep.status != "ACTIVE" or st.active_epoch_id in st.revoked_epochs:
+        return reject("Active epoch is expired or revoked", tombstone=auth_signed)
+
+    if req.approval_claimed_epochs:
+        if len(req.approval_claimed_epochs) != len(req.approvals) or any(
+            ce != st.active_epoch_id for ce in req.approval_claimed_epochs
+        ):
+            return reject("Cross-epoch approval pooling rejected", tombstone=auth_signed)
+
+    for app in req.approvals:
+        if app.key_id in st.revoked_keys:
+            return reject(f"Permanently revoked key {app.key_id} rejected", tombstone=auth_signed)
+
+    err_reason, signer_count = await _verify_standard_approvals(req.telemetry, env, req.approvals)
+    if err_reason:
+        return reject(err_reason, tombstone=False)
+
+    nonce_key = (env.runtime_network_id, env.key_epoch, env.principal_id, env.replay_nonce)
     parent = st.accepted_entries[-1]["entry_id"] if st.accepted_entries else "0x" + ("0" * 64)
     entry = {
         "parent_entry_id": parent,
@@ -367,12 +438,24 @@ async def execute_in_epoch(req: EpochTransitionRequest):
         "policy_digest": pol_dig,
         "envelope_digest": env_dig,
         "transition_context": req.transition_context,
-        "distinct_verified_signers": len(distinct),
+        "distinct_verified_signers": signer_count,
         "qualified_authorization": True,
     }
     entry["entry_id"] = "alcoa-" + _sha256_prefixed(json.dumps(entry, sort_keys=True, separators=(",", ":")))[:34]
+
+    wal_res = st._stage_wal_append(
+        "AUTHORIZED_TRANSITION",
+        env_dig,
+        {"entry": entry, "tick": st.current_tick, "replay_key": list(nonce_key)},
+    )
+    if wal_res is None:
+        return reject("Durable WAL append failed; aborted atomically without consuming nonce", wal_err=True)
+
+    st.last_seq, st.last_wal_digest = wal_res
+    st.applied_events.add(env_dig)
+    gov.seen_nonces.add(nonce_key)
+    st.consumed_nonces.add(nonce_key)
     st.accepted_entries.append(entry)
-    st._append_wal("AUTHORIZED_TRANSITION", env_dig, {"entry": entry, "tick": st.current_tick})
 
     return {
         "accepted": True,
@@ -384,48 +467,102 @@ async def execute_in_epoch(req: EpochTransitionRequest):
 
 @router.post("/renew")
 async def renew_epoch(req: EpochTransitionRequest):
-    if req.envelope.operation != "RENEW_AUTHORIZATION_EPOCH":
-        st = get_epoch_store()
-        ev = st.record_rejection(
-            compute_envelope_digest(req.envelope), req.envelope.operation, get_governance_state().policy_digest(),
-            "Renewal requires operation RENEW_AUTHORIZATION_EPOCH",
-        )
-        return {"accepted": False, "rejection_reason": "Wrong operation for renewal", "rejection_evidence_digest": ev["evidence_digest"]}
-
-    req_mod = req.model_copy(update={"transition_context": "governed-epoch-renewal"})
-    res = await execute_in_epoch(req_mod)
-    if not res["accepted"]:
-        return res
-
     st = get_epoch_store()
+    gov = get_governance_state()
+    gov.bootstrap_sealed = True
+    st.sync_expiry()
+    env = req.envelope
+    env_dig = compute_envelope_digest(env)
+    pol_dig = gov.policy_digest()
+
+    def reject(reason: str, wal_err: bool = False):
+        ev = st.record_rejection(env_dig, env.operation, pol_dig, reason, False)
+        return {
+            "accepted": False,
+            "durable_write_failed": wal_err,
+            "active_epoch_id": st.active_epoch_id,
+            "rejection_reason": reason,
+            "rejection_evidence_digest": ev["evidence_digest"],
+        }
+
+    if env.operation != "RENEW_AUTHORIZATION_EPOCH":
+        return reject("Renewal requires operation RENEW_AUTHORIZATION_EPOCH")
+    if req.new_epoch_duration_ticks < gov.min_epoch_duration_ticks or req.new_epoch_duration_ticks > gov.max_epoch_duration_ticks:
+        return reject("Renewal duration outside policy bounds")
+
     old_id = st.active_epoch_id
     new_id = st.highest_epoch_id + 1
-    st.epochs[old_id].status = "RENEWED"
+    expected_bound = canonical_transition_payload_digest(
+        "RENEW_AUTHORIZATION_EPOCH", "governed-epoch-renewal", req.base_payload_digest, req.new_epoch_duration_ticks, new_id
+    )
+    if env.payload_digest.lower() != expected_bound.lower():
+        return reject("Renewal envelope payload_digest does not bind duration and target epoch")
+
+    ep = st.epochs.get(old_id)
+    if not ep or ep.status != "ACTIVE" or old_id in st.revoked_epochs:
+        return reject("Active epoch is expired or revoked")
+
+    err_reason, signer_count = await _verify_standard_approvals(req.telemetry, env, req.approvals)
+    if err_reason:
+        return reject(err_reason)
+
+    nonce_key = (env.runtime_network_id, env.key_epoch, env.principal_id, env.replay_nonce)
+    parent = st.accepted_entries[-1]["entry_id"] if st.accepted_entries else "0x" + ("0" * 64)
+    entry = {
+        "parent_entry_id": parent,
+        "epoch_id": old_id,
+        "epoch_hash": ep.epoch_hash,
+        "policy_version": env.policy_version,
+        "policy_digest": pol_dig,
+        "envelope_digest": env_dig,
+        "transition_context": "governed-epoch-renewal",
+        "distinct_verified_signers": signer_count,
+        "qualified_authorization": True,
+    }
+    entry["entry_id"] = "alcoa-" + _sha256_prefixed(json.dumps(entry, sort_keys=True, separators=(",", ":")))[:34]
+
     new_ep = EpochRecord(
         epoch_id=new_id,
         parent_epoch_id=old_id,
-        epoch_hash=_sha256_prefixed(f"AILEE_EPOCH_{new_id}|{res['entry']['entry_id']}"),
-        policy_version=req.envelope.policy_version,
-        policy_digest=req.envelope.policy_digest,
+        epoch_hash=_sha256_prefixed(f"AILEE_EPOCH_{new_id}|{entry['entry_id']}"),
+        policy_version=env.policy_version,
+        policy_digest=pol_dig,
         transition_context="governed-epoch-renewal",
         activated_tick=st.current_tick,
         expires_tick=st.current_tick + req.new_epoch_duration_ticks,
         status="ACTIVE",
     )
+
+    wal_res = st._stage_wal_append(
+        "EPOCH_RENEW",
+        env_dig,
+        {
+            "entry": entry,
+            "old_epoch_id": old_id,
+            "new_epoch_id": new_id,
+            "expires_tick": new_ep.expires_tick,
+            "replay_key": list(nonce_key),
+        },
+    )
+    if wal_res is None:
+        return reject("Durable WAL append failed during renewal", wal_err=True)
+
+    st.last_seq, st.last_wal_digest = wal_res
+    st.applied_events.add(env_dig)
+    gov.seen_nonces.add(nonce_key)
+    st.consumed_nonces.add(nonce_key)
+    st.accepted_entries.append(entry)
+    st.epochs[old_id].status = "RENEWED"
     st.epochs[new_id] = new_ep
     st.active_epoch_id = new_id
     st.highest_epoch_id = new_id
-    get_governance_state().active_epoch = new_id
-    st._append_wal(
-        "EPOCH_RENEW",
-        res["entry"]["entry_id"] + ":renew",
-        {"old_epoch_id": old_id, "new_epoch_id": new_id, "expires_tick": new_ep.expires_tick},
-    )
+    gov.active_epoch = new_id
+
     return {
         "accepted": True,
         "old_epoch_id": old_id,
         "active_epoch_id": new_id,
-        "entry": res["entry"],
+        "entry": entry,
         "state_root": st.state_root(),
     }
 
@@ -434,6 +571,35 @@ async def renew_epoch(req: EpochTransitionRequest):
 async def revoke_authority(req: RevokeAuthorityRequest):
     st = get_epoch_store()
     gov = get_governance_state()
+    gov.bootstrap_sealed = True
+    st.sync_expiry()
+    env = req.envelope
+    env_dig = compute_envelope_digest(env)
+
+    if env.operation != "REVOKE_AUTHORITY":
+        raise HTTPException(status_code=422, detail="Revocation requires operation REVOKE_AUTHORITY")
+    expected_dig = canonical_revocation_payload_digest(req.epoch_id, req.key_id, req.reason)
+    if env.payload_digest.lower() != expected_dig.lower():
+        raise HTTPException(status_code=403, detail="Revocation envelope payload_digest mismatch")
+
+    err_reason, _ = await _verify_standard_approvals(req.telemetry, env, req.approvals, allow_recovery_role=False)
+    if err_reason:
+        st.record_rejection(env_dig, env.operation, gov.policy_digest(), err_reason, False)
+        raise HTTPException(status_code=403, detail=err_reason)
+
+    nonce_key = (env.runtime_network_id, env.key_epoch, env.principal_id, env.replay_nonce)
+    wal_res = st._stage_wal_append(
+        "AUTHORITY_REVOKE",
+        env_dig,
+        {"epoch_id": req.epoch_id, "key_id": req.key_id, "reason": req.reason, "replay_key": list(nonce_key)},
+    )
+    if wal_res is None:
+        raise HTTPException(status_code=500, detail="Durable WAL write failed")
+
+    st.last_seq, st.last_wal_digest = wal_res
+    st.applied_events.add(env_dig)
+    gov.seen_nonces.add(nonce_key)
+    st.consumed_nonces.add(nonce_key)
     if req.key_id:
         st.revoked_keys.add(req.key_id)
         if req.key_id in gov.keys:
@@ -443,11 +609,7 @@ async def revoke_authority(req: RevokeAuthorityRequest):
         st.epochs[req.epoch_id].status = "REVOKED"
         st.epochs[req.epoch_id].revoked_tick = st.current_tick
         st.epochs[req.epoch_id].status_reason = req.reason
-    st._append_wal(
-        "AUTHORITY_REVOKE",
-        _sha256_prefixed(f"REVOKE|{req.epoch_id}|{req.key_id}|{st.current_tick}"),
-        {"epoch_id": req.epoch_id, "key_id": req.key_id, "reason": req.reason},
-    )
+
     return {"revoked": True, "revoked_keys": sorted(st.revoked_keys), "revoked_epochs": sorted(st.revoked_epochs)}
 
 
@@ -455,14 +617,17 @@ async def revoke_authority(req: RevokeAuthorityRequest):
 async def recover_governed(req: GovernedRecoveryRequest):
     st = get_epoch_store()
     gov = get_governance_state()
+    gov.bootstrap_sealed = True
+    st.sync_expiry()
     env = req.envelope
     env_dig = compute_envelope_digest(env)
     pol_dig = gov.policy_digest()
 
-    def reject(reason: str):
-        ev = st.record_rejection(env_dig, env.operation, pol_dig, reason)
+    def reject(reason: str, tombstone: bool = False, wal_err: bool = False):
+        ev = st.record_rejection(env_dig, env.operation, pol_dig, reason, tombstone)
         return {
             "accepted": False,
+            "durable_write_failed": wal_err,
             "local_recovery_valid": False,
             "bitcoin_consensus_restored": False,
             "rejection_reason": reason,
@@ -472,21 +637,51 @@ async def recover_governed(req: GovernedRecoveryRequest):
     if env.operation != "GOVERNED_EPOCH_RECOVERY":
         return reject("Recovery requires operation GOVERNED_EPOCH_RECOVERY")
     if env_dig in st.rejected_digests:
-        return reject("Tombstoned recovery envelope rejected")
+        return reject("Tombstoned revoked recovery approval cannot be resurrected")
+    if (
+        req.recovered_epoch_duration_ticks < gov.min_epoch_duration_ticks
+        or req.recovered_epoch_duration_ticks > gov.max_epoch_duration_ticks
+    ):
+        return reject("Recovered duration outside policy bounds")
+
+    old_id = st.active_epoch_id
+    new_id = st.highest_epoch_id + 1
+    expected_bound = canonical_transition_payload_digest(
+        "GOVERNED_EPOCH_RECOVERY",
+        "governed-recovery-local-only",
+        req.base_payload_digest,
+        req.recovered_epoch_duration_ticks,
+        new_id,
+    )
+    if env.payload_digest.lower() != expected_bound.lower():
+        return reject("Recovery envelope payload_digest does not bind recovered duration and target epoch")
+
     if env.key_epoch != st.active_epoch_id or env.policy_digest.lower() != pol_dig.lower() or env.expiry_tick < st.current_tick:
         return reject("Recovery context/epoch/policy/expiry invalid")
+    nonce_key = (env.runtime_network_id, env.key_epoch, env.principal_id, env.replay_nonce)
+    if nonce_key in gov.seen_nonces or nonce_key in st.consumed_nonces:
+        return reject("Replayed recovery nonce")
+
+    if gov.require_pq or gov.require_verified_zk_proof:
+        return reject("UNSUPPORTED_CAPABILITY: Required PQ or ZK backend unavailable")
 
     posture = await evaluate_posture(req.telemetry)
-    if posture.risk_score > gov.max_allowable_posture_score or not req.zk_state_consistent:
-        return reject("Recovery telemetry or ZK guard failed")
+    if posture.risk_score > gov.max_allowable_posture_score or posture.temporal_coherence_index < gov.min_temporal_coherence:
+        return reject("Recovery telemetry guard failed")
 
     msg = compute_envelope_bytes(env)
     verified_rec: Set[str] = set()
+    used_revoked_rec = False
     for app in req.recovery_approvals:
-        if app.bound_envelope_digest.lower() != env_dig.lower() or app.key_id in st.revoked_keys:
+        if app.bound_envelope_digest.lower() != env_dig.lower():
             continue
         k = gov.keys.get(app.key_id)
-        if not k or k.revoked or k.role != KeyRoleEnum.RECOVERY_AUTHORITY or k.signer_id != app.signer_id:
+        if not k or k.role != KeyRoleEnum.RECOVERY_AUTHORITY or k.signer_id != app.signer_id:
+            continue
+        if app.key_id in st.revoked_keys or k.revoked:
+            ok_rev, _, _ = verify_signature_backend(k.algorithm, k.public_key_hex, msg, app.signature_hex)
+            if ok_rev:
+                used_revoked_rec = True
             continue
         ok, cap_ok, _ = verify_signature_backend(k.algorithm, k.public_key_hex, msg, app.signature_hex)
         if not cap_ok:
@@ -494,14 +689,14 @@ async def recover_governed(req: GovernedRecoveryRequest):
         if ok:
             verified_rec.add(k.signer_id)
 
-    if len(verified_rec) < req.min_recovery_quorum:
-        return reject("Insufficient RECOVERY_AUTHORITY signatures")
+    # Always uses policy-defined gov.min_recovery_quorum (never caller override!)
+    if len(verified_rec) < gov.min_recovery_quorum:
+        return reject(
+            f"Insufficient RECOVERY_AUTHORITY signatures ({len(verified_rec)}/{gov.min_recovery_quorum})",
+            tombstone=used_revoked_rec,
+        )
 
-    old_id = st.active_epoch_id
-    new_id = st.highest_epoch_id + 1
-    if st.epochs[old_id].status != "REVOKED":
-        st.epochs[old_id].status = "RECOVERED_LOCAL_ONLY"
-    st.epochs[new_id] = EpochRecord(
+    rec_epoch = EpochRecord(
         epoch_id=new_id,
         parent_epoch_id=old_id,
         epoch_hash=_sha256_prefixed(f"AILEE_RECOVERED_{new_id}|{env_dig}"),
@@ -512,14 +707,11 @@ async def recover_governed(req: GovernedRecoveryRequest):
         expires_tick=st.current_tick + req.recovered_epoch_duration_ticks,
         status="ACTIVE",
     )
-    st.active_epoch_id = new_id
-    st.highest_epoch_id = new_id
-    gov.active_epoch = new_id
     parent = st.accepted_entries[-1]["entry_id"] if st.accepted_entries else "0x" + ("0" * 64)
     entry = {
         "parent_entry_id": parent,
         "epoch_id": new_id,
-        "epoch_hash": st.epochs[new_id].epoch_hash,
+        "epoch_hash": rec_epoch.epoch_hash,
         "policy_version": env.policy_version,
         "policy_digest": pol_dig,
         "envelope_digest": env_dig,
@@ -528,8 +720,26 @@ async def recover_governed(req: GovernedRecoveryRequest):
         "qualified_authorization": True,
     }
     entry["entry_id"] = "alcoa-" + _sha256_prefixed(json.dumps(entry, sort_keys=True, separators=(",", ":")))[:34]
+
+    wal_res = st._stage_wal_append(
+        "GOVERNED_RECOVERY",
+        env_dig,
+        {"entry": entry, "old_epoch_id": old_id, "new_epoch_id": new_id, "replay_key": list(nonce_key)},
+    )
+    if wal_res is None:
+        return reject("Durable WAL append failed during recovery", wal_err=True)
+
+    st.last_seq, st.last_wal_digest = wal_res
+    st.applied_events.add(env_dig)
+    gov.seen_nonces.add(nonce_key)
+    st.consumed_nonces.add(nonce_key)
+    if st.epochs[old_id].status != "REVOKED":
+        st.epochs[old_id].status = "RECOVERED_LOCAL_ONLY"
+    st.epochs[new_id] = rec_epoch
+    st.active_epoch_id = new_id
+    st.highest_epoch_id = new_id
+    gov.active_epoch = new_id
     st.accepted_entries.append(entry)
-    st._append_wal("GOVERNED_RECOVERY", env_dig, {"entry": entry, "old_epoch_id": old_id, "new_epoch_id": new_id})
 
     return {
         "accepted": True,

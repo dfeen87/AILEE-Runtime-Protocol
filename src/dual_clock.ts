@@ -29,6 +29,13 @@ export interface ExternalSettlementBlock {
   connected: boolean;
 }
 
+export interface AnchorSettlementProof {
+  anchorTxid: string;
+  commitmentHash: string;
+  blockHash: string;
+  inclusionVerified: boolean;
+}
+
 export interface DualClockCheckpointMirror {
   checkpointId: string;
   fastTickIndex: number;
@@ -37,6 +44,9 @@ export interface DualClockCheckpointMirror {
   localAnchorCommitment: string;
   state: DualClockCheckpointState;
   onChainSettled: boolean;
+  anchorInclusionVerified: boolean;
+  settlementTxid: string;
+  settlementBlockHash: string;
   observedHeight: number;
   observedBlockHash: string;
   observedConfirmations: number;
@@ -88,6 +98,9 @@ export class DualClockCheckpointCoordinator {
       localAnchorCommitment,
       state: DualClockCheckpointState.LOCALLY_COMMITTED,
       onChainSettled: false,
+      anchorInclusionVerified: false,
+      settlementTxid: "",
+      settlementBlockHash: "",
       observedHeight: 0,
       observedBlockHash: "",
       observedConfirmations: 0,
@@ -95,6 +108,53 @@ export class DualClockCheckpointCoordinator {
     };
     this.checkpoints.set(checkpointId, cp);
     return { ...cp };
+  }
+
+  public confirmAnchorSettlement(checkpointId: string, proof: AnchorSettlementProof): boolean {
+    const cp = this.checkpoints.get(checkpointId);
+    if (!cp || this.quarantined || !proof.inclusionVerified) {
+      return false;
+    }
+    if (
+      cp.state !== DualClockCheckpointState.LOCALLY_COMMITTED &&
+      cp.state !== DualClockCheckpointState.EXTERNALLY_OBSERVED &&
+      cp.state !== DualClockCheckpointState.CONFIRMATION_QUALIFIED
+    ) {
+      return false;
+    }
+    if (!isValidHex64(proof.anchorTxid) || !isValidHex64(proof.commitmentHash) || !isValidHex64(proof.blockHash)) {
+      return false;
+    }
+    const normComm = proof.commitmentHash.replace(/^0x/i, "").toLowerCase();
+    const localComm = cp.localAnchorCommitment.replace(/^0x/i, "").toLowerCase();
+    if (!localComm || normComm !== localComm) {
+      return false;
+    }
+    const normBlock = proof.blockHash.replace(/^0x/i, "").toLowerCase();
+    let matched: ExternalSettlementBlock | undefined;
+    for (const blk of this.activeChain.values()) {
+      if (blk.connected && blk.blockHash === normBlock) {
+        matched = blk;
+        break;
+      }
+    }
+    if (!matched) {
+      return false;
+    }
+    cp.observedHeight = matched.height;
+    cp.observedBlockHash = matched.blockHash;
+    cp.observedConfirmations = Math.max(1, this.tipHeight - matched.height + 1);
+    cp.anchorInclusionVerified = true;
+    cp.settlementTxid = proof.anchorTxid.replace(/^0x/i, "").toLowerCase();
+    cp.settlementBlockHash = matched.blockHash;
+    if (cp.observedConfirmations >= cp.requiredConfirmations) {
+      cp.state = DualClockCheckpointState.CONFIRMATION_QUALIFIED;
+      cp.onChainSettled = true;
+    } else {
+      cp.state = DualClockCheckpointState.EXTERNALLY_OBSERVED;
+      cp.onChainSettled = false;
+    }
+    return true;
   }
 
   public reconcileExternalBranch(branch: ExternalSettlementBlock[]): string[] {
@@ -150,27 +210,29 @@ export class DualClockCheckpointCoordinator {
         if (!blk || blk.blockHash !== cp.observedBlockHash) {
           cp.state = DualClockCheckpointState.ORPHANED;
           cp.onChainSettled = false;
+          cp.anchorInclusionVerified = false;
+          cp.settlementTxid = "";
+          cp.settlementBlockHash = "";
           cp.observedConfirmations = 0;
           orphaned.push(cp.checkpointId);
         } else {
           cp.observedConfirmations = this.tipHeight - cp.observedHeight + 1;
-          if (cp.observedConfirmations >= cp.requiredConfirmations) {
-            cp.state = DualClockCheckpointState.CONFIRMATION_QUALIFIED;
-            cp.onChainSettled = true;
-          } else {
-            cp.state = DualClockCheckpointState.EXTERNALLY_OBSERVED;
-            cp.onChainSettled = false;
-          }
+          const settled =
+            cp.anchorInclusionVerified &&
+            !!cp.settlementTxid &&
+            cp.settlementBlockHash === cp.observedBlockHash &&
+            cp.observedConfirmations >= cp.requiredConfirmations;
+          cp.state = settled
+            ? DualClockCheckpointState.CONFIRMATION_QUALIFIED
+            : DualClockCheckpointState.EXTERNALLY_OBSERVED;
+          cp.onChainSettled = settled;
         }
       } else if (cp.state === DualClockCheckpointState.LOCALLY_COMMITTED && !this.quarantined) {
         cp.observedHeight = newTip.height;
         cp.observedBlockHash = newTip.blockHash.toLowerCase();
         cp.observedConfirmations = 1;
-        cp.state =
-          1 >= cp.requiredConfirmations
-            ? DualClockCheckpointState.CONFIRMATION_QUALIFIED
-            : DualClockCheckpointState.EXTERNALLY_OBSERVED;
-        cp.onChainSettled = 1 >= cp.requiredConfirmations;
+        cp.state = DualClockCheckpointState.EXTERNALLY_OBSERVED;
+        cp.onChainSettled = false;
       }
     }
     return orphaned;
@@ -183,6 +245,9 @@ export class DualClockCheckpointCoordinator {
     }
     cp.state = DualClockCheckpointState.LOCALLY_COMMITTED;
     cp.onChainSettled = false;
+    cp.anchorInclusionVerified = false;
+    cp.settlementTxid = "";
+    cp.settlementBlockHash = "";
     cp.observedHeight = 0;
     cp.observedBlockHash = "";
     cp.observedConfirmations = 0;

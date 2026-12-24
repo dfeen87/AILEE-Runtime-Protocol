@@ -182,7 +182,8 @@ def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
         assert cp0["state"] == "EXTERNALLY_OBSERVED"
         assert cp0["on_chain_settled"] is False
 
-        # Step 2: Mine 2 more blocks -> height 6 -> cp0 has 3 confs -> CONFIRMATION_QUALIFIED
+        # Step 2: Mine 2 empty blocks -> height 6 -> cp0 has 3 header confirmations,
+        # YET empty regtest blocks contain NO anchor settlement proof -> MUST stay EXTERNALLY_OBSERVED (on_chain_settled=False)
         _btc_cli(datadir, rpc_port, "-rpcwallet=miner", "generatetoaddress", "2", addr)
         res2 = _run_cli([
             "--mode", "REGTEST_OBSERVATION",
@@ -195,8 +196,10 @@ def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
         assert res2.returncode == 0, res2.stderr
         d2 = json.loads(res2.stdout)
         assert d2["external_height"] == 6
-        assert d2["checkpoints"][0]["state"] == "CONFIRMATION_QUALIFIED"
-        assert d2["checkpoints"][0]["on_chain_settled"] is True
+        assert d2["checkpoints"][0]["observed_confirmations"] >= 3
+        assert d2["checkpoints"][0]["state"] == "EXTERNALLY_OBSERVED"
+        assert d2["checkpoints"][0]["anchor_inclusion_verified"] is False
+        assert d2["checkpoints"][0]["on_chain_settled"] is False
 
         # Step 3: Node unavailable -> fast clock continues, local commitments remain non-settled
         stop_bitcoind(bitcoind_proc)

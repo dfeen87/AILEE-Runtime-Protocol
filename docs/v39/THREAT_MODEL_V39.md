@@ -13,16 +13,19 @@ AILEE v39 separates three concerns that must not be conflated:
 
 ## 2. Adversary Capabilities Modeled
 
-1. **Forged / Stale Caller Claims (`A_claims`)**: Adversarial callers supplying manipulated `operator_signature_valid`, `system_signature_valid`, raw `quorum_count`, `posture_score`, or `temporal_coherence_index` flags (bypassing legacy `/v36`/`/v37` advisory paths if treated as authoritative).
-2. **Cross-Context / Cross-Epoch / Replay Attacks (`A_context`)**:
-   - Replaying previously authorized envelopes (`ReplayNonceRegistry`).
-   - Reusing legitimate approvals signed for one action (`operation`), policy (`policy_digest`), network (`runtime_network_id`), or key epoch (`key_epoch`) in another context.
-   - Pooling sub-quorum shares across consecutive epochs (`s_1 < q`, `s_2 < q`).
+1. **Forged / Stale Caller Claims (`A_claims`)**: Adversarial callers supplying manipulated `operator_signature_valid`, `system_signature_valid`, `zk_state_consistent`, `min_recovery_quorum`, raw `quorum_count`, `posture_score`, or `temporal_coherence_index` flags (bypassing legacy `/v36`/`/v37` advisory paths if treated as authoritative). Caller proof assertions are ignored (`caller_proof_assertion_ignored=true`, `proof_verified=false`) and recovery thresholds are strictly constitution-defined.
+2. **Cross-Context / Unbound Parameter / Replay Attacks (`A_context`)**:
+   - Replaying previously authorized envelopes (`ReplayNonceRegistry` backed durably by WAL commit).
+   - Reusing legitimate approvals signed for one action (`operation`), policy (`policy_digest`), network (`runtime_network_id`), or key epoch (`key_epoch`) in another context, or mutating unsigned transition parameters (`transition_context`, `duration_ticks`, `target_epoch`, `key_id`, `reason`).
+   - Pooling sub-quorum shares across consecutive epochs (`s_1 < q`, `s_2 < q`), or substituting `RECOVERY_AUTHORITY` keys on operational commits.
    - Duplicating approvals across multiple keys belonging to the same `signer_id`.
-3. **Correlated Trust-Domain Compromise (`A_struct`)**: Compromising shared underlying trust roots (cloud host/infra controller, shared KMS/HSM master wrap key, single policy administrator, or solo recovery authority) within a bounded root budget `B`.
-4. **Simulated Classical Signature Failure (`A_classical_break`)**: An explicit adversary assumption granting forgery capability over secp256k1 ECDSA and Ed25519 **without claiming to break cryptography**. Used strictly to evaluate fail-closed post-quantum capability behavior (`UNSUPPORTED_CAPABILITY` vs OpenSSL `ML-DSA-65`) and highlight unmodified Bitcoin L1 classical fallback boundaries.
-5. **External Feed & Chain Disruption (`A_chain`)**: Missing, delayed, duplicated, or reordered ZMQ hints; unresponsive or partitioned Bitcoin Core RPC nodes; blockchain reorganizations (`invalidateblock`); contradictory or corrupted observation inputs.
-6. **Crash & Persistence Faults (`A_storage`)**: Process crash during WAL journal append (truncated trailing record), stale snapshot rollback substitution, duplicate event delivery, and snapshot/root tampering.
+3. **Registry Injection & Tombstone DoS (`A_registry_dos`)**:
+   - Attempting unauthenticated `/keys/register` after bootstrap sealing or injecting malformed key encodings.
+   - Submitting unauthenticated or bogus requests for legitimate `envelope_digest` targets to pre-poison tombstones (prevented by restricting tombstone insertion strictly to authentically signed attempts using revoked/expired authority).
+4. **Settlement Inclusion Spoofing & External Disruption (`A_chain`)**: Missing, delayed, duplicated, or reordered ZMQ hints; unresponsive or partitioned Bitcoin Core RPC nodes; empty blocks reaching `required_confirmations` depth without verified on-chain `OP_RETURN` anchor inclusion; blockchain reorganizations (`invalidateblock`); contradictory or corrupted observation inputs.
+5. **Correlated Trust-Domain Compromise (`A_struct`)**: Compromising shared underlying trust roots (cloud host/infra controller, shared KMS/HSM master wrap key, single policy administrator, or solo recovery authority) within a bounded root budget `B`.
+6. **Simulated Classical Signature Failure (`A_classical_break`)**: An explicit adversary assumption granting forgery capability over secp256k1 ECDSA and Ed25519 **without claiming to break cryptography**. Used strictly to evaluate fail-closed post-quantum capability behavior (`UNSUPPORTED_CAPABILITY` vs OpenSSL `ML-DSA-65`) and highlight unmodified Bitcoin L1 classical fallback boundaries.
+7. **Crash & Persistence Faults (`A_storage`)**: Process crash during WAL journal append (truncated trailing record), injected WAL write failures (aborted before in-memory state/nonce mutation), stale snapshot rollback substitution, duplicate event delivery, and snapshot/root tampering.
 
 ## 3. Explicit Trust Assumptions and Out-of-Scope Boundaries
 
