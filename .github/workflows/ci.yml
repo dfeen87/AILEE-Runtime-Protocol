@@ -91,13 +91,23 @@ jobs:
           command -v bitcoind
           command -v bitcoin-cli
           pytest tests/test_regtest_dual_clock.py --junitxml=regtest-qualification.xml
+          version_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$version_dir"' EXIT
+          core_version="$(bitcoind -datadir="$version_dir" --version)"
+          core_version="${core_version%%$'\n'*}"
+          python3 scripts/observatory_qualification.py regtest-context \
+            --report regtest-qualification.xml --source-commit "$(git rev-parse HEAD)" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --version "$core_version" --out regtest-qualification-context.json
 
       - name: Upload isolated regtest test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bitcoin-regtest-qualification
-          path: regtest-qualification.xml
+          name: bitcoin-regtest-qualification-attempt-${{ github.run_attempt }}
+          path: |
+            regtest-qualification.xml
+            regtest-qualification-context.json
           if-no-files-found: warn
 
       - name: Mempool integration test
@@ -216,7 +226,7 @@ jobs:
       - name: Heartbeat Gate & Mutation Tests
         run: |
           python -m pip install -e '.[dev]'
-          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py tests/test_observatory_publication.py
+          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py tests/test_observatory_publication.py tests/test_observatory_qualification.py
 
       - name: Build and independently verify read-only Network Observatory bundle
         shell: bash
@@ -251,14 +261,14 @@ jobs:
       - name: Upload Governed Execution Graph
         uses: actions/upload-artifact@v4
         with:
-          name: governed-execution-graph
+          name: governed-execution-graph-attempt-${{ github.run_attempt }}
           path: governed-graph.json
           if-no-files-found: error
 
       - name: Upload Network Observatory Evidence
         uses: actions/upload-artifact@v4
         with:
-          name: network-observatory
+          name: network-observatory-attempt-${{ github.run_attempt }}
           path: |
             observatory.json
             web/observatory/
@@ -267,7 +277,7 @@ jobs:
       - name: Upload Heartbeat Log
         uses: actions/upload-artifact@v4
         with:
-          name: heartbeat-log
+          name: heartbeat-log-attempt-${{ github.run_attempt }}
           path: |
             heartbeat_log.txt
             heartbeat_verification.json
@@ -293,6 +303,30 @@ jobs:
           cat publication-verify.json
           snapshot_id="$(python3 -c 'import json; print(json.load(open("publication-verify.json"))["snapshot_id"])')"
           echo "snapshot_id=$snapshot_id" >> "$GITHUB_OUTPUT"
+
+      - name: Retrieve current workflow isolated regtest evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: bitcoin-regtest-qualification-attempt-${{ github.run_attempt }}
+          path: regtest-evidence
+
+      - name: Independently qualify snapshot and run adversarial campaign
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/observatory_qualification.py qualify \
+            --directory observatory-publication \
+            --regtest-report regtest-evidence/regtest-qualification.xml \
+            --regtest-context regtest-evidence/regtest-qualification-context.json \
+            --require-context --out observatory-qualification.json
+
+      - name: Upload scientific qualification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-qualification-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-qualification.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload verified observatory snapshot
         uses: actions/upload-artifact@v4

@@ -289,6 +289,86 @@
     "summary": "================= 67 passed, 1 deselected, 2 warnings in 5.55s ================="
   },
   "release_reconciled": false,
+  "scientific_qualification_39h5": {
+    "hosted_h5": "PENDING",
+    "local_regression_groups": {
+      "governed_graph_unittest_passed": 16,
+      "heartbeat_unittest_passed": 10,
+      "publication_unittest_passed": 11,
+      "qualification_unittest_passed": 6,
+      "viewer_node_vm_groups_passed": 6
+    },
+    "parent_remote_commit": "c290d0ab125f7fb7b4a64594afe39bdc950449b9",
+    "retrospective_evidence": {
+      "mutation_summary": {
+        "discrepancies": 0,
+        "negative_cases": 23,
+        "negative_cases_rejected": 23,
+        "positive_controls": 2,
+        "positive_controls_accepted": 2,
+        "total": 25
+      },
+      "path": "artifacts/v39/phase39h5_retrospective_qualification.json",
+      "reference": {
+        "canonical_envelopes": 3,
+        "content_file_digests": 6,
+        "domains": {
+          "governance": 15,
+          "heartbeat": 522,
+          "observation": 4
+        },
+        "edge_classes": {
+          "CROSS_RUN_CONTENT_MATCH_NOT_SHARED_IDENTITY": 1,
+          "HASH_CHAIN_CONSISTENT_NOT_AUTHENTICATED": 6,
+          "INDEPENDENT_MODEL_RECONSTRUCTION": 521,
+          "RECORDED_CLAIM_NOT_INDEPENDENT_AUTHORIZATION": 15,
+          "SIMULATED_OBSERVATION_NOT_BITCOIN_SETTLEMENT": 1
+        },
+        "empty_epoch_roots": 10,
+        "final_tick_root": "0x83c227a177a5cef75606383dfd81334d4dcff4e2efb2b8429fceb3c78892e1c7",
+        "graph_edges": 544,
+        "graph_vertices": 541,
+        "local_commitments": 10,
+        "snapshot_addresses": 1,
+        "snapshot_digest": "38f91e7291f4aee2614b12b7644c0d688faa93fad080712c711270fc9678a3b8",
+        "snapshot_id": "20261224T074415Z-run-51537094652-attempt-1-d12ddc2f9f99cb296220805dc47dba2816b386c2dbf623f77d5a622114f0c48b",
+        "synthetic_block_and_journal_pairs": 2,
+        "tick_roots": 500,
+        "vertex_classes": {
+          "HASH_CHAIN_CONSISTENT_NOT_AUTHENTICATED": 6,
+          "INDEPENDENT_MODEL_RECONSTRUCTION": 522,
+          "MODEL_CONTEXT_HASH_MATCH_NO_SIGNATURE_EVIDENCE": 4,
+          "RECORDED_CLAIM_NOT_INDEPENDENT_AUTHORIZATION": 7,
+          "SIMULATED_OBSERVATION_NOT_BITCOIN_SETTLEMENT": 2
+        },
+        "wal_record_digests": 4
+      },
+      "regtest": {
+        "declared_same_workflow_context_checked": false,
+        "errors": 0,
+        "failures": 0,
+        "report_sha256": "e74717c182c09948806d047aecfad2e92c97c7e15f0af440a66c9b225c032c22",
+        "skipped": 0,
+        "test_names": [
+          "test_dual_clock_cli_mode_guards_and_replay",
+          "test_regtest_observation_unavailable_and_controlled_reorg"
+        ],
+        "tests": 2
+      },
+      "regtest_artifact_id": 17748982954,
+      "regtest_report_source_run": 51538990393,
+      "same_workflow_context_checked": false,
+      "sha256": "0x747ea4af6e0241292b831084dc4bb0770f00a761b75c2cdcf7330f3434de336f",
+      "snapshot_source_run": 51537094652
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x2a3388750d28b4478b411906f2c5147b8ad3c3fdff82d2cb4645bc7aabbdf19f",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x696f931b91859c23774c30a55ea7ca2dae079125fb8cd8467890adb4198c7b12",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0x4fc61ae8731f25aafcf4ce3a64d7f202cdb747933bad30be4325abacf13327e5",
+      "scripts/observatory_qualification.py": "0x406d03754a4f3ac5abf9e4a53873dd021fb9fd872cebf6d4bd93e080b3c5eea0",
+      "tests/test_observatory_qualification.py": "0x6df064ff7aba5df8b166f33508640714a6a90aa55d6967c17757c260df27e246"
+    }
+  },
   "source_sha256_hashes": {
     ".github/workflows/ci.yml": "0x9dd46e7c2ac471d35b327ab87c78bd64a8ec8236997dd80dc9f1b29acaec3806",
     "CMakeLists.txt": "0x0ffb78aa80337f0b91188b89e25495b786ecbe0c79cd2d89a28a8cf2ef8affd4",

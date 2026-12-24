@@ -210,3 +210,80 @@ performance or an automatically timed H.4 run. H.4 hosted qualification is
 pending. H.3 hosted build-and-test produced an independent test report with
 2 regtest tests, zero skips, zero errors and zero failures; its heartbeat job
 was still running when these observations were recorded.
+
+## Phase 39H.5 — independent scientific qualification and explicit claim boundary
+
+Before the dated publication artifact is uploaded, the heartbeat job now retrieves
+the required isolated Bitcoin Core JUnit evidence **from the current workflow
+attempt** and runs a separately implemented bounded reference replay and named
+adversarial mutation campaign. The normal job writes a context record only after
+both regtest tests succeed; it binds the exact XML SHA-256, observed pinned Core
+version, and declared checkout/run/attempt. The qualifier rejects missing or
+mismatched context, a changed report digest, unexpected test identity, inconsistent
+denominators, skipped tests, and failures. It does not treat XML as a signed
+attestation. Workflow artifact names include attempt numbers in H.5 so a retry
+does not replace the previous attempt's evidence. Full workflow reruns are required
+to obtain a matching new-attempt regtest report; rerunning only the failed
+heartbeat job cannot reuse an earlier attempt's qualification.
+
+### Reference and campaign design
+
+The separate Python reference implementation does not call the H.1/H.2/H.4
+verification functions during its reference calculations. It independently
+computes the six file digests, three canonical envelope digests, full snapshot
+address (including landing template and viewer hashes), 500 chained tick roots,
+10 empty-model epoch roots, 10 local commitment hashes, four raw native WAL
+record digests and two synthetic block/journal hash pairs. It counts graph
+vertices and typed relationships, checks domain/class counts, duplicate and
+dangling links, the ten checkpoint-to-tick relationships, and the cross-run
+commitment content match. It does not independently model the physical phase
+oscillator, reconstruct the complete native governance decision, independently
+verify its signatures, or prove policy or production correspondence. The
+existing full H.1/H.2/H.4 verifiers still run separately.
+
+The campaign copies the **actual input** publication package for each named
+case and invokes the target H.4 verifier. Counts are derived from the returned
+acceptance/rejection outcomes, not hardcoded as successes. Two valid controls
+(unmodified and byte-identical manifest reconstruction) establish non-vacuity.
+Twenty-three negative cases cover inventory and path boundaries, reported run,
+attempt and time, false provenance/authority/settlement, altered viewer and
+landing, incomplete or duplicate JSON records, invented typed edges, missing
+native WAL/observation records, and rehashed evidence. The most substantive
+witness changes the first empty-model epoch root, recomputes the downstream
+heartbeat tick chain, local commitment hashes, projected heartbeat graph and
+outer payload/file/manifest hashes. Its expected rejection is checked to
+occur specifically at the independent empty-model execution-root oracle,
+not merely at a stale outer checksum. Subsequent unrelated model inputs are
+not reconstructed into a new valid governance/observation run. This is not an
+exhaustive attack-domain enumeration.
+
+### Executed retrospective qualification
+
+The locally produced H.4 package reconstructed from H.2 actual hosted artifacts
+(run 51537094652; evidence checkout a10ae5892faf6ca3ab81f90be123de8fcefece9b)
+was reverified by the H.5 reference and mutated in 25 independent case directories.
+Observed: 2/2 positive controls accepted, 23/23 negative cases rejected,
+0/25 outcome discrepancies. The final tick root was
+`0x83c227a177a5cef75606383dfd81334d4dcff4e2efb2b8429fceb3c78892e1c7`.
+The separate actual H.3 JUnit artifact (run 51538990393, artifact 17748982954)
+was independently parsed: 2 passed, 0 skipped, 0 errors, 0 failures.
+The runs differ; **same-workflow context is false** for this retrospective local
+campaign. The separate regression suite uses explicitly synthetic JUnit controls
+and matched test-only coordinates to verify the required context gate.
+Six H.5 regression cases, eleven H.4 cases, ten H.1 cases, sixteen H.2 cases and
+six Node VM viewer groups passed locally. The retrospective report is
+`artifacts/v39/phase39h5_retrospective_qualification.json`; the full H.5 hosted
+campaign is pending. No public deployment or production qualification is made.
+
+```bash
+python3 scripts/observatory_qualification.py qualify \
+  --directory observatory-publication \
+  --regtest-report regtest-evidence/regtest-qualification.xml \
+  --regtest-context regtest-evidence/regtest-qualification-context.json \
+  --require-context --out observatory-qualification.json
+```
+
+The report is uploaded as a distinct artifact tied to the snapshot identifier;
+the publication upload follows it only on success. It is not part of the
+synthetic graph and does not authenticate the runner, timestamp, key state,
+source authority or active Bitcoin mainnet state.

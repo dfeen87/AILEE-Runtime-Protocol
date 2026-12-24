@@ -105,3 +105,23 @@ hosted input artifacts from 51537094652 were downloaded unchanged and successful
 packaged/verified with the H.4 local implementation. H.3 normal CI successfully
 ran both required Bitcoin Core regtest tests, without skips or failures; its
 heartbeat and the full H.4 hosted gate remained pending at the checkpoint.
+
+## 11. Phase 39H.5 — scientific qualification (proposed)
+
+A separately written reference audits all six content-file digests, three
+canonical envelope digests and snapshot address; replays 500 tick roots,
+10 empty-epoch roots, 10 local commitments, four WAL record digests and two
+synthetic block/journal pairs; checks the 541-vertex/544-edge inventory and
+typed evidence boundaries. A measured 25-case package campaign against the H.4
+verifier produced 2/2 valid controls accepted and 23/23 negative cases rejected,
+zero observed discrepancies in the retrospective package assembled from actual
+H.2 CI output. The rehashed false epoch witness reached and was rejected by the
+empty-model execution-root oracle. The actual H.3 regtest XML from a different
+CI run reports two passes, no skipped/failed/error cases; no same-workflow
+context is asserted for this local retrospective report. H.5 CI separately
+requires a matching current-attempt regtest context plus report digest before
+publishing either qualified report or snapshot. All six new regression cases
+passed locally. Full hosted H.5 qualification and public hosting are outstanding;
+there is no claim of producer authentication, live network liveness,
+independent signature authority, production safety, or exhaustive adversarial
+coverage.
