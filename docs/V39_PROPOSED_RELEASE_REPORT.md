@@ -90,3 +90,18 @@ previously confirmation-qualified commitment block and checks that qualification
 inclusion and the settlement references are cleared. These outcomes are local
 regtest only; no mainnet use, public deployment or actual financial settlement.
 See the H.3 manifest section for test scope and pending hosted result.
+
+## 10. Phase 39H.4 — dated research snapshot packaging (proposed)
+
+The last qualified heartbeat step now creates and reconstructs a static
+publication directory from exact original H.1/H.2 evidence bytes, declared
+checkout/run/attempt coordinates and timestamps; it binds six content files
+in a canonical manifest, refuses an existing output, and uploads a unique
+dated artifact only after successful independent verification. The default
+branch schedule is daily at 06:23 UTC after merge; the workflow also supports
+manual dispatch. No public hosting, DNS change, deployment or live availability
+is established. Eleven local packaging regression tests passed. Actual H.2
+hosted input artifacts from 51537094652 were downloaded unchanged and successfully
+packaged/verified with the H.4 local implementation. H.3 normal CI successfully
+ran both required Bitcoin Core regtest tests, without skips or failures; its
+heartbeat and the full H.4 hosted gate remained pending at the checkpoint.

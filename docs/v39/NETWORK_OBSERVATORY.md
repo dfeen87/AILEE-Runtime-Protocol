@@ -136,3 +136,77 @@ pytest session), 10 H.1 and 16 H.2 Python unittest cases, and six Node VM viewer
 test groups. The real Chromium rendering attempt was blocked by the absent
 Chromium executable; visual/browser qualification is not claimed. Hosted H.3
 qualification remains pending.
+
+## Phase 39H.4 — qualified heartbeat snapshot packaging
+
+The CI workflow has a conservative daily schedule (06:23 UTC) and manual
+dispatch in addition to the existing push/pull-request triggers. After merging
+to the default branch, the scheduled workflow can run there; the schedule will
+not execute this draft branch on its own. A workflow run is a dated, bounded
+simulation, not continuous heartbeat availability. GitHub's scheduling and
+artifact retention policies apply, so neither delivery time nor indefinite
+availability is guaranteed. H.4 adds **no DNS, Pages, website deployment,
+credentials, network listener or mainnet observation**.
+
+After every earlier normal and heartbeat gate succeeds, the last heartbeat
+job steps build and verify a self-contained, content-addressed static directory:
+`observatory.json`, `governed-graph.json`, the three fixed viewer assets,
+`snapshot.html`, and `manifest.json`. The manifest binds byte length and
+SHA-256 for each of the six content files; its canonical payload has a separate
+integrity digest. The two raw evidence files must be canonical and independently
+reconstructed by their H.1/H.2 verifiers. The embedded heartbeat must be
+byte-identical to the separately supplied one, and both declared evidence
+sources must match the expected checkout SHA and workflow run ID. On pull
+requests the checkout may be GitHub's synthetic merge commit rather than the
+PR head. The workflow attempt is a declared package coordinate, not an
+independently authenticated input field.
+
+The snapshot identifier contains the reported UTC record time, run ID, attempt,
+and a full SHA-256 over the defined schema, boundary, source, evidence digests,
+timestamps, trusted viewer byte hashes and generated landing template. No
+previous-snapshot digest is invented. Given identical input bytes, trusted
+viewer and declared coordinates/times, the package is byte-deterministic.
+The stated packaging delay must fall in [0, 3600] seconds; this is only a
+consistency check on the two reported times, **not** a test of current freshness,
+clock synchronization or continuous network liveness. A caller can rehash an
+invented coherent package; this is not signed provenance.
+
+Verification requires the matching trusted checkout (the viewer assets are
+compared to its bytes), recomputes both underlying evidence graphs, reconstructs
+the manifest and landing page, and rejects any extra file, missing regular file,
+symbolic link, mutation, invalid source/time or fabricated authority claims.
+Build refuses an existing destination, stages the allowlisted files, verifies
+the staged directory, and only then renames it into place. CI uploads this
+directory under the distinct dated `observatory-snapshot-<snapshot-id>` artifact
+name, requested 14-day retention. No public "latest" pointer or mutable history
+is established. No hidden/unlisted files are shipped.
+
+```bash
+python3 scripts/observatory_publication.py build \
+  --heartbeat observatory.json --graph governed-graph.json \
+  --out observatory-publication --source-commit "$(git rev-parse HEAD)" \
+  --run-id "${GITHUB_RUN_ID}" --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+  --packaged-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+python3 scripts/observatory_publication.py verify \
+  --directory observatory-publication --source-commit "$(git rev-parse HEAD)" \
+  --run-id "${GITHUB_RUN_ID}" --run-attempt "${GITHUB_RUN_ATTEMPT}"
+```
+
+To inspect a downloaded artifact, extract the seven files in an empty directory,
+open `snapshot.html`, download or choose the included JSON, and open the
+bundled offline viewer. The CLI is the semantic gate; the static viewer remains
+read-only. The separate isolated Bitcoin Core regtest JUnit report is not
+folded into the synthetic execution graph.
+
+**Local qualification:** eleven publication unittest cases, ten heartbeat,
+sixteen governed-graph, and six Node VM viewer groups passed. The two native
+H.2 hosted artifacts (run 51537094652, artifact IDs 17748461373 and 17749050060)
+were downloaded and packaged from their original unmodified canonical bytes
+using the local H.4 viewer and packager. The declared evidence checkout was
+a10ae5892faf6ca3ab81f90be123de8fcefece9b (the earlier PR merge commit), not the
+H.4 packager checkout. That real hosted evidence was reverified successfully;
+the 688-second reported interval reflects retrospective packaging, not
+performance or an automatically timed H.4 run. H.4 hosted qualification is
+pending. H.3 hosted build-and-test produced an independent test report with
+2 regtest tests, zero skips, zero errors and zero failures; its heartbeat job
+was still running when these observations were recorded.

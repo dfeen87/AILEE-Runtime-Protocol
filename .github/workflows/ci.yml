@@ -3,6 +3,14 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  # Conservative daily cadence after merge to the default branch; not a
+  # real-time heartbeat service. No website deployment in this workflow.
+  schedule:
+    - cron: '23 6 * * *'
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -11,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -147,6 +157,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -204,7 +216,7 @@ jobs:
       - name: Heartbeat Gate & Mutation Tests
         run: |
           python -m pip install -e '.[dev]'
-          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py
+          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py tests/test_observatory_publication.py
 
       - name: Build and independently verify read-only Network Observatory bundle
         shell: bash
@@ -259,3 +271,33 @@ jobs:
           path: |
             heartbeat_log.txt
             heartbeat_verification.json
+
+
+      # Run only after all preceding normal/native heartbeat gates succeed.
+      # This artifact is a distributable static directory, not a deployment.
+      - name: Assemble and independently verify dated observatory snapshot
+        id: publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_commit="$(git rev-parse HEAD)"
+          python3 scripts/observatory_publication.py build \
+            --heartbeat observatory.json --graph governed-graph.json \
+            --out observatory-publication --source-commit "$source_commit" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --packaged-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > publication-build.json
+          python3 scripts/observatory_publication.py verify \
+            --directory observatory-publication --source-commit "$source_commit" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" > publication-verify.json
+          cmp publication-build.json publication-verify.json
+          cat publication-verify.json
+          snapshot_id="$(python3 -c 'import json; print(json.load(open("publication-verify.json"))["snapshot_id"])')"
+          echo "snapshot_id=$snapshot_id" >> "$GITHUB_OUTPUT"
+
+      - name: Upload verified observatory snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-snapshot-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-publication/
+          if-no-files-found: error
+          retention-days: 14

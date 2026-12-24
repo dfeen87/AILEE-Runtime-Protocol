@@ -189,6 +189,100 @@
     "sha256": "0xcc43e863eb83eed0d144a85aae9e6e3088de56eab48d52cc8206d736f1469d1f"
   },
   "proposed_version": "39.0.0",
+  "publication_39h4": {
+    "h3_hosted_normal_gate": {
+      "errors": 0,
+      "failures": 0,
+      "heartbeat": "in_progress_at_observation",
+      "job_conclusion": "success",
+      "regtest_artifact_id": 17748982954,
+      "run_id": 51538990393,
+      "skipped": 0,
+      "tests": 2
+    },
+    "h4_hosted": "PENDING",
+    "local_tests": {
+      "governed_graph_unittest_passed": 16,
+      "heartbeat_unittest_passed": 10,
+      "publication_unittest_passed": 11,
+      "viewer_node_vm_groups_passed": 6
+    },
+    "parent_remote_commit": "e289103853873b43c434fbfca42f3e02f7c7866f",
+    "retrospective_package": {
+      "governed_graph_artifact_id": 17749050060,
+      "heartbeat_artifact_id": 17748461373,
+      "manifest": {
+        "integrity_sha256": "38f91e7291f4aee2614b12b7644c0d688faa93fad080712c711270fc9678a3b8",
+        "payload": {
+          "boundary": {
+            "authority_independently_verified": false,
+            "live_network": false,
+            "on_chain_settled": false,
+            "previous_snapshot_digest": null,
+            "producer_authenticated": false,
+            "publication_mode": "STATIC_SIMULATED_RESEARCH_SNAPSHOT"
+          },
+          "files": {
+            "governed-graph.json": {
+              "bytes": 530323,
+              "sha256": "93b21ca7b9f5e305ac3789b7e1f7aae4c0343d73572033d7f8acbc9c18b09482"
+            },
+            "index.html": {
+              "bytes": 5170,
+              "sha256": "2080afaf6f5571a3ce790c3d19390d13a7ad72ba9769bf07c2da88bdd6a0fd8f"
+            },
+            "observatory.css": {
+              "bytes": 3124,
+              "sha256": "052b9235cb11a593c6af5fe4a3f860cc1fe4aeaf72016f1e169babb6ba52f627"
+            },
+            "observatory.js": {
+              "bytes": 12528,
+              "sha256": "1940f758ee85fbf53be2adec6db777f4a47318b50cabf6f8471bd9621417dd62"
+            },
+            "observatory.json": {
+              "bytes": 355315,
+              "sha256": "2c9d7901b70735ad2e7b2edee7c3e2b982bc121f9bff206299d12c7b8f53959c"
+            },
+            "snapshot.html": {
+              "bytes": 2358,
+              "sha256": "960249f73aa29285dfa55a269681778acbab862e4435d0fa9412a80b079542b5"
+            }
+          },
+          "schema": "ailee-observatory-publication-v1",
+          "snapshot_id": "20261224T074415Z-run-51537094652-attempt-1-d12ddc2f9f99cb296220805dc47dba2816b386c2dbf623f77d5a622114f0c48b",
+          "source": {
+            "checkout_sha": "a10ae5892faf6ca3ab81f90be123de8fcefece9b",
+            "provenance": "DECLARED_CI_COORDINATES_NOT_AUTHENTICATED",
+            "run_attempt": "1",
+            "run_id": "51537094652"
+          },
+          "summary": {
+            "edges": 544,
+            "epochs": 10,
+            "graph_digest": "340b38345d33f6cdb3787e94432df49e3c22aa6aabb91f7382848b9f571a9d8b",
+            "heartbeat_digest": "41a8e4da44f643038e6f6f5a2d75f8f889da3763cce06eb190665608d1f60109",
+            "packaged_at_utc": "2026-12-24T07:55:43Z",
+            "recorded_at_utc": "2026-12-24T07:44:15Z",
+            "reported_packaging_delay_seconds": 688,
+            "ticks": 500,
+            "vertices": 541
+          }
+        }
+      },
+      "run_attempt": 1,
+      "scope": "Actual H.2 hosted immutable-workflow artifacts, local H.4 packager and viewer, not hosted H.4 execution",
+      "source_run": 51537094652,
+      "verified": true
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x7e63da31a64582b4c4058426bec80b146771832ba31659152836d5da34157609",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x982b46466140e0de9463bef65dfdb4ed80101043039dae95686116b1f328b4a6",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0x7e8c7e5588fa3c9610bdc13ecd4907e23815af11b146fd1454e1651f7be284e0",
+      "scripts/observatory_publication.py": "0x624978cea72433d13b50f3e0a991bc21d2ce2ddd9f4eebb7c7f24e10dd70cb35",
+      "tests/test_observatory_publication.py": "0xb8587b23af4aad67a4ad182d5ff7a518746bedee78a340802c5968a5b0a7dc93",
+      "web/observatory/observatory.css": "0x052b9235cb11a593c6af5fe4a3f860cc1fe4aeaf72016f1e169babb6ba52f627"
+    }
+  },
   "pytest_suite": {
     "command": ".venv/bin/python -m pytest -v",
     "exit_code": 0,
