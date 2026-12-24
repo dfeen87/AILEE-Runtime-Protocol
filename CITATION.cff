@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
-version: 39.0.0
+version: 39.1.0
 authors:
   - family-names: Feeney
     given-names: Don Michael
@@ -14,10 +14,11 @@ license: MIT
 abstract: >
   AILEE-Core is a Bitcoin-anchored research runtime for deterministic off-chain
   execution, asynchronous Bitcoin observation, context-bound authority, governed
-  epoch recovery and structural trust-dependency analysis. Version 39.0.0
-  includes bounded heartbeat replay, isolated Bitcoin Core regtest qualification,
-  evidence-graph reconstruction, adversarial validation and a read-only static
-  Network Observatory candidate with reproducible snapshot packaging. The
+  epoch recovery and structural trust-dependency analysis. Version 39.1.0
+  preserves bounded heartbeat replay, isolated Bitcoin Core regtest qualification,
+  evidence-graph reconstruction and adversarial validation, and adds opt-in
+  governed publication of reproducible read-only Network Observatory snapshots
+  through an isolated hosting project with keyless identity and rollback checks. The
   research distinguishes local commitments from externally verified settlement,
   simulated evidence from actual regtest observation, and model authority from
   production assurance. It does not establish native post-quantum Bitcoin

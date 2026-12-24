@@ -2,7 +2,7 @@
 
 Proves that mutating or omitting critical evidence, heartbeats, signatures,
 epochs, or transitions causes each respective gate to fail closed rather than
-silently succeeding. Also enforces reconciled v39.0.0 metadata and exact frozen v12 artifact bytes.
+silently succeeding. Also enforces reconciled v39.1.0 metadata and exact frozen v12 artifact bytes.
 """
 
 from __future__ import annotations
@@ -168,7 +168,7 @@ def test_v39_release_metadata_and_frozen_artifacts_preserved():
     lock = json.loads((REPO_ROOT / "package-lock.json").read_text(encoding="utf-8"))
     versions["package-lock root"] = lock["version"]
     versions["package-lock package"] = lock["packages"][""]["version"]
-    assert set(versions.values()) == {"39.0.0"}, f"Unexpected version divergence: {versions}"
+    assert set(versions.values()) == {"39.1.0"}, f"Unexpected version divergence: {versions}"
     historical = json.loads((REPO_ROOT / "artifacts/v39/v39_evidence_manifest.json").read_text())["artifact_sha256_hashes"]
     expected = {p: v for p, v in historical.items() if p.startswith("artifacts/v12/")}
     actual = {p.relative_to(REPO_ROOT).as_posix(): "0x" + hashlib.sha256(p.read_bytes()).hexdigest()

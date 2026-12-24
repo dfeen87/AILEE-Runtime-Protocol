@@ -13,7 +13,31 @@
 
 ---
 
-Current Version number: 39.0.0
+Current Version number: 39.1.0
+
+## v39.1.0 — Governed Observatory Publication
+
+AILEE adds an opt-in, independently verified publication pipeline for completed
+Network Observatory snapshots. A read-only CI job reconstructs the exact
+same-run evidence bundle and checks its browser report before any hosting job can
+run. Publication is restricted to the authorized main-branch workflow through
+short-lived GitHub OIDC credentials in a dedicated Firebase Spark project.
+
+- [Network Observatory](https://observatory.calintio.com/) (existing snapshot; separate from the new automatic publishing target).
+- [Isolated publication target](https://calintio-ailee-observatory.web.app/) (seeded with verified main workflow evidence).
+- [Governed publication and activation guide](docs/v39/GOVERNED_OBSERVATORY_PROMOTION.md).
+
+Promotion requires an explicit author-controlled activation gate, a current
+main commit, a newer qualified snapshot, verification of hosted bytes, and a
+rollback backup. Automatic deployment is not qualified until the first
+credential-bearing main workflow succeeds. This is periodic publication of
+bounded synthetic research evidence, not a continuous live Bitcoin feed,
+consensus authority, or custody service.
+
+The v39.0.0 governance policy and constitution identifiers, legacy advisory
+ledger source identifier, scientific evidence and historical checkpoints
+remain unchanged. The software release number is separate from the policy
+version.
 
 ## v39.0.0 — Dual-Clock Governance & Authority Continuity
 
@@ -28,7 +52,7 @@ AILEE separates the deterministic local heartbeat from asynchronous Bitcoin Core
 | Structural resilience | Non-transitive trust-dependency hypergraphs, exact cut/quorum reference comparisons, and seeded resilience experiments with availability tradeoffs. |
 | Network Observatory | 500-tick heartbeat, typed execution graph, independently reconstructed evidence, dated content-addressed snapshot and static public-interface candidate. |
 
-### Observed qualification checkpoint
+### Historical v39.0.0 pre-reconciliation qualification checkpoint
 
 [Hosted CI run 51543685319](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/runs/51543685319), PR head `556d7c7` (before release-version reconciliation), passed both jobs:
 
@@ -42,7 +66,7 @@ AILEE separates the deterministic local heartbeat from asynchronous Bitcoin Core
 
 The exact qualified candidate and its reports are preserved under [the hosted evidence archive](artifacts/v39/hosted_run_51543685319/). This is a qualified **pre-reconciliation checkpoint**, not a claim that subsequent version changes have already passed CI. See the [release report](docs/V39_PROPOSED_RELEASE_REPORT.md), [Network Observatory](docs/v39/NETWORK_OBSERVATORY.md), [claim-to-evidence matrix](docs/v39/CLAIM_TO_EVIDENCE_MATRIX.md), [residual risk register](docs/v39/RESIDUAL_RISK_REGISTER.md), and [public hosting handoff](docs/v39/PUBLIC_OBSERVATORY_DEPLOYMENT.md).
 
-**Current boundary:** no public deployment or DNS change is included. Research snapshots are bounded simulations, not continuous live network telemetry. The regtest evidence is separate; it neither establishes Bitcoin mainnet finality nor production custody or post-quantum Bitcoin consensus security. The former v12/v33/v38 sections and artifacts below are historical design records, subject to these current scientific limits.
+**Historical checkpoint boundary:** no public deployment or DNS change was included in that checkpoint. See the v39.1.0 publication section above for the subsequent deployment architecture. Research snapshots are bounded simulations, not continuous live network telemetry. The regtest evidence is separate; it neither establishes Bitcoin mainnet finality nor production custody or post-quantum Bitcoin consensus security. The former v12/v33/v38 sections and artifacts below are historical design records, subject to these current scientific limits.
 
 ## Quick Start
 
