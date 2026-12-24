@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -14,6 +15,13 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DUAL_CLOCK_BIN = REPO_ROOT / "build" / "ailee_dual_clock"
+
+
+def _require_or_skip(condition: bool, reason: str) -> None:
+    if not condition:
+        if os.environ.get("AILEE_REQUIRE_REGTEST") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
 
 
 def _free_port() -> int:
@@ -50,8 +58,7 @@ def _btc_cli(datadir: Path, rpc_port: int, *args: str) -> str:
 
 
 def test_dual_clock_cli_mode_guards_and_replay(tmp_path: Path):
-    if not DUAL_CLOCK_BIN.exists():
-        pytest.skip("ailee_dual_clock binary not built")
+    _require_or_skip(DUAL_CLOCK_BIN.is_file(), "ailee_dual_clock binary not built")
 
     # MAINNET_READ_ONLY without explicit opt-in must fail closed
     denied = _run_cli([
@@ -98,10 +105,9 @@ def test_dual_clock_cli_mode_guards_and_replay(tmp_path: Path):
 
 
 def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
-    if not DUAL_CLOCK_BIN.exists():
-        pytest.skip("ailee_dual_clock binary not built")
-    if shutil.which("bitcoind") is None or shutil.which("bitcoin-cli") is None:
-        pytest.skip("bitcoind/bitcoin-cli not installed")
+    _require_or_skip(DUAL_CLOCK_BIN.is_file(), "ailee_dual_clock binary not built")
+    _require_or_skip(bool(shutil.which("bitcoind") and shutil.which("bitcoin-cli")),
+                     "bitcoind/bitcoin-cli not installed")
 
     datadir = tmp_path / "btc_regtest"
     datadir.mkdir(parents=True)
@@ -109,8 +115,6 @@ def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
 
     rpc_port = _free_port()
     p2p_port = _free_port()
-    zmq_port = _free_port()
-    zmq_endpoint = f"tcp://127.0.0.1:{zmq_port}"
     rpc_url = f"http://127.0.0.1:{rpc_port}"
     cookie_file = datadir / "regtest" / ".cookie"
 
@@ -126,9 +130,11 @@ def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
                 "-rpcallowip=127.0.0.1",
                 "-server=1",
                 "-listen=0",
+                "-connect=0",
+                "-dnsseed=0",
+                "-discover=0",
+                "-printtoconsole=0",
                 "-fallbackfee=0.0001",
-                f"-zmqpubhashblock={zmq_endpoint}",
-                f"-zmqpubsequence={zmq_endpoint}",
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -146,6 +152,8 @@ def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
             if proc.poll() is not None:
                 raise RuntimeError(f"bitcoind exited early: {proc.stderr.read() if proc.stderr else ''}")
             time.sleep(0.2)
+        proc.kill()
+        proc.wait(timeout=5)
         raise TimeoutError("Timed out waiting for regtest bitcoind")
 
     def stop_bitcoind(proc: subprocess.Popen[str]) -> None:
@@ -295,5 +303,15 @@ def test_regtest_observation_unavailable_and_controlled_reorg(tmp_path: Path):
         assert qualified["anchor_inclusion_verified"]
         assert qualified["on_chain_settled"]
         assert qualified["state"] == "CONFIRMATION_QUALIFIED"
+
+        # Step 7: invalidate the actual anchor-containing block after it qualified.
+        # A previous confirmation is conditional on active-chain membership.
+        _btc_cli(datadir, rpc_port, "invalidateblock", qualified["settlement_block_hash"])
+        orphaned = observe()
+        assert orphaned["state"] == "ORPHANED"
+        assert orphaned["on_chain_settled"] is False
+        assert orphaned["anchor_inclusion_verified"] is False
+        assert orphaned["settlement_txid"] == ""
+        assert orphaned["settlement_block_hash"] == ""
     finally:
         stop_bitcoind(bitcoind_proc)

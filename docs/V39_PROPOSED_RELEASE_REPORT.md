@@ -76,3 +76,17 @@ Prior hosted CI run 51532127088 passed the normal build/test job, heartbeat-enab
 The read-only graph composes the independently verified heartbeat, synthetic native WAL probe, and a separate 60-tick simulated observer run. It reconstructs four fixed-profile envelope hashes, WAL ancestry, declared epoch renewal and recorded key transitions, two synthetic observation hashes and a cross-run local commitment content match. It labels recorded authorization claims as unverified as to signatures, does not equate the two runtimes' identities, and does not make real settlement or governed recovery-completion claims. The graph verifier, fixture tests and CI artifact are described in [NETWORK_OBSERVATORY.md](v39/NETWORK_OBSERVATORY.md).
 
 Local native probe and simulated observer outputs were executed and independently graph-reconstructed: 541 vertices, 544 relationships, four WAL/expected envelope digests, two ledger IDs and two observation records. Sixteen local regression cases passed. Hosted H.2 CI is pending; prior H.1 CI run 51533827297 passed both jobs.
+
+## 9. Phase 39H.3 — graph explorer and required regtest qualification (proposed)
+
+H.2 hosted workflow 51537094652 passed at c982002. H.3 implements the offline
+graph explorer, including the explicit governance and synthetic observer domains,
+recorded lifecycle, evidence-class inventory and selectable graph adjacency.
+The browser checks presentation boundaries and digests, not producer authenticity,
+signature authority or complete model semantics. The hosted normal job now pins
+Bitcoin Core 30.2 by upstream SHA-256 and makes the separate RPC-only isolated
+regtest test file mandatory. The local native CLI test also detaches the actual
+previously confirmation-qualified commitment block and checks that qualification,
+inclusion and the settlement references are cleared. These outcomes are local
+regtest only; no mainnet use, public deployment or actual financial settlement.
+See the H.3 manifest section for test scope and pending hosted result.

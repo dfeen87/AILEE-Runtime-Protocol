@@ -63,7 +63,32 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e '.[dev]'
-          pytest
+          pytest --ignore=tests/test_regtest_dual_clock.py
+
+      - name: Install pinned Bitcoin Core 30.2 (regtest only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          core_dir="$(mktemp -d "${RUNNER_TEMP}/ailee-core.XXXXXX")"
+          ./scripts/install_regtest_bitcoin_core.sh "$core_dir"
+          echo "$core_dir" >> "$GITHUB_PATH"
+
+      - name: Required isolated Bitcoin Core regtest qualification
+        env:
+          AILEE_REQUIRE_REGTEST: '1'
+        run: |
+          set -euo pipefail
+          command -v bitcoind
+          command -v bitcoin-cli
+          pytest tests/test_regtest_dual_clock.py --junitxml=regtest-qualification.xml
+
+      - name: Upload isolated regtest test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitcoin-regtest-qualification
+          path: regtest-qualification.xml
+          if-no-files-found: warn
 
       - name: Mempool integration test
         env:

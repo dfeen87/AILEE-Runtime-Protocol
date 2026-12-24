@@ -62,6 +62,41 @@
       "tests/test_governed_graph.py": "0x8a27c46f4b854d31ebe8aac97576a861e00a372226b1539f03002b3e0b3151aa"
     }
   },
+  "graph_explorer_regtest_39h3": {
+    "bitcoin_core": {
+      "archive": "bitcoin-30.2-x86_64-linux-gnu.tar.gz",
+      "archive_digest_verified": true,
+      "archive_sha256": "6aa7bb4feb699c4c6262dd23e4004191f6df7f373b5d5978b5bcdd4bb72f75d8",
+      "release_directory": "https://bitcoincore.org/bin/bitcoin-core-30.2/",
+      "upstream_signatures_verified": false,
+      "version": "30.2"
+    },
+    "hosted_h3": "PENDING",
+    "local_checks": {
+      "governed_graph_unittest_passed": 16,
+      "heartbeat_unittest_passed": 10,
+      "native_execution_scope": "Actual locally compiled C++ CLI, direct invocation of both Python test functions without shared pytest/FastAPI fixture; Bitcoin Core v30.2.0, localhost RPC only, no ZMQ; post-qualified anchor invalidation included",
+      "native_regtest_test_functions_passed": 2,
+      "real_browser": "NOT_EXECUTED_CHROMIUM_BINARY_ABSENT",
+      "viewer_node_vm_groups_passed": 6
+    },
+    "parent_remote_commit": "c9820022826d1f5639902bdf61e9a4f1bb4e97f4",
+    "prior_hosted_run": {
+      "conclusion": "success",
+      "id": 51537094652
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x4f89879671df05ab8232fcf50c5cb9f31e45675953315c39100ab56d01e67e67",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0xf76e6a5b205d72b11344d02fc136f90dfa871320ca708e967383cc1fc9f29828",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xc23a1419b63bf7aef6a6d474710ccbcd2e077bebe9e4762126cd683ecb434b28",
+      "scripts/install_regtest_bitcoin_core.sh": "0x3d5f52eba5c3ded512fd0c9e1c3c94e8c5b7368f4a40db1c28c950c8f83ac358",
+      "tests/test_observatory_viewer.cjs": "0x7b05612bf438f307687e3b1d961668bd5b34cba345a620362650a13e6287628d",
+      "tests/test_regtest_dual_clock.py": "0x1c6ffbc8d783cf203446b0ee17dd0cca02a9688f55b0062009257a8c1482d0ae",
+      "web/observatory/index.html": "0x2080afaf6f5571a3ce790c3d19390d13a7ad72ba9769bf07c2da88bdd6a0fd8f",
+      "web/observatory/observatory.css": "0xf191a46bd3a88dd1ec3aca215e549f87bb5c197299608a08969bf6222aca555a",
+      "web/observatory/observatory.js": "0x1940f758ee85fbf53be2adec6db777f4a47318b50cabf6f8471bd9621417dd62"
+    }
+  },
   "head_commit_before_manifest": "7bd6c0ea21f83b6e61bcf978ea06d6681f527bec",
   "heartbeat_build_on": {
     "cmake_flag": "-DENABLE_HEARTBEAT=ON",
