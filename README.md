@@ -1,4 +1,4 @@
-# AILEE Protocol Core for Bitcoin: **Ambient AI + Wave Native Network. Bitcoin Layer-2 Orchestration Framework**
+# AILEE Runtime Protocol — Bitcoin-Anchored Dual-Clock Governance & Network Observatory
 
 *Building Intelligent, Verifiable, and Sustainable Bitcoin Infrastructure*
 
@@ -6,14 +6,58 @@
 [![C++ Standard](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://isocpp.org/)
 [![CMake](https://img.shields.io/badge/CMake-3.10+-blue.svg)](https://cmake.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python-green.svg)](https://fastapi.tiangolo.com/)
-[![CI](https://github.com/dfeen87/AILEE-Protocol-Core-For-Bitcoin/actions/workflows/ci.yml/badge.svg)](https://github.com/dfeen87/AILEE-Protocol-Core-For-Bitcoin/actions/workflows/ci.yml)
+[![CI](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/workflows/ci.yml)
 
 
-**[Documentation](docs/)** | **[Quick Start](#-quick-start)** | **[API Reference](API_QUICKSTART.md)** | **[Architecture](docs/ARCHITECTURE_CONCEPTUAL.md)** | **[Contributing](docs/CONTRIBUTING.md)**
+**[Documentation](docs/)** | **[Quick Start](#quick-start)** | **[API Reference](docs/API_QUICKSTART.md)** | **[Architecture](docs/ARCHITECTURE_CONCEPTUAL.md)** | **[Contributing](docs/CONTRIBUTING.md)**
 
 ---
 
-Current Version number: 38.0.0
+Current Version number: 39.0.0
+
+## v39.0.0 — Dual-Clock Governance & Authority Continuity
+
+**Research goal:** what can distributed computation verify and preserve when the external blockchain, cryptographic authority, and local execution advance on different clocks?
+
+AILEE separates the deterministic local heartbeat from asynchronous Bitcoin Core observation. Context-bound governance, dependency-aware trust analysis, epoch-specific authorization and governed recovery determine how local state may advance. The Network Observatory makes the resulting evidence inspectable through a reproducible, read-only static snapshot.
+
+| Capability | Implemented research scope |
+|---|---|
+| Dual-clock runtime | Bounded logical ticks, canonical state roots and local commitments; simulated observation, isolated regtest, and explicitly opted-in read-only mainnet observation. |
+| Governed authority | Context-bound signature verification, distinct signer counting, epoch confinement, revocation and C++ recovery journal; legacy and HTTP research paths remain advisory. |
+| Structural resilience | Non-transitive trust-dependency hypergraphs, exact cut/quorum reference comparisons, and seeded resilience experiments with availability tradeoffs. |
+| Network Observatory | 500-tick heartbeat, typed execution graph, independently reconstructed evidence, dated content-addressed snapshot and static public-interface candidate. |
+
+### Observed qualification checkpoint
+
+[Hosted CI run 51543685319](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/runs/51543685319), PR head `556d7c7` (before release-version reconciliation), passed both jobs:
+
+- 18/18 CTest suites in each heartbeat-disabled and heartbeat-enabled build.
+- Normal Python suite: 125 passed, 1 deselected; separately executed mempool integration: 1 passed. Heartbeat-specific Python suite: 49 passed.
+- Required Bitcoin Core 30.2 regtest: 2 passed, 0 skipped, with matching declared workflow context.
+- 8 Jest suites / 18 tests; 6 offline viewer and 5 public-loader Node VM test groups.
+- 500 tick roots, 10 empty-model epoch roots, 10 local commitments, four native WAL record digests and two synthetic block/journal hash pairs independently checked. The bounded graph contains 541 vertices and 544 typed relationships.
+- 25 measured package qualification cases: 2/2 valid controls accepted and 23/23 negative mutations rejected; 0 observed discrepancies.
+- Actual headless Chrome: desktop rendering, mobile overflow, graph filtering and relationship inspection, and tampered-graph rejection passed; zero external or mutating page requests and uncaught exceptions.
+
+The exact qualified candidate and its reports are preserved under [the hosted evidence archive](artifacts/v39/hosted_run_51543685319/). This is a qualified **pre-reconciliation checkpoint**, not a claim that subsequent version changes have already passed CI. See the [release report](docs/V39_PROPOSED_RELEASE_REPORT.md), [Network Observatory](docs/v39/NETWORK_OBSERVATORY.md), [claim-to-evidence matrix](docs/v39/CLAIM_TO_EVIDENCE_MATRIX.md), [residual risk register](docs/v39/RESIDUAL_RISK_REGISTER.md), and [public hosting handoff](docs/v39/PUBLIC_OBSERVATORY_DEPLOYMENT.md).
+
+**Current boundary:** no public deployment or DNS change is included. Research snapshots are bounded simulations, not continuous live network telemetry. The regtest evidence is separate; it neither establishes Bitcoin mainnet finality nor production custody or post-quantum Bitcoin consensus security. The former v12/v33/v38 sections and artifacts below are historical design records, subject to these current scientific limits.
+
+## Quick Start
+
+Build from the repository root with the dependencies described in [BUILD.md](docs/BUILD.md):
+
+```bash
+cmake -S . -B build -DENABLE_HEARTBEAT=ON -DBUILD_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/ailee_node --heartbeat --simulate-wnn --ticks 500 > heartbeat_log.txt
+python3 scripts/verify_heartbeat_log.py --log heartbeat_log.txt --expected-ticks 500 --min-epochs 10
+```
+
+To inspect the archived site, unzip the verified candidate into an empty directory and serve that directory on localhost with `python3 -m http.server 8088 --bind 127.0.0.1`. Open `http://127.0.0.1:8088/`. The site loads its fixed evidence automatically; follow the documentation for full CLI qualification, not merely browser digest checks.
+
 
 ## 📑 Table of Contents
 - [🎯 Overview](#-overview)
@@ -90,41 +134,11 @@ Current Version number: 38.0.0
 
 ## ⚠️ Protocol Status & Safety Notice
 
-The **AILEE‑Runtime‑Protocol** (formerly AILEE‑Core) has evolved into a **deterministic, reproducible internet protocol that synchronizes with and can touch the Bitcoin Main Network by communications**, functioning as a **Layer‑2 temporal alignment system** for unified clock speeds, reproducible execution, and deterministic state propagation.  
+The AILEE Runtime Protocol (formerly AILEE-Core) is a research-grade deterministic execution and verification framework. Its bounded heartbeat, graph reconstruction, native configured-observer regtest and static evidence publication have been exercised under the explicitly stated profiles. Bitcoin observation is asynchronous and does not alter Bitcoin consensus.
 
-The software verifies execution paths, canonical state roots, and integrates with the Wave Native Network for temporal resonance and epoch‑level synchronization.
+Use the default simulation and isolated regtest modes to reproduce the evidence. Legacy endpoints and the Python/TypeScript research mirrors do not establish independently governed transaction authority. Research HTTP mutations default to disabled. Some integrations remain mocks or unavailable verification backends; capability gates fail closed where required. Do not expose the experimental API or dashboard as a production authority service.
 
-
-Version 12 introduces:
-
-- deterministic execution  
-- reproducible state transitions  
-- frozen genesis  
-- canonical build + receipt hashes  
-- verified epoch roots (0–4)  
-- full deterministic re‑execution path  
-- automated verification script  
-- unified clock synchronization through Bitcoin  
-- reproducible temporal ordering  
-- deterministic broadcast + webserver hooks (user‑implemented)  
-
-These guarantees establish the AILEE‑Runtime‑Protocol as a **verifiable protocol**, not a prototype.
-
-All core components in this repository are **real implementations** — no stubs, mocks, placeholder cryptographic primitives, or simulated networking. The deterministic runtime, reproducibility package, and Wave Native Network integration operate as fully functional, verifiable subsystems.
-
-However, before mainnet fund custody or production‑grade deployment, several hardening steps remain:
-
-- ZK proof system must be upgraded to audited circuits (Halo2, PLONK, Groth16)  
-- Signature verification requires formal review  
-- Networking layers must undergo security auditing  
-- External broadcast modules must be implemented by the adopting entity  
-- External WebServer modules must be implemented by the adopting entity  
-- Mainnet‑touching RPC logic must be customized per organization  
-- Third‑party audits are required for any production deployment  
-
-The AILEE‑Runtime‑Protocol V12 is a **protocol‑grade deterministic release**, but **not yet a mainnet‑ready financial system**.
-
-> “AILEE‑Runtime‑Protocol is not a prototype anymore — but it is not a custodial mainnet system.”
+Mainnet operation, actual custody, physical trust independence, audited signature implementation and production ZK proof verification require separate external qualification. The observatory is static, read-only and non-custodial, not a live node or public service until separately deployed. Historical releases and design statements below do not supersede these limits.
 
 ---
 
@@ -574,7 +588,7 @@ The **Wave Native Network (WNN)** is a paradigm shift in how decentralized nodes
 WNN introduces a globally synchronized, deterministic oscillator network. It provides a foundational heartbeat for the AILEE L2, allowing distributed nodes to achieve **timing stability** and **identity coherence** without centralized coordination. WNN ensures that all nodes operate within mathematically precise, collision-resistant phase boundaries.
 
 **Integration into AILEE Core Bitcoin L2:**
-Within AILEE Core, WNN guarantees that consensus loops, block production, and federated learning updates occur at precisely verifiable intervals. This eliminates race conditions and non-deterministic timing behaviors, ensuring that distributed coordination is as predictable and stable as the cryptography that secures it. WNN paves the way for a truly ambient, self-orchestrating Bitcoin L2 that functions with machine-like precision.
+Within the bounded WNN model, observed phase progress and epoch rollovers define a reproducible logical execution sequence. The verification campaign does not establish the elimination of race conditions, physical clock drift, or arbitrary distributed consensus timing.
 
 ### V12 Reproducibility Package
 
@@ -606,7 +620,7 @@ The `verify_v12.sh` verification script is an automated utility designed to vali
 
 ### Why This Matters
 
-V12 and WNN together forge an unbreakable chain of deterministic execution. In decentralized networks, non-determinism is the enemy of consensus. By stripping away reliance on local system clocks, non-deterministic scheduling, and floating-point ambiguity, V12 guarantees that the AILEE L2 operates identically across any hardware. Coupled with WNN's phase-coherent coordination, this ensures reproducible state transitions, eliminating state divergence and providing an incredibly stable, auditable infrastructure for Bitcoin L2 and the broader decentralized internet.
+The frozen V12 artifact and WNN model illustrate reproducible execution for their declared fixtures. Cross-platform identity, physical synchronization and the absence of arbitrary state divergence require additional qualification; the v39 dual-clock design deliberately separates local execution from observed external blocks.
 
 ---
 
@@ -635,7 +649,7 @@ V12 and WNN together forge an unbreakable chain of deterministic execution. In d
 - **Offline Verifier**: `ailee_l2_verify` tool for third-party audits.
 
 ### 🌐 Web & API Integration
-- **REST API**: FastAPI-based production server with OpenAPI docs.
+- **REST API**: FastAPI research interface with OpenAPI docs.
 - **Web Dashboard**: Real-time monitoring interface.
 - **Health Checks**: Built-in monitoring and observability.
 
@@ -797,7 +811,7 @@ Within this sequence operates **Isla Mode** — a deterministic heuristic engine
 - **Safety Halt**: Block production pauses if a deep reorg is detected.
 - **State Recovery**: L2 state can be rolled back to the last finalized anchor.
 
-The AILEE‑Runtime‑Protocol is secure to clone and implement because its core architecture is fully deterministic, reproducible, and self‑contained, with no hidden networking, no embedded private keys, and no custodial logic. All critical components—deterministic execution, unified clock synchronization, reproducible state transitions, canonical build hashing, epoch verification, and Wave Native Network integration—operate entirely within the local runtime and do not expose financial pathways or mainnet‑touching operations by default. External communication layers such as broadcast modules, RPC adapters, and WebServer endpoints are intentionally not included, ensuring that each entity (corporate, institutional, or independent) implements its own hardened interfaces, credentials, and security models. This separation makes the protocol safe to clone, audit, extend, and integrate, while preserving strict control over any mainnet‑related functionality. In short, the runtime is secure because it provides deterministic guarantees without assuming custody, leaving all sensitive operations to the cloner’s own infrastructure.
+The repository provides cloneable, inspectable research software, but determinism alone is not a security or deployment certification. The bounded runtime defaults to local simulation for this qualification, and the public observatory has no custody, signer, RPC or mutation capability. Optional adapters, the legacy dashboard and the research API require separate deployment review and must not be exposed as authoritative services.
 
 ---
 
@@ -831,7 +845,7 @@ AILEE-Core is **NOT**:
 - **Configuration**: yaml-cpp, TOML++
 
 ### REST API (Python)
-- **Framework**: FastAPI (async, production-ready)
+- **Framework**: FastAPI (async research interface)
 - **Server**: Uvicorn (ASGI server)
 
 ---
@@ -883,7 +897,7 @@ The deterministic heartbeat loop operates as follows:
 
 ### Deterministic Execution & Bitcoin-Anchored Recovery
 
-The protocol is driven by a **governed heartbeat** that enforces strict **deterministic execution** at every step. This model guarantees that given the same frozen genesis state and sequence of wave-phase boundaries, any node will compute the exact same L2 state root, ensuring absolute **replay guarantees** across disparate environments. To secure this lineage, the runtime employs a **Bitcoin‑anchored recovery** strategy: each finalized state root is formatted as a verifiable Taproot or OP_RETURN commitment and settled to the Bitcoin L1. This establishes an immutable sequence of checkpoints, allowing trust-minimized, deterministic re-execution of the entire L2 state from genesis.
+The governed heartbeat supplies a deterministic logical execution sequence within the declared model. Given the fixed initial state and recorded transition sequence, the bounded replay verifier reconstructs the roots. Local anchor commitments are not automatically settled on Bitcoin. Native configured-observer checks require canonical inclusion and confirmation evidence, which can be invalidated by a reorganization.
 
 ## Deterministic Guarantees Introduced in V13 (Heartbeat Release)
 
@@ -939,19 +953,18 @@ This provides:
 - deterministic re‑execution from genesis  
 - automatic reorg detection  
 
-Nodes can rebuild state with **zero ambiguity** by verifying anchored roots and replaying epochs deterministically.  
-This is a protocol‑level guarantee built on Bitcoin’s immutability.
+Recorded model inputs support deterministic replay within the qualified fixture. External inclusion is conditional on active-chain membership; an earlier confirmed block may become orphaned.
 
 ---
 
-# **AILEE Core — V33 Protocol Upgrade**
+# **Historical AILEE Core — V33 Protocol Upgrade**
 
 AILEE Core V33 introduces a trilogy of deterministic protocol advancements that elevate the system from a high‑performance L2 into a continuous, Bitcoin‑anchored, self‑optimizing execution environment. These three features operate together as a unified architectural layer.
 
 ---
 
 ## **1. Recursive Zero‑Knowledge State Compression (V33 Recursion Layer)**  
-AILEE now verifies each epoch’s proof *inside* the next epoch’s circuit, forming a continuous, self‑compressing chain of mathematical validity.  
+V33 introduced recursive linkage scaffolding and deterministic mock hashing; audited recursive proof verification has not been established.
 This recursion layer introduces:
 
 - A canonical **ZKRecursionBundle** for prior‑epoch proof artifacts  
@@ -960,7 +973,7 @@ This recursion layer introduces:
 - Full epoch‑to‑epoch linkage: state roots, epoch IDs, and public inputs  
 
 **Outcome:**  
-AILEE compresses its entire historical timeline into a single recursive proof, enabling instant node sync and drastically reducing Bitcoin L1 footprint.
+Recursive history compression is the intended architectural direction. Mock proof hashes are not evidence of a verified recursive SNARK or measured instant synchronization.
 
 ---
 
@@ -998,7 +1011,7 @@ AILEE becomes self‑optimizing — adjusting batch size, proof timing, resource
 
 Together, these three layers transform AILEE Core into a deterministic, continuous, Bitcoin‑anchored protocol:
 
-- **Recursive history** → one proof for the entire timeline  
+- **Recursive history** → proof-linkage research scaffolding (production proof verification not established)
 - **Taproot anchoring** → canonical state roots committed directly to Bitcoin  
 - **Autonomous tuning** → stable, adaptive behavior under changing network conditions  
 

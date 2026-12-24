@@ -1,0 +1,634 @@
+{
+  "artifact_sha256_hashes": {
+    "artifacts/v12/ailee_core_v12.bin": "0xbdefa20d54510c6a8b8e56cd51f9dafc3f585df77be3ad6d4079412fc0d03937",
+    "artifacts/v12/v12_build_hash.txt": "0x09eb628cd17dcb05124b79ee411d4f1bfbf6e5738214d60ae35f5f85180700e8",
+    "artifacts/v12/v12_build_manifest.json": "0xe9576ab0527e7e3fb27230936be817f3cf52fd73f4955a91eae5c282c04bd75a",
+    "artifacts/v12/v12_epoch_state_roots.json": "0xcd75d9c57404adf71f066e48f7a1f627b3feafa26d4f84502a67ee293de16957",
+    "artifacts/v12/v12_frozen_genesis.json": "0x7fd82f13ed00ca454606f25a21f35c1901c6489a6b0f2e6edc31752dd029a693",
+    "artifacts/v12/v12_receipt_hash.txt": "0xa8aefd7af414918238f821423ccc65b8abe3628847726c9086007a27ebb1713e",
+    "artifacts/v12/v12_receipt_manifest.json": "0xb02a21d807ce351b641bcacadc2f32243e0135996cd8fd34d96a9f71fe8dfdfd",
+    "artifacts/v12/v12_reexecution_hash.txt": "0xf5656a9f43956dd8679918c8918a320d41219570e322fb896d6500b9494ef67b",
+    "artifacts/v12/v12_reexecution_manifest.json": "0xe62961a5ab1d18eabc01708703eb64b74d6ab0aff569cf7cbafab40e7655b8ca",
+    "artifacts/v39/phase39a_heartbeat_verification.json": "0x015678558d9ee2b1122b750624ecc6ea494ef8b14b0e35ca91853b5f006507ce",
+    "artifacts/v39/phase39b_dual_clock_evidence.json": "0xc249793b32d68f89731f6cb3f1cbda51b9e184bf3e7bb332903b484f04589e9c",
+    "artifacts/v39/phase39c_auth_evidence.json": "0x2d7e67b9907af92927d913b2f709c955ca2d89c4708f30aa54f1fd3931076339",
+    "artifacts/v39/phase39d_independence_evidence.json": "0x031f9c856633e5943a64960e9e2ab378d51c7023c618fae3aaadbc870e1e4f38",
+    "artifacts/v39/phase39e_recovery_evidence.json": "0x9e41a4720855038f48ac7a33a579231d33fa4e598f56ee10603963832952cabc",
+    "artifacts/v39/phase39f_laboratory_report.json": "0x0e8f37e6986aa659ac6da61c31177f7ecc1a06879ff0bb9271645657d0707487"
+  },
+  "baseline_version_preserved": "38.0.0",
+  "boundary_followup": {
+    "path": "artifacts/v39/phase39i_boundary_followup.json",
+    "result_scope": "Focused Python and TypeScript; native hosted qualification pending",
+    "sha256": "0x185552c660e98461e7b74d6c610e170ed5f6ef1adb76449080674364ce52f000"
+  },
+  "branch": "feat/v39-dual-clock-governance",
+  "dual_clock_replay_deterministic_match": true,
+  "dual_clock_replay_journal_hash": "cf29959a4150b9c6b3450fc699617323c9dd62feedf122b2844b21d231d27592",
+  "dual_clock_replay_state_root": "0x5ce57aa89ef252ae245fe5c99a2951c44e32dfa7245fcb91330a9f19b7db6af1",
+  "governed_execution_graph_39h2": {
+    "authority_independently_verified": false,
+    "fixture_source_commit": "8d75c88257c4f56a325b98afc9583bfabf86a375",
+    "hosted_h2": "PENDING",
+    "local_verified": {
+      "cross_run_content_matches": 1,
+      "edges": 544,
+      "envelope_digests": 4,
+      "ledger_content_ids": 2,
+      "synthetic_observation_records": 2,
+      "tests_passed": 16,
+      "vertices": 541,
+      "wal_records": 4
+    },
+    "locally_executed_native_fixtures": [
+      "ailee_recovery_probe bootstrap-commit",
+      "ailee_dual_clock --mode SIMULATED --fast-ticks 60 --required-confs 2"
+    ],
+    "prior_39h1_hosted_ci": {
+      "conclusion": "success",
+      "regtest": "skipped_bitcoin_core_not_installed",
+      "run": 51533827297
+    },
+    "profile": "SYNTHETIC_BOOTSTRAP_RENEW_ENROLL_REVOKE_DUAL_CLOCK_V1",
+    "real_on_chain_settlement": false,
+    "sample_path": "artifacts/v39/phase39h2_governed_graph_sample.json",
+    "sample_sha256": "0x7c3a84a32c7b454dfaf63bb7f31e0d1cc52e82767f5db9ce453d8bbc96f101c6",
+    "snapshot_digest": "86fdfff63c4726052795b57094f632f55bfb748573576e43de257b575e0d6922",
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0xa895d6ff72ea699323bc80be04f6b7005cd318b8ac51c1e63780dcde60f0d916",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x3eddd111bae604cfd667251ba2b7b07ec60be22cc308df82333f30f040ef429c",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xe4eb5b5dd40406cd73fe35e1a9f682279f3d9c25e754327914ec775764a13b78",
+      "scripts/governed_graph.py": "0x0c7ac616deffd36e676d3ce6196db604798aaf35b2032732b96809b3f6658a17",
+      "tests/test_governed_graph.py": "0x8a27c46f4b854d31ebe8aac97576a861e00a372226b1539f03002b3e0b3151aa"
+    }
+  },
+  "graph_explorer_regtest_39h3": {
+    "bitcoin_core": {
+      "archive": "bitcoin-30.2-x86_64-linux-gnu.tar.gz",
+      "archive_digest_verified": true,
+      "archive_sha256": "6aa7bb4feb699c4c6262dd23e4004191f6df7f373b5d5978b5bcdd4bb72f75d8",
+      "release_directory": "https://bitcoincore.org/bin/bitcoin-core-30.2/",
+      "upstream_signatures_verified": false,
+      "version": "30.2"
+    },
+    "hosted_h3": "PENDING",
+    "local_checks": {
+      "governed_graph_unittest_passed": 16,
+      "heartbeat_unittest_passed": 10,
+      "native_execution_scope": "Actual locally compiled C++ CLI, direct invocation of both Python test functions without shared pytest/FastAPI fixture; Bitcoin Core v30.2.0, localhost RPC only, no ZMQ; post-qualified anchor invalidation included",
+      "native_regtest_test_functions_passed": 2,
+      "real_browser": "NOT_EXECUTED_CHROMIUM_BINARY_ABSENT",
+      "viewer_node_vm_groups_passed": 6
+    },
+    "parent_remote_commit": "c9820022826d1f5639902bdf61e9a4f1bb4e97f4",
+    "prior_hosted_run": {
+      "conclusion": "success",
+      "id": 51537094652
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x4f89879671df05ab8232fcf50c5cb9f31e45675953315c39100ab56d01e67e67",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0xf76e6a5b205d72b11344d02fc136f90dfa871320ca708e967383cc1fc9f29828",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xc23a1419b63bf7aef6a6d474710ccbcd2e077bebe9e4762126cd683ecb434b28",
+      "scripts/install_regtest_bitcoin_core.sh": "0x3d5f52eba5c3ded512fd0c9e1c3c94e8c5b7368f4a40db1c28c950c8f83ac358",
+      "tests/test_observatory_viewer.cjs": "0x7b05612bf438f307687e3b1d961668bd5b34cba345a620362650a13e6287628d",
+      "tests/test_regtest_dual_clock.py": "0x1c6ffbc8d783cf203446b0ee17dd0cca02a9688f55b0062009257a8c1482d0ae",
+      "web/observatory/index.html": "0x2080afaf6f5571a3ce790c3d19390d13a7ad72ba9769bf07c2da88bdd6a0fd8f",
+      "web/observatory/observatory.css": "0xf191a46bd3a88dd1ec3aca215e549f87bb5c197299608a08969bf6222aca555a",
+      "web/observatory/observatory.js": "0x1940f758ee85fbf53be2adec6db777f4a47318b50cabf6f8471bd9621417dd62"
+    }
+  },
+  "head_commit_before_manifest": "7bd6c0ea21f83b6e61bcf978ea06d6681f527bec",
+  "heartbeat_build_on": {
+    "cmake_flag": "-DENABLE_HEARTBEAT=ON",
+    "ctest": {
+      "failed": 0,
+      "percent_passed": 100,
+      "total": 18
+    },
+    "heartbeat_500_tick_deterministic_replay_match": true,
+    "heartbeat_log_sha256": "0x886f1ed6d8de230ce636c8563dfecb2fa05b4f38068dcf978f89fd4ce6b7da58",
+    "heartbeat_verifier_output": "Heartbeat log verified: ticks=500, epochs=10, final_state_root=0x7c4da4df23b9a104628ba32aa3c33d006d2453119e4b6717d835b6add5337e64"
+  },
+  "historical_qualification_scope": "Phase 39I prior to boundary follow-up; historical counts and source hashes preserved",
+  "metadata_checker_recheck": {
+    "local_regressions": {
+      "checker_exit_code": 0,
+      "disposition": "matching runtime assignments accepted; conflicting, missing and malformed assignments rejected",
+      "tests_passed": 4,
+      "version": "38.0.0"
+    },
+    "new_hosted_run": "PENDING",
+    "parent_remote_commit": "19f022b83f9cba0adccc0a7f280a599e93a78258",
+    "prior_hosted_run": 51530516333,
+    "prior_hosted_steps": {
+      "heartbeat_ignite": "skipped",
+      "mempool_integration": "success",
+      "metadata": "failure",
+      "native_ctest": "success",
+      "python_tests": "success",
+      "typescript": "success"
+    },
+    "source_sha256_hashes": {
+      "scripts/check-metadata.sh": "0x2cdd38fb2a888ed4b5b4bb049b4215fb992ae8d8557e5cfbb1ee5f4e8d348cb5",
+      "tests/test_metadata_check.py": "0xc8cf099cd8fcc175577ae7bb9d10267da9df390dc83bec619a5eb373eb834bf3"
+    }
+  },
+  "network_observatory": {
+    "hosted_local_log_records_byte_identical": true,
+    "hosted_prior_run": {
+      "heartbeat_build_ctest_ignition": "SUCCESS",
+      "id": 51532127088,
+      "normal_build_test": "SUCCESS",
+      "python_fixture_failure": "Missing psutil; declared .[dev] dependencies now installed"
+    },
+    "limits": "SIMULATED, bounded profile only; no authenticated producer, live network, settlement, authority, or deployment",
+    "local_model_replay": {
+      "edges": 521,
+      "epochs": 10,
+      "independent_epoch_roots": 10,
+      "ticks": 500,
+      "vertices": 522
+    },
+    "local_native_execution": "GCC heartbeat-enabled targeted driver; not full CMake build",
+    "local_tests": {
+      "node_viewer_vm": 2,
+      "python": 10
+    },
+    "new_full_hosted_ci": "PENDING",
+    "phase": "39H",
+    "raw_log_sha256": "0cbf5ac53cd498f7f9fabf9aca573982e8d79cfa81db6dc9c9a3574b9528c572",
+    "sample_file_sha256": "0x7d782191a5d70c3bd39ecdf3d81bec1c3045706342efdab325fb691dbab6d7f4",
+    "sample_path": "artifacts/v39/phase39h_observatory_sample.json",
+    "snapshot_sha256": "92a866ae35dd0e12fa9e4587f9136f8d446e27e6c38fcb5f6fbab936e6695a36",
+    "source_commit": "acfd1e38e7d8f5586c0ebbe5e7a188a219c864ad",
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0xb5500f2df4e02641e97b845fbc04609426b8b1192373e36e51e649cef1c624e3",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x87e78d68270aa6ffb7c5eee0e76e2d82c78a206c149ab6bee8ddff96f306dac3",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xd613f90ce93f3e47c71a4e5b6b992d9a5a6e4a35ede82d9d4d65a450ffdba53c",
+      "scripts/observatory.py": "0x9c2f5689639ffc64d45ffcd64accdecd6138695672349e4c169d4f32bf9a39f8",
+      "tests/test_observatory.py": "0x2ef954980df5bb1afdf5e5357c9b0f139d00f9681d45671b4a30a7cdb4ac8fb6",
+      "tests/test_observatory_viewer.cjs": "0xdd381ecd5c1a8c670282266ff0f1c9389d8bc3ead059796ba8378ba260b87f5c",
+      "web/observatory/index.html": "0x9af1e899c6b01a346895618ddd41d80891c75e96023782d5f0ca505113f74447",
+      "web/observatory/observatory.css": "0xb4d47dd39e9fbe5e5c2f04d2e8640a964e3a5e30c8d3b72ab14cf1bfa4e844e0",
+      "web/observatory/observatory.js": "0x15c40eb8348eaa09d302d2c6170928cd80dfd61f3c043d7ce11653e26bc8a6ec"
+    }
+  },
+  "normal_build_off": {
+    "cmake_flag": "-DENABLE_HEARTBEAT=OFF",
+    "ctest": {
+      "failed": 0,
+      "percent_passed": 100,
+      "total": 18
+    },
+    "heartbeat_disabled_gate_rejected_nonzero_exit": 2
+  },
+  "phase": "39I",
+  "portability_recheck": {
+    "path": "artifacts/v39/phase39i_portability_recheck.json",
+    "result_scope": "Targeted native 8+6 tests; full hosted CI pending",
+    "sha256": "0xcc43e863eb83eed0d144a85aae9e6e3088de56eab48d52cc8206d736f1469d1f"
+  },
+  "proposed_version": "39.0.0",
+  "public_observatory_39h6": {
+    "candidate_domain": "observatory.calintio.com (proposed, unverified, no DNS changes)",
+    "hosted_h6": "PENDING",
+    "local_checks": {
+      "h4_actual_snapshot_discrepancies": 0,
+      "h4_actual_snapshot_replay_total": 25,
+      "public_loader_vm_groups_passed": 5,
+      "real_browser": "PENDING_LOCAL_BINARY_UNAVAILABLE_DOWNLOAD_BLOCKED",
+      "site_unittest_passed": 4,
+      "static_files_http_checked": 12
+    },
+    "parent_remote_commit": "cf839c08b0ff33518cafae5bbecc0129490ccdec",
+    "previous_h4_hosted": {
+      "conclusion": "success",
+      "regtest_artifact": 17748853048,
+      "run": 51540545455,
+      "snapshot_artifact": 17748439633
+    },
+    "retrospective_preview": {
+      "h4_replay_report_path": "artifacts/v39/phase39h6_hosted_h4_replay.json",
+      "h4_replay_sha256": "0x4a5890efcafb6a8afc291e5f356bb0a025c893713841a5831cd4e809aa95b931",
+      "mode": "RETROSPECTIVE_PREVIEW_ONLY",
+      "scope": "actual H4 hosted snapshot and regtest, H5 local replay; new H5 declared context absent; no public promotion",
+      "site_manifest": {
+        "integrity_sha256": "063919a4c6071c3c263f8b79353fb85d457bcfdf78e6e256e2ebb0e0ef135981",
+        "payload": {
+          "boundary": {
+            "authority_independently_verified": false,
+            "live_network": false,
+            "on_chain_settled": false,
+            "producer_authenticated": false
+          },
+          "files": {
+            "evidence/governed-graph.json": {
+              "bytes": 530323,
+              "sha256": "796c9522298c977f2a56535db365deb1cf331461686aa9293a81183937c92b5e"
+            },
+            "evidence/index.html": {
+              "bytes": 5170,
+              "sha256": "2080afaf6f5571a3ce790c3d19390d13a7ad72ba9769bf07c2da88bdd6a0fd8f"
+            },
+            "evidence/manifest.json": {
+              "bytes": 1670,
+              "sha256": "08d103579dc78cc8220b0e468997f9204834a4ca26539b68ee8e3d51277fc359"
+            },
+            "evidence/observatory.css": {
+              "bytes": 3124,
+              "sha256": "052b9235cb11a593c6af5fe4a3f860cc1fe4aeaf72016f1e169babb6ba52f627"
+            },
+            "evidence/observatory.js": {
+              "bytes": 12528,
+              "sha256": "1940f758ee85fbf53be2adec6db777f4a47318b50cabf6f8471bd9621417dd62"
+            },
+            "evidence/observatory.json": {
+              "bytes": 355315,
+              "sha256": "9d80a755cc580db442bd5b58770ed4022253873261fe030cbb0a12b92629ee37"
+            },
+            "evidence/snapshot.html": {
+              "bytes": 2358,
+              "sha256": "2182abe24464e932593f8179f56507804f7404c9ff1dc8baac1ec5c6f6f5c6d3"
+            },
+            "index.html": {
+              "bytes": 6815,
+              "sha256": "ce1c2ff29e98cc2bf361a3dcdc17c34935733f7fb8e4d8c83c5897749158606c"
+            },
+            "public-loader.js": {
+              "bytes": 7186,
+              "sha256": "c9fd93f4b225204a9e9f38d0714b3863637b78fc50d654fa37c42b50c7834621"
+            },
+            "public.css": {
+              "bytes": 807,
+              "sha256": "4fbb2c10f69c48884b376fa8d16f43de11b8eadd53937b67984f8808864b8fd9"
+            },
+            "qualification.json": {
+              "bytes": 6231,
+              "sha256": "4a5890efcafb6a8afc291e5f356bb0a025c893713841a5831cd4e809aa95b931"
+            }
+          },
+          "mode": "RETROSPECTIVE_PREVIEW_ONLY",
+          "same_workflow_context_checked": false,
+          "schema": "ailee-observatory-site-v1",
+          "snapshot_digest": "cff8325b545f0ca9aa8bf90c72c1590d969f0935139ff46cc38451cabaa30855",
+          "snapshot_id": "20261224T080653Z-run-51540545455-attempt-1-53a7063fd7f96f5fbce5add337dfdcadb3dd6a654657337f3bbcdac7c62ca17f"
+        }
+      }
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x11c71023846d757826f629dcbd20dbeed1f8def309c12e3fc6898a749311cae5",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0xbb11f64ae0f0d92b115b13ac66e57bbf0c3b8f460728b74ac0b886eb19a96350",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0xd565c7a498901ebff41f296707d8c4710b4b267f39383419cdb391f024fd346c",
+      "docs/v39/PUBLIC_OBSERVATORY_DEPLOYMENT.md": "0xcf1e6b56b7d3e7a8100683224e8a6bb655873ee0b253dec469fa1acd300a10c0",
+      "scripts/observatory_site.py": "0x347cda7c1629ef169f15b6ee0c820faf31adb4fedb1d390c7fddc9b4b53ebee9",
+      "tests/observatory_site_browser_smoke.cjs": "0xb6ab6c8783f9f009e15d9bb8075bc67b0dc038e88ab365866b41992b6f052b72",
+      "tests/test_observatory_public_loader.cjs": "0x57591fc07691e4166ef3e8bbd22f4125932e9dd51b633b842593372513e55dc7",
+      "tests/test_observatory_site.py": "0x319d58d7a75b4a24aa9fa9456efbb80d208b17cd806e0df4c611ecbb0ef24f9d",
+      "web/observatory_public/public-loader.js": "0xc9fd93f4b225204a9e9f38d0714b3863637b78fc50d654fa37c42b50c7834621",
+      "web/observatory_public/public.css": "0x4fbb2c10f69c48884b376fa8d16f43de11b8eadd53937b67984f8808864b8fd9"
+    }
+  },
+  "publication_39h4": {
+    "h3_hosted_normal_gate": {
+      "errors": 0,
+      "failures": 0,
+      "heartbeat": "in_progress_at_observation",
+      "job_conclusion": "success",
+      "regtest_artifact_id": 17748982954,
+      "run_id": 51538990393,
+      "skipped": 0,
+      "tests": 2
+    },
+    "h4_hosted": "PENDING",
+    "local_tests": {
+      "governed_graph_unittest_passed": 16,
+      "heartbeat_unittest_passed": 10,
+      "publication_unittest_passed": 11,
+      "viewer_node_vm_groups_passed": 6
+    },
+    "parent_remote_commit": "e289103853873b43c434fbfca42f3e02f7c7866f",
+    "retrospective_package": {
+      "governed_graph_artifact_id": 17749050060,
+      "heartbeat_artifact_id": 17748461373,
+      "manifest": {
+        "integrity_sha256": "38f91e7291f4aee2614b12b7644c0d688faa93fad080712c711270fc9678a3b8",
+        "payload": {
+          "boundary": {
+            "authority_independently_verified": false,
+            "live_network": false,
+            "on_chain_settled": false,
+            "previous_snapshot_digest": null,
+            "producer_authenticated": false,
+            "publication_mode": "STATIC_SIMULATED_RESEARCH_SNAPSHOT"
+          },
+          "files": {
+            "governed-graph.json": {
+              "bytes": 530323,
+              "sha256": "93b21ca7b9f5e305ac3789b7e1f7aae4c0343d73572033d7f8acbc9c18b09482"
+            },
+            "index.html": {
+              "bytes": 5170,
+              "sha256": "2080afaf6f5571a3ce790c3d19390d13a7ad72ba9769bf07c2da88bdd6a0fd8f"
+            },
+            "observatory.css": {
+              "bytes": 3124,
+              "sha256": "052b9235cb11a593c6af5fe4a3f860cc1fe4aeaf72016f1e169babb6ba52f627"
+            },
+            "observatory.js": {
+              "bytes": 12528,
+              "sha256": "1940f758ee85fbf53be2adec6db777f4a47318b50cabf6f8471bd9621417dd62"
+            },
+            "observatory.json": {
+              "bytes": 355315,
+              "sha256": "2c9d7901b70735ad2e7b2edee7c3e2b982bc121f9bff206299d12c7b8f53959c"
+            },
+            "snapshot.html": {
+              "bytes": 2358,
+              "sha256": "960249f73aa29285dfa55a269681778acbab862e4435d0fa9412a80b079542b5"
+            }
+          },
+          "schema": "ailee-observatory-publication-v1",
+          "snapshot_id": "20261224T074415Z-run-51537094652-attempt-1-d12ddc2f9f99cb296220805dc47dba2816b386c2dbf623f77d5a622114f0c48b",
+          "source": {
+            "checkout_sha": "a10ae5892faf6ca3ab81f90be123de8fcefece9b",
+            "provenance": "DECLARED_CI_COORDINATES_NOT_AUTHENTICATED",
+            "run_attempt": "1",
+            "run_id": "51537094652"
+          },
+          "summary": {
+            "edges": 544,
+            "epochs": 10,
+            "graph_digest": "340b38345d33f6cdb3787e94432df49e3c22aa6aabb91f7382848b9f571a9d8b",
+            "heartbeat_digest": "41a8e4da44f643038e6f6f5a2d75f8f889da3763cce06eb190665608d1f60109",
+            "packaged_at_utc": "2026-12-24T07:55:43Z",
+            "recorded_at_utc": "2026-12-24T07:44:15Z",
+            "reported_packaging_delay_seconds": 688,
+            "ticks": 500,
+            "vertices": 541
+          }
+        }
+      },
+      "run_attempt": 1,
+      "scope": "Actual H.2 hosted immutable-workflow artifacts, local H.4 packager and viewer, not hosted H.4 execution",
+      "source_run": 51537094652,
+      "verified": true
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x7e63da31a64582b4c4058426bec80b146771832ba31659152836d5da34157609",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x982b46466140e0de9463bef65dfdb4ed80101043039dae95686116b1f328b4a6",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0x7e8c7e5588fa3c9610bdc13ecd4907e23815af11b146fd1454e1651f7be284e0",
+      "scripts/observatory_publication.py": "0x624978cea72433d13b50f3e0a991bc21d2ce2ddd9f4eebb7c7f24e10dd70cb35",
+      "tests/test_observatory_publication.py": "0xb8587b23af4aad67a4ad182d5ff7a518746bedee78a340802c5968a5b0a7dc93",
+      "web/observatory/observatory.css": "0x052b9235cb11a593c6af5fe4a3f860cc1fe4aeaf72016f1e169babb6ba52f627"
+    }
+  },
+  "pytest_suite": {
+    "command": ".venv/bin/python -m pytest -v",
+    "exit_code": 0,
+    "summary": "================= 67 passed, 1 deselected, 2 warnings in 5.55s ================="
+  },
+  "release_reconciled": true,
+  "release_reconciliation": {
+    "fresh_hosted_qualification": "PENDING",
+    "frozen_archive_sha256": {
+      "artifacts/v39/hosted_run_51543685319/README.md": "d12901fc4966fac6e3e7591daafaa96bd7a0b4c597a460428a489938b7420900",
+      "artifacts/v39/hosted_run_51543685319/observatory-browser-qualification.json": "38f22f92ac399929979f2a05f55e8425172e1fdb0bc5413def8acf5cbf993615",
+      "artifacts/v39/hosted_run_51543685319/observatory-qualification.json": "535852e2e0c60422d127f6cc3624640b035aca27229f3b7096c577cea385fa34",
+      "artifacts/v39/hosted_run_51543685319/observatory-site.zip": "f25eb83cc6918a407eb94765e50611e0f01edf2ac26d3a777012c710bad080dc",
+      "artifacts/v39/hosted_run_51543685319/regtest-qualification-context.json": "72fea5fe17a12fe1d12423a8ac22b5f81960f51d17a34fb48d6f3ab4c71d867d",
+      "artifacts/v39/hosted_run_51543685319/regtest-qualification.xml": "4c2ff2716968318ff4f5082156a26f8d0463b963e217fb8e2d8b3bbec8ad67c4",
+      "artifacts/v39/hosted_run_51543685319/site-manifest.json": "9a3efb711bf2e306d50c29fe11656ce047293e6c7e8123ff23f191578b113571"
+    },
+    "frozen_v12_artifacts_verified": 9,
+    "local_frozen_hosted_archive_regression_passed": 3,
+    "local_metadata_regression_passed": 8,
+    "observed_prior_hosted_results": {
+      "browser": "Chrome/159.0.8154.58",
+      "browser_report_artifact_id": 17751522352,
+      "browser_report_sha256": "38f22f92ac399929979f2a05f55e8425172e1fdb0bc5413def8acf5cbf993615",
+      "heartbeat_ctest_suites_passed": 18,
+      "heartbeat_pytest_passed": 49,
+      "jest_suites_passed": 8,
+      "jest_tests_passed": 18,
+      "mempool_integration_passed": 1,
+      "normal_ctest_suites_passed": 18,
+      "normal_pytest_deselected": 1,
+      "normal_pytest_passed": 125,
+      "offline_viewer_node_groups_passed": 6,
+      "public_loader_node_groups_passed": 5,
+      "regtest_report_artifact_id": 17750878028,
+      "required_regtest_skips": 0,
+      "required_regtest_tests_passed": 2,
+      "scientific_report_artifact_id": 17750794787,
+      "site_digest": "98aafb3fa68093aa0f481d8346f25e10922e6d72ba91759768009976ea8dad76",
+      "site_zip_artifact_id": 17751291994
+    },
+    "prior_hosted_conclusion": "success",
+    "prior_metadata_version": "38.0.0",
+    "prior_run_attempt": 1,
+    "prior_workflow_run_id": 51543685319,
+    "qualified_prior_checkout": "b77e185a7acfb56b7fe837510f834b12bbb046a3",
+    "qualified_prior_pr_head": "556d7c7377770793c3411c24196691e0d8537e82",
+    "reconciled_source_sha256": {
+      "CHANGELOG.md": "0x22ae5514d9108d93840ee5edde37b8cb71038afd564b1989f410ea59f0cafea0",
+      "CITATION.cff": "0xc05043c9c583556c3745c5e2c5116c1256e8a1f65a2ad53cf30f999455b176b1",
+      "CMakeLists.txt": "0xc65962c86f8d802b8d8e466c17cfe0d17af861d9abbcf1745dfd7dd9e95eea9d",
+      "README.md": "0x66f6c98fe498dc90401758a98565196566280872720427c2891a5559d9607154",
+      "api/config.py": "0x2012bd4dc2586c0a383bcbc835bded0430cf972298e8fedefb52ae25bd8987b8",
+      "api/routers/v37.py": "0x9cd0246af0a566d759ec278191c64cdb8b0eaf582dd02a72c3aec73fa95ed3e9",
+      "docs/RELEASE.md": "0xcb545ffeb6a97bb22234bbbd3b978e2f514e29b111a9b8a40efd165caa8e23d0",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0xbb94a2029f589202c392085a6b2026de30231d07810aaee58006401c8c8e3a1c",
+      "docs/v39/CLAIM_TO_EVIDENCE_MATRIX.md": "0x28295bac6480ef2f252f0f052483404c822154466476cfb0ccdcccc17b6775ce",
+      "docs/v39/RESIDUAL_RISK_REGISTER.md": "0xc31f7ec84da9591d573bb69a5bcb532a8e47fd28ba4212d4c1ddb1bc27257333",
+      "examples/WebServerDemo.cpp": "0xac54a132eb71457bf87803c841aba19be2da751e6266a6f60495168f780b11a1",
+      "include/ailee/protocol/RuntimeProtocol.hpp": "0xb63bd7b589520001537ed334bca2ba9043a7efcdd7ff541132446147010e9198",
+      "package-lock.json": "0x4c8e2969c7b72dd30ee5a72199e7af65be9cd261ccaaf57ce80fccd9554acfe8",
+      "package.json": "0x9cc0be5b458a2cd623bbe147da7d33cf98d3efd17ae362d2cd8dd63cf5c3e743",
+      "pyproject.toml": "0x0223d750a4ca1613c2abbc958b9eb07f6ccd6b0067aa3e6109e78eacb8c3725e",
+      "scripts/check-metadata.sh": "0x19a96412fcca5a37343485628fd662cc0f764c88788c123206bab9ceaeee54bf",
+      "src/ailee/protocol/RuntimeProtocol.cpp": "0xfaeab4d7d3d3e5ae6759a0e85812d879f3ec4ceb55e1d018f5fed5e2346d60f3",
+      "src/compartments.ts": "0xda9b2f3f66f5f0e626b823ca2653549e3504c52f924694a5b436ce310897b098",
+      "src/ledger.ts": "0x519c58b20da99134a436b635da61782130ab1931170a4779037593809cd6cee2",
+      "tests/test_metadata_check.py": "0x14033c964a4ac3d920c8e103e4cdb418b095f1e5d05777e51233255d44209292",
+      "tests/test_v37_api.py": "0x442c64a9648c89d0afd8ea70c3ec2a588bb747f0ba7984369470e52864483a71",
+      "tests/test_v37_protocol.cpp": "0x0c2cd75181f4ece3d3eefb6e4814f67964eb97709923bdcc02b865935db91968",
+      "tests/test_v39_frozen_hosted_evidence.py": "0xb7c50e161b68b054439d840950909d18e0624c849527a021a7e5adf734b395b8",
+      "tests/test_v39_mutation_gates.py": "0x48bdf5632cffb323f0a5a32a41e234731b243569f1fa706b3e102f41df182fcd",
+      "web/index.html": "0xbc0b93e6cad47907cbea2824041f3a747e671ba8c14aab0b07b8c957a0a2e023"
+    },
+    "scope": "Author-approved metadata/documentation/archival reconciliation; no merge/tag/release or public deployment; current head CI pending",
+    "version": "39.0.0"
+  },
+  "scientific_qualification_39h5": {
+    "hosted_h5": "PENDING",
+    "local_regression_groups": {
+      "governed_graph_unittest_passed": 16,
+      "heartbeat_unittest_passed": 10,
+      "publication_unittest_passed": 11,
+      "qualification_unittest_passed": 6,
+      "viewer_node_vm_groups_passed": 6
+    },
+    "parent_remote_commit": "c290d0ab125f7fb7b4a64594afe39bdc950449b9",
+    "retrospective_evidence": {
+      "mutation_summary": {
+        "discrepancies": 0,
+        "negative_cases": 23,
+        "negative_cases_rejected": 23,
+        "positive_controls": 2,
+        "positive_controls_accepted": 2,
+        "total": 25
+      },
+      "path": "artifacts/v39/phase39h5_retrospective_qualification.json",
+      "reference": {
+        "canonical_envelopes": 3,
+        "content_file_digests": 6,
+        "domains": {
+          "governance": 15,
+          "heartbeat": 522,
+          "observation": 4
+        },
+        "edge_classes": {
+          "CROSS_RUN_CONTENT_MATCH_NOT_SHARED_IDENTITY": 1,
+          "HASH_CHAIN_CONSISTENT_NOT_AUTHENTICATED": 6,
+          "INDEPENDENT_MODEL_RECONSTRUCTION": 521,
+          "RECORDED_CLAIM_NOT_INDEPENDENT_AUTHORIZATION": 15,
+          "SIMULATED_OBSERVATION_NOT_BITCOIN_SETTLEMENT": 1
+        },
+        "empty_epoch_roots": 10,
+        "final_tick_root": "0x83c227a177a5cef75606383dfd81334d4dcff4e2efb2b8429fceb3c78892e1c7",
+        "graph_edges": 544,
+        "graph_vertices": 541,
+        "local_commitments": 10,
+        "snapshot_addresses": 1,
+        "snapshot_digest": "38f91e7291f4aee2614b12b7644c0d688faa93fad080712c711270fc9678a3b8",
+        "snapshot_id": "20261224T074415Z-run-51537094652-attempt-1-d12ddc2f9f99cb296220805dc47dba2816b386c2dbf623f77d5a622114f0c48b",
+        "synthetic_block_and_journal_pairs": 2,
+        "tick_roots": 500,
+        "vertex_classes": {
+          "HASH_CHAIN_CONSISTENT_NOT_AUTHENTICATED": 6,
+          "INDEPENDENT_MODEL_RECONSTRUCTION": 522,
+          "MODEL_CONTEXT_HASH_MATCH_NO_SIGNATURE_EVIDENCE": 4,
+          "RECORDED_CLAIM_NOT_INDEPENDENT_AUTHORIZATION": 7,
+          "SIMULATED_OBSERVATION_NOT_BITCOIN_SETTLEMENT": 2
+        },
+        "wal_record_digests": 4
+      },
+      "regtest": {
+        "declared_same_workflow_context_checked": false,
+        "errors": 0,
+        "failures": 0,
+        "report_sha256": "e74717c182c09948806d047aecfad2e92c97c7e15f0af440a66c9b225c032c22",
+        "skipped": 0,
+        "test_names": [
+          "test_dual_clock_cli_mode_guards_and_replay",
+          "test_regtest_observation_unavailable_and_controlled_reorg"
+        ],
+        "tests": 2
+      },
+      "regtest_artifact_id": 17748982954,
+      "regtest_report_source_run": 51538990393,
+      "same_workflow_context_checked": false,
+      "sha256": "0x747ea4af6e0241292b831084dc4bb0770f00a761b75c2cdcf7330f3434de336f",
+      "snapshot_source_run": 51537094652
+    },
+    "source_sha256_hashes": {
+      ".github/workflows/ci.yml": "0x2a3388750d28b4478b411906f2c5147b8ad3c3fdff82d2cb4645bc7aabbdf19f",
+      "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x696f931b91859c23774c30a55ea7ca2dae079125fb8cd8467890adb4198c7b12",
+      "docs/v39/NETWORK_OBSERVATORY.md": "0x4fc61ae8731f25aafcf4ce3a64d7f202cdb747933bad30be4325abacf13327e5",
+      "scripts/observatory_qualification.py": "0x406d03754a4f3ac5abf9e4a53873dd021fb9fd872cebf6d4bd93e080b3c5eea0",
+      "tests/test_observatory_qualification.py": "0x6df064ff7aba5df8b166f33508640714a6a90aa55d6967c17757c260df27e246"
+    }
+  },
+  "source_sha256_hashes": {
+    ".github/workflows/ci.yml": "0x9dd46e7c2ac471d35b327ab87c78bd64a8ec8236997dd80dc9f1b29acaec3806",
+    "CMakeLists.txt": "0x0ffb78aa80337f0b91188b89e25495b786ecbe0c79cd2d89a28a8cf2ef8affd4",
+    "Dockerfile": "0x89879e0bee5d96512c789434edc82423c69f744ab6dc6354cde8dd195946c4ca",
+    "api/bitcoin_rpc_failover.py": "0x675bbb9115d677ce2d9c34c5d7879b81f4d9a4980f1817ac48d95967eed731c1",
+    "api/main.py": "0xbb96ac41e037c4b28f3e459de486e5feb6e9072bf4e8e670cfd479882e03452a",
+    "api/routers/dual_clock.py": "0x5f3f56e8262af34630b2c476a2f32e0cac3e73f6ac8dca88911a5a53b0bc2286",
+    "api/routers/v37.py": "0x263529491a2df9332c72afb96e1a239615248b1147c9b6400f511a9c09001dbe",
+    "api/routers/v39_epoch_recovery.py": "0x3d761241765918da87a01a11f3a3210c0f718e28ca4c97ee1e764fc0bf2a570e",
+    "api/routers/v39_governance.py": "0x3ee98d4fffb40d735320147497ef2e12d987296ebfc278e7d788a6a0dc0b13a3",
+    "api/routers/v39_independence.py": "0xcb6ca187bd994b05f40c8bd636ab641f7e8048eb6bba8a65908f3d6d4507b919",
+    "docs/V39_PROPOSED_RELEASE_REPORT.md": "0x8018705c7fb666cb636b128cc5edb2994098dbeded07f74c9c02ebd2f97f1972",
+    "docs/v39/CLAIM_TO_EVIDENCE_MATRIX.md": "0x0704e5a8b69f7497e2a2318e1cb21e6ab163b860535f6eccfe39b049d8d21b68",
+    "docs/v39/MATHEMATICAL_ANALYSIS_V39.md": "0x2a92af4d64fd06d163725c8d2c5399fb688dabfd3dafc851cf787b51baa9d0c4",
+    "docs/v39/PERFORMANCE_REPORT_V39.md": "0x4a7a455603c1238300ae7945d25059e66ba5addb13ee334f2535d134ef48254e",
+    "docs/v39/RESIDUAL_RISK_REGISTER.md": "0x136bef455efec44d281ed3041aed3528873c2817d031f7624c0de6efeef279aa",
+    "docs/v39/THREAT_MODEL_V39.md": "0x968f8e42e32b66e25a8d329137faa51aa65ddf8c323fb26ee7380ba1d88a441d",
+    "include/ailee/approval/ApprovalGate.hpp": "0x61c5a7458fdb8ffd4caae689238911c8c0c90946d6a7a69947d225948c318df6",
+    "include/ailee/auth/AuthorizationEnvelope.hpp": "0x1da3accd9c07c695e6baadac24937ca591060d04626b9d4c4910fbf6bd523b2b",
+    "include/ailee/auth/CryptoVerifier.hpp": "0xe267edd7630d6d1fed0d7ab0e987d93051cc39772b3fc7aefe0c04a8e4977a73",
+    "include/ailee/dual_clock/BitcoinRpcObserver.hpp": "0x0518dd56bcf79ba40ff09291cfe1576d95dbb3ee2eae22d9f6fd07dac7d48148",
+    "include/ailee/dual_clock/CheckpointStateMachine.hpp": "0x81475dd4743e84b216040a893953737fc01ebff47a40286ab075af8326a105cb",
+    "include/ailee/dual_clock/DualClockRuntime.hpp": "0xdfc4ddb32c881e40c0dc8518b9d13e278eddc5541969709f1fd9914676e05038",
+    "include/ailee/dual_clock/DualClockTypes.hpp": "0xa5f91b1e20a4042c7e452e52445bb87311f7eaec0e3ca123297de50102ed5f17",
+    "include/ailee/dual_clock/ObservationJournal.hpp": "0xb055168b50bf9202a9c8104e59ebd07530e8342f4466592c5676efcf7ba8f6b6",
+    "include/ailee/governance/GovernanceConstitution.hpp": "0xbac17317596231ceb0e2446a81530fa9b8d89f2e6419c8b6263581b35c0b016a",
+    "include/ailee/independence/IndependenceOracle.hpp": "0xf84580be684b19ef6a2f4ee2c4ba87ee5f347184d72d628077f7f10c2021da61",
+    "include/ailee/independence/TrustGraph.hpp": "0x29cf21bbaf5d449efdcec3a70720fcc508eddbf49dcf85a9aabad68725d9d375",
+    "include/ailee/ledger/AlcoaLedger.hpp": "0xb7165ae3e91f9a794998879e5c505a92e29cbd70828aec5f5a8088f9804e62bf",
+    "include/ailee/protocol/EpochLifecycleManager.hpp": "0x56c13ddfd54cf2bbcf2dbde2a44de28face513e2d383d3321fc61c04811fad2c",
+    "include/ailee/protocol/RuntimeProtocol.hpp": "0x97e55adfef23c51c008586d4542b7582ed07fa7ac495fc272cd9ec98e8084a46",
+    "include/ambient_ai_epoch.hpp": "0xa113a5d9db829a55cc40547b5b0e26889b646fdc971c115c483d977dc3886ea2",
+    "include/ambient_ai_taproot_anchor.hpp": "0x00ad854433bac44f07c9f15ae0f7baec0186a3c198297d20bef6097ac517c755",
+    "scripts/qualify_v39.py": "0x0ab01f8f1e7ffc3eb413e9831883b8687da7f257f4fd03ea4f249e3a72768985",
+    "scripts/run_phase39f_laboratory.py": "0x06a5e5c60be0f181ba63f19beffc83289af27afc21a6c377f09295b3a0c1478c",
+    "scripts/verify_heartbeat_log.py": "0xbb53ef0341d0ba9a7fad18dc784cdba3cbf24a4d9bca322fd3ca28cc90b493de",
+    "src/ailee/approval/ApprovalGate.cpp": "0xb09ae725d8db866bad8968ad6ab278ebd2dfce5a63e9c775bbf7e7c404960036",
+    "src/ailee/auth/AuthorizationEnvelope.cpp": "0x7be54694362ef64f528deda64d78de0079b3fbf0a7e881d027cfaff9ab929a05",
+    "src/ailee/auth/CryptoVerifier.cpp": "0xba8985d0f81c61ee99630fc5ca739dc43ff547fc5ecd7cb952e78d3b96e264f2",
+    "src/ailee/dual_clock/BitcoinRpcObserver.cpp": "0x1ef35df93c83f222b10fcd93849969048840c9229e89ac921c2cfeefafbd74f6",
+    "src/ailee/dual_clock/CheckpointStateMachine.cpp": "0x2d2efe8d1d99a7ea29843d8bced3c5b471f05807447b2a9bee5023a8646db3e4",
+    "src/ailee/dual_clock/DualClockRuntime.cpp": "0xf837e70bc8fb5593c5ed608afb6738b9ffa8eb2fe3ab40205fab6e83803cb566",
+    "src/ailee/dual_clock/DualClockTypes.cpp": "0xe3b729245ce5ed322791ecaceef9fc6755df8e837d270eb92d2ec1521e3ca796",
+    "src/ailee/dual_clock/ObservationJournal.cpp": "0x8a78922490f5926b68ee87067224a4bb659f6b7ab6bc94cd665d1ae5ca3cb6d6",
+    "src/ailee/independence/IndependenceOracle.cpp": "0x85d3d448327ebeb7733ce4653620ea1c4a908439438e97156c371bf23acbfdf6",
+    "src/ailee/independence/TrustGraph.cpp": "0xea7ca9f6a6b6fcaea7e41f0af06011711fc88bdb48aee0713e242eec683606ad",
+    "src/ailee/ledger/AlcoaLedger.cpp": "0x6a9e7d5296b80e60809a561bebc412855c171c3669ef2646cc545f9c1d44c65c",
+    "src/ailee/protocol/EpochLifecycleManager.cpp": "0x7f1a2213c37301df64e8d0e99b70b7c7464a7bffd98068c4c626ad10a5e9a2c8",
+    "src/ailee/protocol/RuntimeProtocol.cpp": "0xdb450f0005cbbaf917edbe300d2643b8e8447e6c17a1aa3a71bd46ab023e71da",
+    "src/consensus/ambient_ai_l2_merkleization.cpp": "0x4165007b621a5e59836593ea3837de8586d2778523dd815ebc99ef4fd5521b82",
+    "src/dual_clock.ts": "0xc79415ad051d0ca3c444f5b22a51aaee15695d8cb36bfb069758ebbd5070cd7c",
+    "src/governance.ts": "0x8f93aae4462ca13ee78773b20b6585205e75752bb10b91ff850030407b608849",
+    "src/heartbeat/EpochScheduler.cpp": "0x09163914a67aeb10eff19d8d35aa5e2171b4e5e018e29e7f13d977d9974e7ba6",
+    "src/heartbeat/EpochScheduler.hpp": "0xdc18491c945dff2a094e600cff80847a596ab168f48aecb2127709f5f0e1b8b8",
+    "src/heartbeat/HeartbeatOrchestrator.cpp": "0xf39c0c226c54c663b0ff657d94fdc0b1badc2dcdd17647cc5f645e3d4e85fed2",
+    "src/heartbeat/HeartbeatOrchestrator.hpp": "0xcc373749ebb939dcd89c1bf91676e2747afcba1089105973caa1f11e4431c8be",
+    "src/heartbeat/HeartbeatRunner.cpp": "0xd79f76693e8d52a80d7d6e2c79bbff38b859471baa16e6c65fad1aeffd7e6b2f",
+    "src/heartbeat/HeartbeatRunner.hpp": "0xcaa34f1889a2f3388467fb3fe33587b6c7792a8c29bb0538d222d22c0381208f",
+    "src/heartbeat/WavePhaseController.cpp": "0x491f5986065c61abbb7ecb4a132839ef0dd8fc3291f152d96dedbfa6449180d9",
+    "src/heartbeat/WavePhaseController.hpp": "0x2f1af4c916a8152068a7b2fceeb1601541b1c662b55ff85c9dc80e00000aac67",
+    "src/index.ts": "0x044e704d20f603dfe501549d8efe17fef79314c326533166beb075fc13cc5f84",
+    "src/l1/BitcoinZMQListener.h": "0x65b1f3b130b9627c3745c7d8d71200b4d0ed4335ac20fb38ab03c284803b4c2a",
+    "src/main.cpp": "0x3f5d7877f2202e9fd7578d7bb16aaef3684b110cd43038d16e1f858677465019",
+    "src/rpc/BitcoinRPCClient.h": "0x89b35adf88fccc13c77e43a41187bd7c4dc982d3e85fdc3d752c16d936462c2b",
+    "src/tools/ailee_dual_clock_cli.cpp": "0x40e3b27453732798cd8ae66bfd56d08ea77550388cdca119fdca44c5cc580671",
+    "src/tools/ailee_independence_cli.cpp": "0xf8c072f47dde8675705eccf33ae73b9bacc46a451de2dae249a354a69435d6cf",
+    "src/tools/ailee_recovery_probe.cpp": "0xaf402a9cfcd4c395843e343b093d4601d4d2551c3ffded4dbdf384ca03d3a8fe",
+    "src/tools/ailee_resilience_lab.cpp": "0xa3dddd51c3d1ab7d87ad55b757ebba75a67b3c0b18f7752b0570b859bcb2c731",
+    "src/wnn/core/wave_native_network_core.cpp": "0xc6650a5f17cc0afb1af5a38403c1d0c11c3518f1d02c797a0e9ba553f3853ddb",
+    "src/wnn/core/wave_native_network_core.hpp": "0x59b4900244685db265a05defd0fc45469ecd77b9097ce34f0391fea92fb5f134",
+    "tests/commclock/dual_clock.test.ts": "0xd6553e5db420bfa8ad12ed0a060e73761c693349b30fbf3cd6f7456628734bbe",
+    "tests/commclock/v39_auth.test.ts": "0xd77d9150b139be5dec02e3a3397d2bab4afddc3c29e38e2c84000260682cb8ce",
+    "tests/test_dual_clock.cpp": "0xdd2dd2414a5d5a1267b840e208dbcff2ff925b00f86f4803455798bdc5fda6f2",
+    "tests/test_dual_clock_api.py": "0x2e612ff825cf61de343ecbd4664c5a8ea6e19c19bb5b8e578b04990e3887e313",
+    "tests/test_heartbeat_activation.cpp": "0xa771561b3f3869d0c9ee9536b7a4ec85df0b886b589c5227bc15f3a58cb6c328",
+    "tests/test_heartbeat_verification.py": "0x4c6de26463da946b86397b85a95a8e6ab345a004937a567522c4303d9a22cebf",
+    "tests/test_regtest_dual_clock.py": "0xa69c454288610acd56396d31a0e90b0818cdb38c547bacd78ac72445a54f9b73",
+    "tests/test_v39_auth.cpp": "0xf5499da20d7695766ebd1625784efac5bdc6711896a8e6ef5c32ddfceab66efb",
+    "tests/test_v39_epoch_recovery.cpp": "0x3a84a2baa1388fa1901e3e73f31a74afd3be1890bd348fa3f6c707478ef823fa",
+    "tests/test_v39_epoch_recovery_api.py": "0x03955708b1d77a870627f314d1911f6a19f3dfe39e34934f3bffbe3799bf15b0",
+    "tests/test_v39_governance_api.py": "0xeff14ed3b363864e339c9844d7f0a6c1f9ceba17bcc00f930eeb9afa64f08c6c",
+    "tests/test_v39_independence.cpp": "0x5e46f4f8e13f5eeb4d6ff40abaae7abf5ca8a2eb74ded1c69f149f8d9e4ac77f",
+    "tests/test_v39_independence_api.py": "0x1004c81a0f71074134b738b6697738519ec65c54ddc615fe282ae843274b491e",
+    "tests/test_v39_laboratory.cpp": "0xfb9a01d1ff9b0ab4b24b692e089773b5ce9a06cc42c95804bfd820b321c4798c",
+    "tests/test_v39_laboratory_py.py": "0x8ba76d7c76a203a922932b535f641532e74908873985d1f16b198c5321bc2477",
+    "tests/test_v39_mutation_gates.py": "0x34c26bfca3f91da1939d24657503252563d2bf33d0bce6c7b07d212928ecfdaa"
+  },
+  "typescript_suite": {
+    "jest_suites": "8 passed, 8 total",
+    "jest_tests": "18 passed, 18 total",
+    "typecheck_exit_code": 0
+  }
+}

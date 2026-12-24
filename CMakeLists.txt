@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(AILEE_Core VERSION 38.0.0 LANGUAGES CXX)
+project(AILEE_Core VERSION 39.0.0 LANGUAGES CXX)
 
 include_directories(/opt/homebrew/include)
 link_directories(/opt/homebrew/lib)
@@ -31,7 +31,7 @@ if(NOT AILEE_BUILD_NUMBER)
     set(AILEE_BUILD_NUMBER "0")
 endif()
 if(NOT AILEE_PROTOCOL_VERSION)
-    set(AILEE_PROTOCOL_VERSION "38.0.0")
+    set(AILEE_PROTOCOL_VERSION "39.0.0")
 endif()
 
 # Build type default to Release for performance
@@ -66,22 +66,40 @@ find_package(OpenSSL REQUIRED)
 # 2. CURL (Required for BitcoinRPCClient.h & BitcoinAdapter RPC)
 find_package(CURL REQUIRED)
 
-# 3. ZeroMQ & cppzmq (Required for BitcoinZMQListener.h)
-# We use PkgConfig as a fallback for Linux/Unix environments
+# 3. ZeroMQ & cppzmq (optional Bitcoin notification transport).
+# Ubuntu 22.04 ships both zmq.h and zmq.hpp in libzmq3-dev.
+# Determine availability from the same target/headers/library used for linking,
+# not ZeroMQ_FOUND, which can be false when manual discovery succeeds.
+option(AILEE_REQUIRE_ZMQ "Require ZeroMQ support at configure time" OFF)
 find_package(PkgConfig QUIET)
 if(PKG_CONFIG_FOUND)
     pkg_check_modules(PC_LIBZMQ QUIET libzmq)
 endif()
 
 find_package(ZeroMQ QUIET)
-if(NOT ZeroMQ_FOUND)
-    # If standard find fails, try PkgConfig hints
-    find_path(ZeroMQ_INCLUDE_DIR zmq.h HINTS ${PC_LIBZMQ_INCLUDE_DIRS})
-    find_library(ZeroMQ_LIBRARY zmq HINTS ${PC_LIBZMQ_LIBRARY_DIRS})
-endif()
-
-# Find the C++ bindings (header only usually)
 find_package(cppzmq QUIET)
+
+set(AILEE_ZMQ_AVAILABLE FALSE)
+if(TARGET cppzmq)
+    add_library(ailee_zmq INTERFACE)
+    target_link_libraries(ailee_zmq INTERFACE cppzmq)
+    set(AILEE_ZMQ_AVAILABLE TRUE)
+else()
+    find_path(ZeroMQ_INCLUDE_DIR zmq.h HINTS ${PC_LIBZMQ_INCLUDE_DIRS})
+    find_path(CPPZMQ_INCLUDE_DIR zmq.hpp HINTS ${PC_LIBZMQ_INCLUDE_DIRS})
+    find_library(ZeroMQ_LIBRARY zmq HINTS ${PC_LIBZMQ_LIBRARY_DIRS})
+    if(ZeroMQ_INCLUDE_DIR AND CPPZMQ_INCLUDE_DIR AND ZeroMQ_LIBRARY)
+        add_library(ailee_zmq INTERFACE)
+        target_include_directories(ailee_zmq INTERFACE ${ZeroMQ_INCLUDE_DIR} ${CPPZMQ_INCLUDE_DIR})
+        target_link_libraries(ailee_zmq INTERFACE ${ZeroMQ_LIBRARY})
+        set(AILEE_ZMQ_AVAILABLE TRUE)
+    endif()
+endif()
+if(AILEE_ZMQ_AVAILABLE)
+    target_compile_definitions(ailee_zmq INTERFACE AILEE_HAS_ZMQ=1)
+elseif(AILEE_REQUIRE_ZMQ)
+    message(FATAL_ERROR "ZeroMQ was required, but libzmq and the C++ headers could not be found")
+endif()
 
 # 4. JsonCpp (For RPC parsing in BitcoinAdapter)
 find_package(jsoncpp CONFIG QUIET)
@@ -402,6 +420,7 @@ set(AILEE_CORE_SOURCES
     src/heartbeat/DeterministicEpochExecutorWrapper.cpp
     src/heartbeat/BitcoinAnchoringInterface.cpp
     src/heartbeat/HeartbeatOrchestrator.cpp
+    src/heartbeat/HeartbeatRunner.cpp
 )
 
 
@@ -663,6 +682,61 @@ target_link_libraries(ailee_l2_verify
         OpenSSL::Crypto
 )
 
+add_executable(ailee_dual_clock
+    src/tools/ailee_dual_clock_cli.cpp
+)
+target_include_directories(ailee_dual_clock PRIVATE include src)
+target_link_libraries(ailee_dual_clock
+    PRIVATE
+        ailee_adapters
+        ailee_l5_compression
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
+add_executable(ailee_independence_audit
+    src/tools/ailee_independence_cli.cpp
+)
+target_include_directories(ailee_independence_audit PRIVATE include src)
+target_link_libraries(ailee_independence_audit
+    PRIVATE
+        ailee_adapters
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
+add_executable(ailee_resilience_lab
+    src/tools/ailee_resilience_lab.cpp
+)
+target_include_directories(ailee_resilience_lab PRIVATE include src)
+target_link_libraries(ailee_resilience_lab
+    PRIVATE
+        ailee_adapters
+        ailee_l5_compression
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
+add_executable(ailee_recovery_probe
+    src/tools/ailee_recovery_probe.cpp
+)
+target_include_directories(ailee_recovery_probe PRIVATE include src)
+target_link_libraries(ailee_recovery_probe
+    PRIVATE
+        ailee_adapters
+        ailee_l5_compression
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ${CURL_LIBRARIES}
+        Threads::Threads
+)
+
 # Link yaml-cpp if found (for policy system)
 if(yaml-cpp_FOUND)
     target_link_libraries(ailee_node PRIVATE yaml-cpp)
@@ -687,16 +761,9 @@ else()
     message(WARNING "libp2p not found - P2P networking will use stub implementation")
 endif()
 
-# Robust ZeroMQ Linking
-if(TARGET cppzmq)
-    target_link_libraries(ailee_node PRIVATE cppzmq)
-    target_compile_definitions(ailee_node PRIVATE AILEE_HAS_ZMQ=1)
-elseif(ZeroMQ_LIBRARY)
-    # Fallback if the target doesn't exist (manual linking)
-    target_link_libraries(ailee_node PRIVATE ${ZeroMQ_LIBRARY})
-    target_compile_definitions(ailee_node PRIVATE AILEE_HAS_ZMQ=1)
-else()
-    message(WARNING "ZeroMQ not found - real-time Bitcoin event listening will be disabled")
+# Share the exact same ZeroMQ feature definition across both native targets.
+if(AILEE_ZMQ_AVAILABLE)
+    target_link_libraries(ailee_node PRIVATE ailee_zmq)
 endif()
 
 # --- 2. Adapter Library (Static) ---
@@ -707,7 +774,17 @@ add_library(ailee_adapters STATIC
     src/ailee/interpretation/InterpretationEngine.cpp
     src/ailee/compartments/CompartmentStateMachine.cpp
     src/ailee/approval/ApprovalGate.cpp
+    src/ailee/auth/AuthorizationEnvelope.cpp
+    src/ailee/auth/CryptoVerifier.cpp
+    src/ailee/independence/TrustGraph.cpp
+    src/ailee/independence/IndependenceOracle.cpp
     src/ailee/protocol/RuntimeProtocol.cpp
+    src/ailee/protocol/EpochLifecycleManager.cpp
+    src/ailee/dual_clock/DualClockTypes.cpp
+    src/ailee/dual_clock/BitcoinRpcObserver.cpp
+    src/ailee/dual_clock/ObservationJournal.cpp
+    src/ailee/dual_clock/CheckpointStateMachine.cpp
+    src/ailee/dual_clock/DualClockRuntime.cpp
     src/webserver/RouteRegistry.cpp
     src/kernel/Hooks.cpp
     src/runtime/StateProjection.cpp
@@ -840,13 +917,24 @@ if(LIBP2P_FOUND)
     target_compile_definitions(ailee_adapters PUBLIC AILEE_HAS_LIBP2P=1)
 endif()
 
-# Robust ZeroMQ Linking for library
-if(TARGET cppzmq)
-    target_link_libraries(ailee_adapters PUBLIC cppzmq)
-    target_compile_definitions(ailee_adapters PUBLIC AILEE_HAS_ZMQ=1)
-elseif(ZeroMQ_LIBRARY)
-    target_link_libraries(ailee_adapters PUBLIC ${ZeroMQ_LIBRARY})
-    target_compile_definitions(ailee_adapters PUBLIC AILEE_HAS_ZMQ=1)
+# Propagate the same ZeroMQ headers, link library and feature definition.
+if(AILEE_ZMQ_AVAILABLE)
+    target_link_libraries(ailee_adapters PUBLIC ailee_zmq)
+endif()
+
+# ============================================================================
+# Heartbeat Orchestrator Activation Gate
+# ============================================================================
+
+option(ENABLE_HEARTBEAT "Enable Heartbeat Orchestrator bounded simulation and daemon heartbeat mode" OFF)
+if(ENABLE_HEARTBEAT)
+    target_compile_definitions(ailee_node PRIVATE AILEE_ENABLE_HEARTBEAT=1)
+    target_compile_definitions(ailee_adapters PUBLIC AILEE_ENABLE_HEARTBEAT=1)
+    message(STATUS "Heartbeat Mode: ENABLED")
+else()
+    target_compile_definitions(ailee_node PRIVATE AILEE_ENABLE_HEARTBEAT=0)
+    target_compile_definitions(ailee_adapters PUBLIC AILEE_ENABLE_HEARTBEAT=0)
+    message(STATUS "Heartbeat Mode: DISABLED")
 endif()
 
 # ============================================================================
@@ -1073,10 +1161,15 @@ message(STATUS "   Optimization:     ${CMAKE_CXX_FLAGS_RELEASE}")
 message(STATUS "-------------------------------------------------------------")
 message(STATUS "   OpenSSL:          ${OPENSSL_VERSION}")
 message(STATUS "   CURL:             ${CURL_VERSION_STRING}")
-message(STATUS "   ZeroMQ:           ${ZeroMQ_FOUND}")
-if(ZeroMQ_FOUND)
-    message(STATUS "     - Include:      ${ZeroMQ_INCLUDE_DIR}")
-    message(STATUS "     - Library:      ${ZeroMQ_LIBRARY}")
+message(STATUS "   ZeroMQ:           ${AILEE_ZMQ_AVAILABLE}")
+if(AILEE_ZMQ_AVAILABLE)
+    if(TARGET cppzmq)
+        message(STATUS "     - Provider:     cppzmq CMake target")
+    else()
+        message(STATUS "     - C headers:    ${ZeroMQ_INCLUDE_DIR}")
+        message(STATUS "     - C++ headers:  ${CPPZMQ_INCLUDE_DIR}")
+        message(STATUS "     - Library:      ${ZeroMQ_LIBRARY}")
+    endif()
 endif()
 message(STATUS "   JsonCpp:          ${jsoncpp_FOUND}")
 message(STATUS "   yaml-cpp:         ${yaml-cpp_FOUND}")
@@ -1087,6 +1180,7 @@ message(STATUS "   Governance:       DAO, Circuit Breaker")
 message(STATUS "   Multi-Chain:      Global Seven (7+ adapters)")
 message(STATUS "   AmbientAI:        Mesh Intelligence (Federated)")
 message(STATUS "   Policy System:    ${yaml-cpp_FOUND}")
+message(STATUS "   Heartbeat Mode:   ${ENABLE_HEARTBEAT}")
 message(STATUS "   Web Server:       Enabled (port 8080)")
 message(STATUS "   Build Tests:      ${BUILD_TESTS}")
 message(STATUS "=============================================================")
@@ -1100,11 +1194,11 @@ if(NOT yaml-cpp_FOUND)
     message(STATUS "")
 endif()
 
-if(NOT ZeroMQ_FOUND)
+if(NOT AILEE_ZMQ_AVAILABLE)
     message(STATUS "")
     message(STATUS "⚠️  WARNING: ZeroMQ not found")
-    message(STATUS "    Real-time Bitcoin monitoring will fall back to polling")
-    message(STATUS "    Install: sudo apt-get install libzmq3-dev libcppzmq-dev")
+    message(STATUS "    Event listener disabled; RPC polling remains independent")
+    message(STATUS "    Ubuntu 22.04: sudo apt-get install libzmq3-dev")
     message(STATUS "")
 endif()
 
@@ -1149,6 +1243,36 @@ if(BUILD_TESTS)
     target_include_directories(test_isla_mode PRIVATE include src)
     target_link_libraries(test_isla_mode PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
     add_test(NAME IslaModeEngineTests COMMAND test_isla_mode)
+
+    add_executable(heartbeat_tests tests/test_heartbeat_activation.cpp)
+    target_include_directories(heartbeat_tests PRIVATE include src)
+    target_link_libraries(heartbeat_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
+    add_test(NAME HeartbeatTests COMMAND heartbeat_tests)
+
+    add_executable(dual_clock_tests tests/test_dual_clock.cpp src/rpc/RpcSandboxSimulator.cpp)
+    target_include_directories(dual_clock_tests PRIVATE include src)
+    target_link_libraries(dual_clock_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
+    add_test(NAME DualClockTests COMMAND dual_clock_tests)
+
+    add_executable(v39_auth_tests tests/test_v39_auth.cpp)
+    target_include_directories(v39_auth_tests PRIVATE include src)
+    target_link_libraries(v39_auth_tests PRIVATE ailee_adapters ailee_l5_compression GTest::gtest GTest::gtest_main)
+    add_test(NAME V39AuthTests COMMAND v39_auth_tests)
+
+    add_executable(v39_independence_tests tests/test_v39_independence.cpp)
+    target_include_directories(v39_independence_tests PRIVATE include src)
+    target_link_libraries(v39_independence_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
+    add_test(NAME V39IndependenceTests COMMAND v39_independence_tests)
+
+    add_executable(v39_epoch_recovery_tests tests/test_v39_epoch_recovery.cpp)
+    target_include_directories(v39_epoch_recovery_tests PRIVATE include src)
+    target_link_libraries(v39_epoch_recovery_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
+    add_test(NAME V39EpochRecoveryTests COMMAND v39_epoch_recovery_tests)
+
+    add_executable(v39_laboratory_tests tests/test_v39_laboratory.cpp)
+    target_include_directories(v39_laboratory_tests PRIVATE include src)
+    target_link_libraries(v39_laboratory_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
+    add_test(NAME V39LaboratoryTests COMMAND v39_laboratory_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests

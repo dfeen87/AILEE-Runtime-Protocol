@@ -25,6 +25,22 @@ class EndpointStatus(Enum):
     UNKNOWN = "unknown"
 
 
+class DualClockOperatingMode(Enum):
+    """Explicitly separated Bitcoin observation modes (no cross-mode fallback)."""
+    SIMULATED = "SIMULATED"
+    REGTEST_OBSERVATION = "REGTEST_OBSERVATION"
+    MAINNET_READ_ONLY = "MAINNET_READ_ONLY"
+
+
+READ_ONLY_RPC_METHODS = frozenset({
+    "getblockchaininfo",
+    "getblockcount",
+    "getblockhash",
+    "getblockheader",
+    "getchaintips",
+})
+
+
 @dataclass
 class BitcoinRPCEndpoint:
     """Bitcoin RPC endpoint configuration"""
@@ -65,7 +81,10 @@ class BitcoinRPCFailoverManager:
         health_check_interval: int = 30,
         max_retries: int = 3,
         circuit_breaker_threshold: int = 5,
-        circuit_breaker_timeout: int = 60
+        circuit_breaker_timeout: int = 60,
+        read_only: bool = True,
+        operating_mode: DualClockOperatingMode = DualClockOperatingMode.REGTEST_OBSERVATION,
+        opt_in_mainnet_read_only: bool = False,
     ):
         """
         Initialize failover manager
@@ -76,6 +95,9 @@ class BitcoinRPCFailoverManager:
             max_retries: Maximum retry attempts per endpoint
             circuit_breaker_threshold: Failures before circuit opens
             circuit_breaker_timeout: Seconds before retry on open circuit
+            read_only: Enforce strict read-only RPC method allowlist
+            operating_mode: Explicit operating mode separation
+            opt_in_mainnet_read_only: Explicit opt-in required for MAINNET_READ_ONLY
         """
         if not endpoints:
             raise ValueError("At least one Bitcoin RPC endpoint required")
@@ -83,12 +105,20 @@ class BitcoinRPCFailoverManager:
             raise ValueError("max_retries must be at least 1")
         if circuit_breaker_threshold < 1:
             raise ValueError("circuit_breaker_threshold must be at least 1")
-        
+        if operating_mode == DualClockOperatingMode.MAINNET_READ_ONLY:
+            if not read_only:
+                raise PermissionError("MAINNET_READ_ONLY mode forbids write authority")
+            if not opt_in_mainnet_read_only:
+                raise PermissionError("MAINNET_READ_ONLY requires explicit opt_in_mainnet_read_only=True")
+
         self.endpoints = sorted(endpoints, key=lambda x: x.priority)
         self.health_check_interval = health_check_interval
         self.max_retries = max_retries
         self.circuit_breaker_threshold = circuit_breaker_threshold
         self.circuit_breaker_timeout = circuit_breaker_timeout
+        self.read_only = read_only
+        self.operating_mode = operating_mode
+        self.opt_in_mainnet_read_only = opt_in_mainnet_read_only
         
         self._lock = threading.Lock()
         self._health_check_thread = None
@@ -213,6 +243,12 @@ class BitcoinRPCFailoverManager:
         Raises:
             Exception: If all endpoints fail
         """
+        if self.operating_mode == DualClockOperatingMode.SIMULATED:
+            raise PermissionError("SIMULATED mode cannot issue live Bitcoin RPC calls (no automatic fallback)")
+        if self.read_only and method not in READ_ONLY_RPC_METHODS:
+            raise PermissionError(
+                f"RPC method '{method}' blocked in read-only observation mode ({self.operating_mode.value})"
+            )
         params = params or []
         last_exception = None
         

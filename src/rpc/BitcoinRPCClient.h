@@ -45,9 +45,10 @@ public:
     BitcoinRPCClient(const std::string& rpcUser,
                      const std::string& rpcPassword,
                      const std::string& rpcUrl = "http://127.0.0.1:8332",
-                     bool simulationMode = false)
+                     bool simulationMode = false,
+                     bool readOnlyMode = false)
         : rpcUser_(rpcUser), rpcPassword_(rpcPassword), rpcUrl_(rpcUrl),
-          simulationMode_(simulationMode), lastError_(RpcErrorState::NONE) {
+          simulationMode_(simulationMode), readOnlyMode_(readOnlyMode), lastError_(RpcErrorState::NONE) {
         
         // Initialize CURL globally (should be done once per app, but safe here with flags)
         curl_global_init(CURL_GLOBAL_ALL);
@@ -55,6 +56,14 @@ public:
 
     ~BitcoinRPCClient() {
         curl_global_cleanup();
+    }
+
+    void setReadOnlyMode(bool readOnly) {
+        readOnlyMode_ = readOnly;
+    }
+
+    bool isReadOnlyMode() const {
+        return readOnlyMode_;
     }
 
     // Retrieves the last deterministic error state
@@ -72,6 +81,15 @@ public:
      * Used by the Bridge to settle Gold conversions or Recovery flows.
      */
     bool broadcastCheckpoint(const std::string& hexTx) {
+        if (readOnlyMode_) {
+            std::cerr << "[RPC] Broadcast blocked: client is in READ_ONLY observation mode." << std::endl;
+            return false;
+        }
+#if defined(AILEE_BITCOIN_WRITE_DISABLED)
+        (void)hexTx;
+        std::cerr << "[RPC] Broadcast blocked at compile time (AILEE_BITCOIN_WRITE_DISABLED)." << std::endl;
+        return false;
+#else
         if (lastError_ != RpcErrorState::NONE) {
             std::cerr << "[RPC] Client in deterministic error state. Broadcast blocked." << std::endl;
             return false;
@@ -88,6 +106,7 @@ public:
         
         std::cerr << "[RPC] TX Broadcast Failed." << std::endl;
         return false;
+#endif
     }
 
     /**
@@ -167,6 +186,7 @@ private:
     std::string rpcPassword_;
     std::string rpcUrl_;
     bool simulationMode_;
+    bool readOnlyMode_{false};
     RpcErrorState lastError_;
     RpcSandboxSimulator simulator_;
     std::mutex clientMutex_; // Ensures thread safety for CURL calls

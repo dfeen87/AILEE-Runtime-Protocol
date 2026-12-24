@@ -60,6 +60,7 @@
 // Web Server for HTTP API
 #include "AILEEWebServer.h"
 #include "l4/ClusterSim.h"
+#include "heartbeat/HeartbeatRunner.hpp"
 
 // ---------------------------------------------------------
 // Activation Broadcast
@@ -1097,8 +1098,33 @@ public:
 // Main entry point with enhanced error handling and metrics
 // ---------------------------------------------------------
 int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
+    ailee::heartbeat::HeartbeatCliOptions cli_opts;
+    std::string cli_error;
+    if (!ailee::heartbeat::parse_cli_args(argc, argv, cli_opts, cli_error)) {
+        std::cerr << "[ERROR] " << cli_error << "\n\n"
+                  << ailee::heartbeat::format_cli_usage(argc > 0 ? argv[0] : "ailee_node");
+        return 2;
+    }
+
+    if (cli_opts.show_help) {
+        std::cout << ailee::heartbeat::format_cli_usage(argc > 0 ? argv[0] : "ailee_node");
+        return 0;
+    }
+
+    if (cli_opts.simulate_wnn) {
+        const auto sim_summary = ailee::heartbeat::run_bounded_wnn_simulation(
+            cli_opts, std::cout, std::cerr
+        );
+        return sim_summary.success ? 0 : 2;
+    }
+
+    if (cli_opts.heartbeat && cli_opts.web_mode) {
+#if !defined(AILEE_ENABLE_HEARTBEAT) || AILEE_ENABLE_HEARTBEAT == 0
+        std::cerr << "[ERROR] Heartbeat mode requested via --heartbeat, but binary was built with -DENABLE_HEARTBEAT=OFF\n";
+        return 2;
+#endif
+    }
+
     // Install signal handlers first
     installSignalHandlers();
     

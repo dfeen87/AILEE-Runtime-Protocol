@@ -14,6 +14,37 @@ This change improves alignment between documentation and current implementation 
 
 ---
 
+## v39.0.0 — Bitcoin-Anchored Dual-Clock Governance & Authority Continuity
+
+### Added
+- Opt-in bounded heartbeat with deterministic tick roots, epoch rollover, local anchor commitments and independent fixed-profile replay.
+- Separate fast execution and external observation clocks, configured-observer exact commitment inclusion checks, and reorganization handling.
+- Context-bound native authorization, epoch-bound approval and recovery, canonical ALCOA/WAL evidence, and conservative treatment of unavailable cryptographic or proof capabilities.
+- Structural trust-dependency hypergraphs, bounded exact cut and quorum comparisons, and seed-reproducible resilience laboratory with explicit availability/containment distinctions.
+- Read-only governed graph, dated canonical snapshot packaging, 25-case scientific qualification, and a static public observatory candidate. The wrapper uses fixed same-origin evidence files, never a wallet, node RPC, or command endpoint.
+- Pinned Bitcoin Core 30.2 isolated regtest CI, matched workflow qualification context, and actual desktop/mobile Chrome gate.
+
+### Changed
+- Legacy `/v36` and `/v37` decisions remain advisory; HTTP governance mutations are disabled by default and isolated research responses are non-durable/non-authoritative.
+- Reconciled release metadata at 39.0.0; preserved historical v12 artifacts and old evidence verbatim. Strengthened metadata checks to include CMake fallback, package lock, runtime header and legacy status.
+- Reconciled release documentation to separate synthetic execution from regtest, modeled context from signature authority, and static snapshot integrity from public availability.
+
+### Qualification
+The pre-reconciliation PR head `556d7c7` passed both hosted jobs in run
+[51543685319](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/runs/51543685319):
+18/18 CTest suites in each build, 125 normal pytest passes plus isolated regtest
+and mempool gates, 49 heartbeat-specific pytest passes, 8 Jest suites/18 tests,
+25 package cases with zero discrepancies, and an actual Chrome desktop/mobile
+smoke gate. The frozen qualified site and reports are in
+`artifacts/v39/hosted_run_51543685319/`. The release-metadata head requires its
+own fresh successful CI; no tag, release, public deployment or DNS change is
+implied by this entry.
+
+See [qualification and release readiness](docs/V39_PROPOSED_RELEASE_REPORT.md)
+and [residual risks](docs/v39/RESIDUAL_RISK_REGISTER.md).
+
+---
+
 ## v38.0.0 — BEDROCK Engineering Baseline
 
 - Bound governance approval to posture and coherence values produced by the runtime's authoritative telemetry evaluation.

@@ -5,6 +5,64 @@
 namespace ailee {
 namespace wnn {
 
+bool is_valid_wave_state(const WaveState& state, std::string* reason) {
+    auto fail = [reason](const char* msg) {
+        if (reason) *reason = msg;
+        return false;
+    };
+
+    if (!std::isfinite(state.A) || !std::isfinite(state.theta) ||
+        !std::isfinite(state.omega) || !std::isfinite(state.x_dot) ||
+        !std::isfinite(state.ts)) {
+        return fail("Non-finite field in WaveState");
+    }
+    if (std::abs(state.A) > WaveDomainBounds::kMaxAmplitude) {
+        return fail("WaveState.A exceeds domain bound");
+    }
+    if (std::abs(state.x_dot) > WaveDomainBounds::kMaxVelocity) {
+        return fail("WaveState.x_dot exceeds domain bound");
+    }
+    if (state.omega < 0.0 || state.omega > WaveDomainBounds::kMaxOmega) {
+        return fail("WaveState.omega outside [0, kMaxOmega]");
+    }
+    if (state.theta < 0.0 || state.theta > WaveDomainBounds::kMaxTheta) {
+        return fail("WaveState.theta outside [0, kMaxTheta]");
+    }
+    if (state.ts < 0.0 || state.ts > WaveDomainBounds::kMaxTimestamp) {
+        return fail("WaveState.ts outside [0, kMaxTimestamp]");
+    }
+    return true;
+}
+
+bool DuffingOscillator::step_checked(WaveState& state, std::string* reason) {
+    if (!is_valid_wave_state(state, reason)) {
+        return false;
+    }
+
+    const WaveState backup_state = state;
+    const KahanCompensators backup_comp = get_compensators();
+
+    step(state);
+
+    if (!is_valid_wave_state(state, reason)) {
+        state = backup_state;
+        set_compensators(backup_comp);
+        return false;
+    }
+    return true;
+}
+
+KahanCompensators DuffingOscillator::get_compensators() const {
+    return KahanCompensators{sum_x_c_, sum_v_c_, sum_ts_c_, sum_theta_c_};
+}
+
+void DuffingOscillator::set_compensators(const KahanCompensators& compensators) {
+    sum_x_c_ = compensators.sum_x_c;
+    sum_v_c_ = compensators.sum_v_c;
+    sum_ts_c_ = compensators.sum_ts_c;
+    sum_theta_c_ = compensators.sum_theta_c;
+}
+
 void DuffingOscillator::step(WaveState& state) {
     // Default Duffing Constants
     double delta_c = 0.1;

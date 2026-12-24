@@ -1,8 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
-#include <cstdint>
 
 namespace ailee::ledger {
 
@@ -34,6 +34,15 @@ struct AlcoaEntry {
     double temporal_coherence_index{0.0};
     double signal_energy{0.0};
     double coherence_score{0.0};
+
+    // Context-bound governance provenance (Phase 39C/39E)
+    std::string policy_version;
+    std::string policy_digest;
+    std::string envelope_digest;
+    std::string runtime_network_id;
+    std::string transition_context;
+    bool qualified_authorization{false};
+    uint32_t distinct_verified_signers{0};
 };
 
 class AlcoaLedger {
@@ -47,9 +56,12 @@ public:
     AlcoaEntry get_latest_entry() const;
     size_t size() const { return ledger_entries_.size(); }
 
+    /// Verifies hash & parent linkage across every restored entry before replacing ledger state.
+    bool restore_verified_entries(std::vector<AlcoaEntry> entries, std::string* err = nullptr);
+
     static std::string compute_entry_hash(const AlcoaEntry& entry);
 
-private:
+protected:
     std::vector<AlcoaEntry> ledger_entries_;
 };
 

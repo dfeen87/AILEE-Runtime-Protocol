@@ -3,6 +3,14 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  # Conservative daily cadence after merge to the default branch; not a
+  # real-time heartbeat service. No website deployment in this workflow.
+  schedule:
+    - cron: '23 6 * * *'
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -11,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -49,7 +59,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -DBUILD_TESTS=ON
+          cmake -S . -B build -DBUILD_TESTS=ON -DAILEE_REQUIRE_ZMQ=ON
 
       - name: Build
         run: |
@@ -63,7 +73,42 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e '.[dev]'
-          pytest
+          pytest --ignore=tests/test_regtest_dual_clock.py
+
+      - name: Install pinned Bitcoin Core 30.2 (regtest only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          core_dir="$(mktemp -d "${RUNNER_TEMP}/ailee-core.XXXXXX")"
+          ./scripts/install_regtest_bitcoin_core.sh "$core_dir"
+          echo "$core_dir" >> "$GITHUB_PATH"
+
+      - name: Required isolated Bitcoin Core regtest qualification
+        env:
+          AILEE_REQUIRE_REGTEST: '1'
+        run: |
+          set -euo pipefail
+          command -v bitcoind
+          command -v bitcoin-cli
+          pytest tests/test_regtest_dual_clock.py --junitxml=regtest-qualification.xml
+          version_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$version_dir"' EXIT
+          core_version="$(bitcoind -datadir="$version_dir" --version)"
+          core_version="${core_version%%$'\n'*}"
+          python3 scripts/observatory_qualification.py regtest-context \
+            --report regtest-qualification.xml --source-commit "$(git rev-parse HEAD)" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --version "$core_version" --out regtest-qualification-context.json
+
+      - name: Upload isolated regtest test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitcoin-regtest-qualification-attempt-${{ github.run_attempt }}
+          path: |
+            regtest-qualification.xml
+            regtest-qualification-context.json
+          if-no-files-found: warn
 
       - name: Mempool integration test
         env:
@@ -110,6 +155,7 @@ jobs:
           npm ci
           npm run typecheck
           npm test -- --runInBand
+          node --test tests/test_observatory_viewer.cjs
 
       - name: Release metadata consistency
         run: ./scripts/check-metadata.sh
@@ -121,6 +167,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -146,9 +194,14 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           source $HOME/.cargo/env
 
+      - name: Set up Python (Heartbeat Verification)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Configure (Heartbeat Mode)
         run: |
-          cmake -S . -B build -DENABLE_HEARTBEAT=ON -DBUILD_TESTS=ON
+          cmake -S . -B build -DENABLE_HEARTBEAT=ON -DBUILD_TESTS=ON -DAILEE_REQUIRE_ZMQ=ON
 
       - name: Build (Heartbeat Mode)
         run: |
@@ -159,12 +212,175 @@ jobs:
           ctest --test-dir build --output-on-failure
 
       - name: Ignite Heartbeat
+        shell: bash
         run: |
+          set -euo pipefail
           timeout 45s ./build/ailee_node --heartbeat --simulate-wnn --ticks 500 \
             | tee heartbeat_log.txt
+          python3 scripts/verify_heartbeat_log.py \
+            --log heartbeat_log.txt \
+            --expected-ticks 500 \
+            --min-epochs 1 \
+            --out-report heartbeat_verification.json
+
+      - name: Heartbeat Gate & Mutation Tests
+        run: |
+          python -m pip install -e '.[dev]'
+          pytest tests/test_heartbeat_verification.py tests/test_observatory.py tests/test_governed_graph.py tests/test_observatory_publication.py tests/test_observatory_qualification.py tests/test_observatory_site.py
+
+      - name: Build and independently verify read-only Network Observatory bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/observatory.py build \
+            --log heartbeat_log.txt \
+            --out observatory.json \
+            --source-commit "$(git rev-parse HEAD)" \
+            --recorded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --run-id "${GITHUB_RUN_ID}"
+          python3 scripts/observatory.py verify --bundle observatory.json
+
+      - name: Reconstruct governed execution graph from isolated native fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$probe_dir"' EXIT
+          ./build/ailee_recovery_probe bootstrap-commit --dir "$probe_dir" > "$probe_dir/probe-summary.json"
+          ./build/ailee_dual_clock --mode SIMULATED --fast-ticks 60 --required-confs 2 > "$probe_dir/dual-observation.json"
+          python3 scripts/governed_graph.py build \
+            --heartbeat observatory.json \
+            --wal "$probe_dir/accepted_journal.jsonl" \
+            --probe "$probe_dir/probe-summary.json" \
+            --dual "$probe_dir/dual-observation.json" \
+            --source-commit "$(git rev-parse HEAD)" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --out governed-graph.json
+          python3 scripts/governed_graph.py verify --bundle governed-graph.json
+
+      - name: Upload Governed Execution Graph
+        uses: actions/upload-artifact@v4
+        with:
+          name: governed-execution-graph-attempt-${{ github.run_attempt }}
+          path: governed-graph.json
+          if-no-files-found: error
+
+      - name: Upload Network Observatory Evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-observatory-attempt-${{ github.run_attempt }}
+          path: |
+            observatory.json
+            web/observatory/
+          if-no-files-found: error
 
       - name: Upload Heartbeat Log
         uses: actions/upload-artifact@v4
         with:
-          name: heartbeat-log
-          path: heartbeat_log.txt
+          name: heartbeat-log-attempt-${{ github.run_attempt }}
+          path: |
+            heartbeat_log.txt
+            heartbeat_verification.json
+
+
+      # Run only after all preceding normal/native heartbeat gates succeed.
+      # This artifact is a distributable static directory, not a deployment.
+      - name: Assemble and independently verify dated observatory snapshot
+        id: publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_commit="$(git rev-parse HEAD)"
+          python3 scripts/observatory_publication.py build \
+            --heartbeat observatory.json --graph governed-graph.json \
+            --out observatory-publication --source-commit "$source_commit" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --packaged-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > publication-build.json
+          python3 scripts/observatory_publication.py verify \
+            --directory observatory-publication --source-commit "$source_commit" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" > publication-verify.json
+          cmp publication-build.json publication-verify.json
+          cat publication-verify.json
+          snapshot_id="$(python3 -c 'import json; print(json.load(open("publication-verify.json"))["snapshot_id"])')"
+          echo "snapshot_id=$snapshot_id" >> "$GITHUB_OUTPUT"
+
+      - name: Retrieve current workflow isolated regtest evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: bitcoin-regtest-qualification-attempt-${{ github.run_attempt }}
+          path: regtest-evidence
+
+      - name: Independently qualify snapshot and run adversarial campaign
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/observatory_qualification.py qualify \
+            --directory observatory-publication \
+            --regtest-report regtest-evidence/regtest-qualification.xml \
+            --regtest-context regtest-evidence/regtest-qualification-context.json \
+            --require-context --out observatory-qualification.json
+
+      - name: Upload scientific qualification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-qualification-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-qualification.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload verified observatory snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-snapshot-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-publication/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Stage static observatory site from qualified snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/observatory_site.py build \
+            --package observatory-publication --qualification observatory-qualification.json \
+            --regtest-report regtest-evidence/regtest-qualification.xml \
+            --regtest-context regtest-evidence/regtest-qualification-context.json \
+            --directory observatory-site
+          python3 scripts/observatory_site.py verify \
+            --package observatory-publication --qualification observatory-qualification.json \
+            --regtest-report regtest-evidence/regtest-qualification.xml \
+            --regtest-context regtest-evidence/regtest-qualification-context.json \
+            --directory observatory-site
+
+      - name: Set up Node.js for public observatory tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify static loader and actual headless browser
+        shell: bash
+        env:
+          AILEE_OBSERVATORY_SITE_DIR: observatory-site
+        run: |
+          set -euo pipefail
+          node --test tests/test_observatory_public_loader.cjs tests/test_observatory_browser_cleanup.cjs
+          CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          export CHROME_BIN
+          node tests/observatory_site_browser_smoke.cjs observatory-site observatory-browser-qualification.json
+
+      - name: Upload browser qualification
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-browser-qualification-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-browser-qualification.json
+          if-no-files-found: error
+          retention-days: 14
+
+      # This is only a downloadable deployment candidate. No hosting credentials,
+      # pages deploy, Firebase deployment, DNS change or automatic publication.
+      - name: Upload static observatory deployment candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-site-${{ steps.publication.outputs.snapshot_id }}
+          path: observatory-site/
+          if-no-files-found: error
+          retention-days: 14

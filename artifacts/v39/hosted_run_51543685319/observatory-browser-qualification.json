@@ -1,0 +1,12 @@
+{
+  "schema": "ailee-observatory-browser-smoke-v1",
+  "browser": "Chrome/159.0.8154.58",
+  "site_integrity_sha256": "98aafb3fa68093aa0f481d8346f25e10922e6d72ba91759768009976ea8dad76",
+  "desktop_rendered_graph": true,
+  "mobile_no_horizontal_overflow": true,
+  "domain_filter_and_relationship_inspection": true,
+  "mutated_graph_rejected": true,
+  "external_or_mutating_page_requests": 0,
+  "uncaught_browser_exceptions": 0,
+  "scope": "LOCALHOST_CHROME_SMOKE_NOT_PUBLIC_DEPLOYMENT"
+}

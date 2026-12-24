@@ -1,0 +1,22 @@
+{
+  "verified": true,
+  "ticks_executed": 500,
+  "epochs_completed_in_run": 10,
+  "final_epoch_id": 10,
+  "total_completed_epochs": 10,
+  "rollover_ticks": [
+    50,
+    100,
+    150,
+    200,
+    250,
+    300,
+    350,
+    399,
+    449,
+    499
+  ],
+  "genesis_root": "0x230aff0ee7da4fe3251abccf394e372e2fa427fe801536a1a3ae55d7691fc4c9",
+  "final_state_root": "0x7c4da4df23b9a104628ba32aa3c33d006d2453119e4b6717d835b6add5337e64",
+  "final_local_anchor_commitment": "0x26c697853a0241f2814ef0026983992af8e975bb0f64dce981facac96ed2f2d8"
+}

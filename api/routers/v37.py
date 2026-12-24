@@ -1,5 +1,5 @@
 """
-AILEE Trust Layer v38.0.0 API Router.
+AILEE Runtime Protocol v39.0.0 legacy advisory API router (/v37 compatibility).
 Provides REST endpoints for posture evaluation, governance approval gate, ALCOA ledger,
 compartment state machine, and regime interpretation.
 """
@@ -54,6 +54,8 @@ class ApprovalFactorsRequest(BaseModel):
 
 class GateDecisionResponse(BaseModel):
     approved: bool
+    qualified_authorization: bool = False
+    advisory_only: bool = True
     quorum_passed: bool
     signatures_valid: bool
     zk_valid: bool
@@ -234,6 +236,8 @@ async def evaluate_approval_gate(factors: ApprovalFactorsRequest):
 
     return GateDecisionResponse(
         approved=approved,
+        qualified_authorization=False,
+        advisory_only=True,
         quorum_passed=quorum_passed,
         signatures_valid=signatures_valid,
         zk_valid=zk_valid,
@@ -257,9 +261,11 @@ async def get_compartments():
 @router.get("/status")
 async def get_v37_status():
     return {
-        "version": "38.0.0",
+        "version": "39.0.0",
         "status": "OPERATIONAL",
-        "protocol": "AILEE-Trust-Layer-38.0.0",
+        "protocol": "AILEE-Trust-Layer-39.0.0",
+        "advisory_only": True,
+        "qualified_authorization": False,
         "multi_factor_governance": True,
         "alcoa_ledger_active": True,
         "compartments_count": len(_MOCK_COMPARTMENTS)

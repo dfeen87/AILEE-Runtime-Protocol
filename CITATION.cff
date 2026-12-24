@@ -2,25 +2,27 @@ cff-version: 1.2.0
 title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
-version: 38.0.0
-date-released: 2026-10-03
+version: 39.0.0
 authors:
   - family-names: Feeney
-    given-names: Don Michael Jr.
+    given-names: Don Michael
+    name-suffix: Jr.
     affiliation: Independent Research
 repository-code: https://github.com/dfeen87/AILEE-Runtime-Protocol
 url: https://github.com/dfeen87/AILEE-Runtime-Protocol
 license: MIT
 abstract: >
-  AILEE-Core is a Bitcoin-anchored Layer-2 orchestration and verification framework
-  combining ambient AI-driven task scheduling with deterministic state verification,
-  federated security models, and recovery-first protocol design. The project implements
-  real, buildable infrastructure (13,500+ lines of C++ and Python) exploring how
-  explicit trust assumptions, verifiable off-chain computation, and energy-efficient
-  orchestration can extend Bitcoin's capabilities without modifying its consensus rules.
-  Key features include SPV-based peg-in verification, federated multisig peg-outs,
-  deterministic anchor commitments, multi-chain adapter framework, REST API with FastAPI,
-  and production-ready deployment configurations.
+  AILEE-Core is a Bitcoin-anchored research runtime for deterministic off-chain
+  execution, asynchronous Bitcoin observation, context-bound authority, governed
+  epoch recovery and structural trust-dependency analysis. Version 39.0.0
+  includes bounded heartbeat replay, isolated Bitcoin Core regtest qualification,
+  evidence-graph reconstruction, adversarial validation and a read-only static
+  Network Observatory candidate with reproducible snapshot packaging. The
+  research distinguishes local commitments from externally verified settlement,
+  simulated evidence from actual regtest observation, and model authority from
+  production assurance. It does not establish native post-quantum Bitcoin
+  consensus security, audited zero-knowledge proofs, producer authentication,
+  live network availability or production custody readiness.
 keywords:
   - Bitcoin
   - Layer-2
@@ -37,3 +39,7 @@ keywords:
   - Bitcoin L2
   - Cryptocurrency
   - Distributed Systems
+  - Dual-Clock Governance
+  - Evidence Provenance
+  - Cryptographic Resilience
+  - Scientific Reproducibility

@@ -1,0 +1,393 @@
+{
+  "engine" : "AILEE Structural Independence C++ Dual Oracle",
+  "phase" : "39D",
+  "scenarios" : 
+  [
+    {
+      "classification" : "EXACT",
+      "counterexample_findings" : 
+      [
+        "Algorithmic diversity illusion: 5 distinct algorithms declared, yet structural cut is 1",
+        "Nominal 3c+2f<n check falsely passes, but structural dependency amplification collapses honest quorum intersection"
+      ],
+      "distinct_algorithms" : 5,
+      "effective_min_cut" : 1,
+      "independent_domains_verified" : false,
+      "min_witnesses" : 
+      [
+        [
+          "infra_shared_cloud"
+        ]
+      ],
+      "nominal_signers" : 5,
+      "normal_min_cut" : 1,
+      "oracles_agree" : true,
+      "quorum_audit" : 
+      {
+        "algorithm_diversity_illusion" : true,
+        "f_honest_unavail" : 0,
+        "n" : 5,
+        "nominal_compromised_c" : 1,
+        "nominal_satisfies_3c2f_lt_n" : true,
+        "q" : 3,
+        "recommended_q_star" : 0,
+        "structural_compromised_c" : 5,
+        "structural_honest_intersection_ok" : false,
+        "structural_liveness_ok" : false,
+        "structural_satisfies_3c2f_lt_n" : false
+      },
+      "recovery_min_cut" : 1,
+      "scenario_name" : "shared_host_despite_5_algorithms",
+      "shared_dependency_intransitive" : false,
+      "unknown_augmented_lower_cut" : 1,
+      "unknown_component_count" : 0
+    },
+    {
+      "classification" : "EXACT",
+      "counterexample_findings" : 
+      [
+        "Recovery-path cut collapse (K_eff = min(K_norm=3, K_rec=1) = 1)"
+      ],
+      "distinct_algorithms" : 1,
+      "effective_min_cut" : 1,
+      "independent_domains_verified" : false,
+      "min_witnesses" : 
+      [
+        [
+          "common_recovery_master"
+        ]
+      ],
+      "nominal_signers" : 5,
+      "normal_min_cut" : 3,
+      "oracles_agree" : true,
+      "quorum_audit" : 
+      {
+        "algorithm_diversity_illusion" : false,
+        "f_honest_unavail" : 0,
+        "n" : 5,
+        "nominal_compromised_c" : 1,
+        "nominal_satisfies_3c2f_lt_n" : true,
+        "q" : 3,
+        "recommended_q_star" : 4,
+        "structural_compromised_c" : 1,
+        "structural_honest_intersection_ok" : false,
+        "structural_liveness_ok" : true,
+        "structural_satisfies_3c2f_lt_n" : true
+      },
+      "recovery_min_cut" : 1,
+      "scenario_name" : "common_recovery_authority_collapse",
+      "shared_dependency_intransitive" : false,
+      "unknown_augmented_lower_cut" : 1,
+      "unknown_component_count" : 0
+    },
+    {
+      "classification" : "EXACT",
+      "counterexample_findings" : [],
+      "distinct_algorithms" : 2,
+      "effective_min_cut" : 4,
+      "independent_domains_verified" : true,
+      "min_witnesses" : 
+      [
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "admin_3"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "admin_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "admin_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "host_3"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "host_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "host_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "key_3"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "key_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "key_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "policy_3"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "policy_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_2",
+          "policy_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "admin_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "admin_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "host_2"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "host_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "host_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "key_2"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "key_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "key_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "policy_2"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "policy_4"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_3",
+          "policy_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "admin_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "host_2"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "host_3"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "host_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "key_2"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "key_3"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "key_5"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "policy_2"
+        ],
+        [
+          "admin_0",
+          "admin_1",
+          "admin_4",
+          "policy_3"
+        ]
+      ],
+      "nominal_signers" : 6,
+      "normal_min_cut" : 4,
+      "oracles_agree" : true,
+      "quorum_audit" : 
+      {
+        "algorithm_diversity_illusion" : false,
+        "f_honest_unavail" : 0,
+        "n" : 6,
+        "nominal_compromised_c" : 1,
+        "nominal_satisfies_3c2f_lt_n" : true,
+        "q" : 4,
+        "recommended_q_star" : 5,
+        "structural_compromised_c" : 1,
+        "structural_honest_intersection_ok" : true,
+        "structural_liveness_ok" : true,
+        "structural_satisfies_3c2f_lt_n" : true
+      },
+      "recovery_min_cut" : 4,
+      "scenario_name" : "independent_domains_6node_q4_no_shared_roots",
+      "shared_dependency_intransitive" : false,
+      "unknown_augmented_lower_cut" : 4,
+      "unknown_component_count" : 0
+    },
+    {
+      "classification" : "UNKNOWN_OR_NOT_ESTABLISHED",
+      "counterexample_findings" : 
+      [
+        "Open-world unknown dependencies present (3 components): structural independence cannot be established (kappa_under=1)"
+      ],
+      "distinct_algorithms" : 1,
+      "effective_min_cut" : 3,
+      "independent_domains_verified" : false,
+      "min_witnesses" : 
+      [
+        [
+          "u_key_0",
+          "u_key_1",
+          "u_key_2"
+        ],
+        [
+          "u_key_0",
+          "u_key_1",
+          "u_key_3"
+        ],
+        [
+          "u_key_0",
+          "u_key_1",
+          "u_key_4"
+        ],
+        [
+          "u_key_0",
+          "u_key_2",
+          "u_key_3"
+        ],
+        [
+          "u_key_0",
+          "u_key_2",
+          "u_key_4"
+        ],
+        [
+          "u_key_0",
+          "u_key_3",
+          "u_key_4"
+        ],
+        [
+          "u_key_1",
+          "u_key_2",
+          "u_key_3"
+        ],
+        [
+          "u_key_1",
+          "u_key_2",
+          "u_key_4"
+        ],
+        [
+          "u_key_1",
+          "u_key_3",
+          "u_key_4"
+        ],
+        [
+          "u_key_2",
+          "u_key_3",
+          "u_key_4"
+        ]
+      ],
+      "nominal_signers" : 5,
+      "normal_min_cut" : 3,
+      "oracles_agree" : true,
+      "quorum_audit" : 
+      {
+        "algorithm_diversity_illusion" : false,
+        "f_honest_unavail" : 0,
+        "n" : 5,
+        "nominal_compromised_c" : 1,
+        "nominal_satisfies_3c2f_lt_n" : true,
+        "q" : 3,
+        "recommended_q_star" : 4,
+        "structural_compromised_c" : 1,
+        "structural_honest_intersection_ok" : false,
+        "structural_liveness_ok" : true,
+        "structural_satisfies_3c2f_lt_n" : true
+      },
+      "recovery_min_cut" : 18446744073709551615,
+      "scenario_name" : "unknown_dependency_open_world",
+      "shared_dependency_intransitive" : false,
+      "unknown_augmented_lower_cut" : 1,
+      "unknown_component_count" : 3
+    }
+  ]
+}
