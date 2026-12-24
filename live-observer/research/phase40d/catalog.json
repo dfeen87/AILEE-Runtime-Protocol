@@ -1,0 +1,13 @@
+{
+  "releases": [
+    {
+      "capture_pin": "8686cc7bea98f09ca505d566bfbb20bb4e9db9cfe85bf2247179c22cb22a07b1",
+      "sequence": 1
+    },
+    {
+      "capture_pin": "2b8708e9d71ea69b35863edaf1831c336c9cc05a33872df8a5a0b078e400d684",
+      "sequence": 2
+    }
+  ],
+  "schema": "ailee-40d-local-catalog-v1"
+}

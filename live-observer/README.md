@@ -150,3 +150,20 @@ source graph is not altered, the live Worker is not redeployed, and no
 new service or external request is introduced by running the adapter.
 See `research/phase40c/README.md` for reproducibility, input pins,
 scope and the script-free inspection surface.
+
+
+## Phase 40D: isolated publication and recovery laboratory
+
+A local filesystem publication protocol verifies and stages two distinct
+frozen observation captures attached to the same pinned model graph,
+uses a caller-selected release catalog, and admits readers only to a
+verified committed pointer. A persistent pending journal enables
+conservative restoration of the previous verified release after an
+interruption. A corrupted backup or malformed journal blocks readers
+rather than claiming successful restoration. Twenty-five actual local
+cases include six child-process self-terminations; a separate reference
+table reconciles measured outcomes and rejects nine evidence mutations.
+This is a local qualification, not a cloud rollback or global atomicity
+claim. No cloud deployment, live database change, or interruption of the
+Phase 40A campaign occurs. Details and reproduction are in
+`research/phase40d/README.md`.

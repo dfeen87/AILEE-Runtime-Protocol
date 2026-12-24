@@ -42,6 +42,12 @@ jobs:
           cmp /tmp/ailee-40c-replay.json composite.json
           python3 adapter.py render --inputs inputs --capture-pin "$PIN" --bundle /tmp/ailee-40c-replay.json --html /tmp/ailee-40c-replay.html
           cmp /tmp/ailee-40c-replay.html inspection.html
+      - name: Phase 40D local publication and interruption qualification
+        working-directory: live-observer/research/phase40d
+        run: |
+          python3 qualify.py --check
+          python3 verify_qualification.py > /tmp/ailee-40d-independent.json
+          cmp /tmp/ailee-40d-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
