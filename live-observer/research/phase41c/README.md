@@ -133,3 +133,66 @@ handoff readiness, uniquely determined successor representation, viability and
 causal accessibility, then preparation-rank progress only under declared
 availability/interruption assumptions. No finite rank is asserted for repeated
 adversarial failures; receipt backfill remains independent of local recovery.
+
+## Phase 41C.1 — Wire concurrency, absolute deadline and quorum hardening
+
+The original 41C archive and normalized replay are retained unchanged. New
+`hardening-qualification.json` captures a separate real loopback campaign;
+`hardening-independent.json` is its independently reconstructed normalized
+result. The campaign consumes the three original leaves and appends two
+clearly synthetic test leaves to exercise witness growth (not new SCRAPI
+registrations or inclusion receipts).
+
+- Seven separate witness processes cosign size 3, then size 5. An explicitly
+  opt-in test barrier pauses a valid size-4 request **after** consistency
+  verification, while a valid size-5 request commits to disk. On release the
+  older request loses the commit-time predecessor compare-and-swap, returning
+  exactly HTTP 409, `text/x.tlog.size`, `5\n`, with no cosignature. No sleep
+  ordering assumption is used. The synchronous check/sign/durable write is
+  scoped to one writer process per state file; independent writers sharing a
+  file are not qualified. A durability error terminates the daemon rather than
+  continuing to sign with uncertain memory/disk state.
+- Actual restart retains the exact signed size-5 checkpoint; stale old size
+  returns 409, same-size signed fork and invalid proof return 422 without
+  cosignatures. Two separate mutated-state startups (forged unsigned size and
+  invalid retained cosignature) refuse readiness. This does not prove
+  resistance to replacement by an older valid signed storage snapshot.
+- Five real HTTP framing/extension mutations reject, including an extension
+  signed by the trusted fixture log key (extensions are deliberately outside
+  the restricted three-line profile). Five additional independent raw
+  cosignature checks reject a same-witness cross-checkpoint splice, CRLF,
+  trailing whitespace, a valid signature over noncanonical timestamp framing,
+  and a valid signature with a timestamp exceeding the signed-note bound.
+- New loopback-only hybrid votes bind the canonical round ID, budget,
+  checkpoint, scenario and exact 40K configuration to both signatures. A
+  common 1,500 ms monotonic deadline freezes the response set; separate
+  bounded observers retain authenticated complete late replies. Delayed
+  workers wait on explicit test barriers, released only after the decision
+  is sealed. This is a laboratory timing trace, not trustworthy external
+  time attestation or a network SLA. Socket observation continues after the
+  cutoff solely for evidence, never to reopen admission.
+- Count case: 4 timely, 2 late, q=5, HOLD_INSUFFICIENT_DISTINCT_VOTES. Targeted
+  case: all seven configured available, a pair shares an eligible
+  administrator root, C=2 and L=2 so C+2L=6<7. Five timely replies meet q=5,
+  but their eligible blast-overlap independent set has size 4 rather than
+  the required 5, yielding HOLD_INSUFFICIENT_DIVERSE_VOTES. Both complete
+  late-arrival sets would qualify local evidence; neither changes the frozen
+  HOLD. The independent auditor reconstructs both threshold and diversity
+  calculations, validates all late signatures, rejects cross-round replay
+  and eleven distinct archive mutations.
+
+```sh
+export AILEE_MLDSA_BIN=/absolute/path/to/ailee-phase40j-pq-lab
+/path/to/40j-venv/bin/python hardening_audit.py --mutations > /tmp/41c1-independent.json
+cmp /tmp/41c1-independent.json hardening-independent.json
+/path/to/40j-venv/bin/python hardening_campaign.py --check
+```
+
+41D remains a separately authorized, supervised cross-repo experiment:
+no receipt or witness qualification alone permits execution. Its native
+WasmEdge worker must be reaped before success, preserve uncertain terminated
+grants as terminal HOLD, and escalate unestablished containment or structural
+integrity failures to governed quarantine. Carry append-only spent-grant
+membership and terminal-HOLD finality into 41E, even across epoch rotation
+and governed recovery. The present tests establish neither VCP execution
+nor a general filesystem, multi-host or physical termination guarantee.

@@ -140,6 +140,14 @@ jobs:
           "$RUNNER_TEMP/ailee-40j-venv/bin/python" audit.py --mutations > /tmp/ailee-41c-independent.json
           cmp /tmp/ailee-41c-independent.json independent-replay.json
           "$RUNNER_TEMP/ailee-40j-venv/bin/python" campaign.py --check
+      - name: Phase 41C.1 deterministic race, strict wire bytes and frozen hybrid round deadlines
+        working-directory: live-observer/research/phase41c
+        timeout-minutes: 5
+        run: |
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-40j-rust/debug/ailee-phase40j-pq-lab"
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" hardening_audit.py --mutations > /tmp/ailee-41c1-independent.json
+          cmp /tmp/ailee-41c1-independent.json hardening-independent.json
+          "$RUNNER_TEMP/ailee-40j-venv/bin/python" hardening_campaign.py --check
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |

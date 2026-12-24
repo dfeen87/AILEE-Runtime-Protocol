@@ -51,6 +51,21 @@ export function cosign(p,k,id){
  const sig=sign(null,Buffer.concat([Buffer.from('cosignature/v1\ntime '+time+'\n'),p.body]),k.ed.privateKey);
  return noteLine(wname(id),keyId(wname(id),4,k.ed.pub),Buffer.concat([stamp,sig]));
 }
+// Startup must reconstruct the retained signed checkpoint, not trust duplicated
+// unsigned size/root fields or a corrupt locally stored cosignature.
+export function verifyRetainedWitness(latest,k,id){
+ need(latest&&Object.keys(latest).sort().join(',')==='cosignature,note,root,size'&&typeof latest.note==='string'&&/^(?:[0-9a-f]{2})+$/.test(latest.note),'retained witness state shape');
+ const p=verifyLog(Buffer.from(latest.note,'hex'));
+ need(p.size===latest.size&&hex(p.hash)===latest.root,'retained checkpoint metadata mismatch');
+ need(typeof latest.cosignature==='string','retained cosignature shape');
+ const m=/^— ([^+\s]+) ([A-Za-z0-9+/=]+)\n$/.exec(latest.cosignature);
+ need(m&&m[1]===wname(id),'retained cosignature identity');
+ const b=un64(m[2],76),time=b.readBigUInt64BE(4);
+ need(noteLine(wname(id),b.subarray(0,4),b.subarray(4))===latest.cosignature,'retained cosignature noncanonical framing');
+ need(b.subarray(0,4).equals(keyId(wname(id),4,k.ed.pub))&&time<=((1n<<63n)-1n),'retained cosignature context');
+ need(verify(null,Buffer.concat([Buffer.from('cosignature/v1\ntime '+time+'\n'),p.body]),k.ed.publicKey,b.subarray(12)),'retained cosignature invalid');
+ return p;
+}
 export function requestParts(raw){
  const text=new TextDecoder('utf-8',{fatal:true}).decode(raw);const pivot=text.indexOf('\n\n');
  need(pivot>=0,'proof separator');

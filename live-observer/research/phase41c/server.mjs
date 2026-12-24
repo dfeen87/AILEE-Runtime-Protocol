@@ -3,8 +3,17 @@ import {readFileSync,existsSync,openSync,writeFileSync,fsyncSync,closeSync,renam
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {enc,M,H,hex,canonical,root} from '../phase40h/scitt.mjs';
-import {need,ORIGIN,configs,witnessKey,verifyLog,signedNote,requestParts,validateAdvance,cosign,checkpointHash,wireVote,validateStatement,makeReceipt,proof,b64} from './wire.mjs';
+import {need,ORIGIN,configs,witnessKey,verifyLog,signedNote,requestParts,validateAdvance,cosign,checkpointHash,wireVote,validateStatement,makeReceipt,proof,b64,verifyRetainedWitness} from './wire.mjs';
+import {checkRound,roundVote,delayed} from './hardening.mjs';
 const [mode,path,option='']=process.argv.slice(2);
+const hardening=process.env.AILEE_41C1==='1';
+const barriers=new Map();
+async function pause(test){
+ need(!barriers.has(test),'barrier already active');
+ let release;const gate=new Promise(r=>{release=r});
+ const timer=setTimeout(()=>release(false),12000);barriers.set(test,{release});
+ try{need(await gate,'test barrier expired')}finally{clearTimeout(timer);barriers.delete(test)}
+}
 need(['ts','witness'].includes(mode)&&path,'mode/state path');
 const k=mode==='witness'?witnessKey(option):null;
 const MAX=131072;
@@ -18,7 +27,16 @@ let state=existsSync(path)?JSON.parse(readFileSync(path)):mode==='ts'?{entries:[
 if(mode==='ts'){
  need(Array.isArray(state.entries)&&state.entries.length<=32,'persisted log shape');
  for(const x of state.entries)validateStatement(Buffer.from(x,'hex'));
-}else if(state.latest)verifyLog(Buffer.from(state.latest.note,'hex'));
+}else{
+ need(state&&Array.isArray(state.rejected)&&state.rejected.length<=16&&(state.latest===null||typeof state.latest==='object'),'persisted witness shape');
+ if(state.latest)verifyRetainedWitness(state.latest,k,option);
+}
+function commitWitness(next){
+ // If durability is uncertain, never continue signing from pre- or post-rename
+ // memory. Stop the owned daemon; a fresh restart must verify retained bytes.
+ try{atomic(next)}catch(e){process.stderr.write('witness durable commit failed: '+e.message+'\n');process.exit(1)}
+ state=next;
+}
 function output(res,status,body=Buffer.alloc(0),type='text/plain; charset=utf-8',headers={}){
  if(typeof body==='string')body=Buffer.from(body);
  if(res.destroyed)return;
@@ -63,9 +81,17 @@ const server=http.createServer(async(req,res)=>{
     }
     problem(res,404,'Resource not found');return
   }
+  // Explicitly enabled loopback-only test barriers; absent in the original profile.
+  const barrier=/^\/ailee\/test\/barrier\/(race|[0-9a-f]{32})$/.exec(route);
+  if(hardening&&barrier){
+   const id=barrier[1],gate=barriers.get(id);
+   if(req.method==='GET'){output(res,gate?200:404,gate?'waiting\n':'not waiting\n');return}
+   if(req.method==='POST'&&gate){gate.release(true);output(res,200,'released\n');return}
+   output(res,404,'no active barrier\n');return
+  }
   if(req.method==='POST'&&route==='/add-checkpoint'){
    const raw=await readBody(req);
-   if(option==='w6')await sleep(2500); // actual stalled witness, not a synthetic outcome.
+   if(!hardening&&option==='w6')await sleep(2500); // actual stalled witness, not a synthetic outcome.
    let r,p;try{r=requestParts(raw);p=verifyLog(r.note)}
    catch(e){output(res,e.status||400,e.message+'\n');return}
    const known=state.latest,oldSize=known?.size??0,oldRoot=known?Buffer.from(known.root,'hex'):H(Buffer.alloc(0));
@@ -73,18 +99,31 @@ const server=http.createServer(async(req,res)=>{
    if(r.old!==oldSize){output(res,409,oldSize+'\n','text/x.tlog.size');return}
    if(!validateAdvance(p,oldSize,oldRoot,r.proof)){
     // Persist both valid conflicting log statements, never co-sign the fork.
-    if(state.rejected.length<16)state.rejected.push({note:hex(r.note),old_note:known?.note??null,request_sha256:hex(H(raw))});
-    atomic(state);output(res,422,'inconsistent checkpoint\n');return
+    if(state.rejected.length<16)commitWitness({...state,rejected:[...state.rejected,{note:hex(r.note),old_note:known?.note??null,request_sha256:hex(H(raw))}]});
+    output(res,422,'inconsistent checkpoint\n');return
+   }
+   // Recheck exact predecessor at commit after any asynchronous proof/transport work.
+   // No await between CAS, signing and durable update in this single-writer daemon.
+   if(hardening&&option==='w0'&&r.old===3&&p.size===4)await pause('race');
+   const latest=state.latest,latestSize=latest?.size??0;
+   if(latestSize!==oldSize||(latest?.root??null)!==(known?.root??null)){
+    output(res,409,latestSize+'\n','text/x.tlog.size');return
    }
    const line=cosign(p,k,option);
-   // All checks and atomic persistence are synchronous after the optional
-   // delay. No competing request can interleave between check and write.
-   state.latest={size:p.size,root:hex(p.hash),note:hex(r.note),cosignature:line};atomic(state);
+   commitWitness({...state,latest:{size:p.size,root:hex(p.hash),note:hex(r.note),cosignature:line}});
    output(res,200,line);return
   }
   if(req.method==='GET'&&route==='/' +hex(H(Buffer.from(ORIGIN)))+'/checkpoint'){
    if(!state.latest){output(res,404,'no checkpoint\n');return}
    output(res,200,Buffer.concat([Buffer.from(state.latest.note,'hex'),Buffer.from(state.latest.cosignature)]));return
+  }
+  if(hardening&&req.method==='POST'&&route==='/ailee/round-vote'){
+   const raw=await readBody(req),x=JSON.parse(raw);need(canonical(x).equals(raw),'noncanonical round request');
+   checkRound(x);
+   if(delayed[x.scenario].includes(option))await pause(x.round_id);
+   const current=state.latest?verifyLog(Buffer.from(state.latest.note,'hex')):null;
+   if(!current||checkpointHash(current)!==x.checkpoint){output(res,409,'not retained checkpoint\n');return}
+   output(res,200,canonical(roundVote(x,option,k,current)),'application/json');return
   }
   if(req.method==='POST'&&route==='/ailee/vote'){
    const raw=await readBody(req),x=JSON.parse(raw);
