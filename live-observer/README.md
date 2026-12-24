@@ -230,3 +230,15 @@ AILEE policy rejects validly registered but semantically false or stale
 claims. No public TS, genuine production identity, VCP execution,
 Bitcoin settlement or external execution authority is established.
 See [the 40H qualification](research/phase40h/README.md).
+
+## Phase 40I: authenticated producer continuity (offline)
+
+Distinct lab producer, witness, and recovery-authority keys bind
+signed local evidence to a prior retained checkpoint and epoch.
+A valid signed fork causes a durable hold; recovery requires a separate
+authority directive and replacement-key proof of possession. Actual
+separate producer processes and older database restoration exercise
+the local boundary. A separately protected retained checkpoint remains
+mandatory; rollback of both the journal and its anchor is not detected.
+No real production identity or live execution is attested.
+See [the 40I qualification](research/phase40i/README.md).

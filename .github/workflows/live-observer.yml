@@ -74,6 +74,12 @@ jobs:
           node qualify.mjs --check
           python3 verify.py > /tmp/ailee-40h-independent.json
           cmp /tmp/ailee-40h-independent.json independent-replay.json
+      - name: Phase 40I authenticated producer continuity and rollback qualification
+        working-directory: live-observer/research/phase40i
+        run: |
+          node qualify.mjs --check
+          python3 verify.py > /tmp/ailee-40i-independent.json
+          cmp /tmp/ailee-40i-independent.json independent-replay.json
       - name: Real Chrome with mocked observations (no public network)
         working-directory: live-observer
         run: |
