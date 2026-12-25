@@ -132,3 +132,44 @@ An exported prefix omits pending reservations. The verifier reports
 command reads the sealed journal and distinguishes an unresolved hold
 from a snapshot with no pending grant. This local observation has no
 freshness guarantee and is never an offline completeness certificate.
+
+## Witness the current checkpoint
+
+An optional fourth key signs the exact current checkpoint. Provision it
+separately, ideally under another custodian. The example simulates this
+with a separate directory. Preserve the witness public key from its own
+provisioning record. A key carried by the publisher has no authority.
+
+```sh
+witness_history() {
+  python3 -B -m pilots.execution_history.witness "$@" --directory "$work/witness" \
+    --trust "$trust" --trust-sha256 "$pin"
+}
+witness_history init > "$work/witness-init.json"
+witness_pin=$(read_field witness_key < "$work/witness-init.json")
+witness_history sign --witness-key "$witness_pin" --bundle "$work/one.cbor" --out "$work/one.sig"
+witness_history sign --witness-key "$witness_pin" --bundle "$work/two.cbor" --out "$work/two.sig"
+check_extension --witness "$work/two.sig" --witness-key "$witness_pin"
+```
+
+The witness authenticates the entire prefix, checks its own retained
+count and head in a locked journal, commits the signed checkpoint, then
+exports deterministic CBOR with exactly `checkpoint` and `signature`
+(512 bytes maximum). The signature covers the checkpoint message with
+kind `witness`. Retrying the same head can recover a lost response.
+An older or divergent presentation fails. A missing or corrupt witness
+store never initializes on sign. Protect its database and key separately.
+
+The verifier checks the independently supplied public key against all
+three operator roles and public fixture identities. It requires an exact
+checkpoint match, verifies the signature and separately replays every
+event. A witness can sign a correctly authenticated false output.
+Replay still refuses that output.
+
+No witness arguments yields `witness_evidence = missing`. Both arguments
+are required to obtain `pinned_signature_matched`. Stale, malformed or
+wrongly signed evidence is fatal. A previously signed prefix can still be
+presented if the verifier has no newer pin. Key separation alone cannot
+establish administrative independence, global non-equivocation or
+freshness. Restoring an older valid snapshot and its keys can undo local
+memory. Retain checkpoint digests beyond the operator and witness stores.

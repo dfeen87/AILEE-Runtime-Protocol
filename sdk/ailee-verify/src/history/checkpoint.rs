@@ -30,6 +30,12 @@ pub struct HistoryChecks {
     /// Domain-separated event digest obtained independently.
     #[arg(long)]
     pub event_digest: Option<String>,
+    /// Signature over this exact checkpoint. Requires --witness-key.
+    #[arg(long)]
+    pub witness: Option<PathBuf>,
+    /// Separately obtained witness Ed25519 public key in lowercase hex.
+    #[arg(long)]
+    pub witness_key: Option<String>,
     /// Write this verified checkpoint to a NEW local file after all checks.
     #[arg(long)]
     pub checkpoint_out: Option<PathBuf>,
@@ -133,7 +139,38 @@ impl VerifiedPrefix {
         Ok(())
     }
 
-    pub(super) fn check_history(&mut self, id: &str, checks: &HistoryChecks) -> Result<()> {
+    fn check_witness(
+        &mut self,
+        current: &Cbor,
+        path: &Path,
+        pin: &str,
+        trust: &super::operator::Trust,
+    ) -> Result<()> {
+        let key = trust.witness_key(pin)?;
+        let signed = read_cbor(path, 512)?;
+        fields(&signed, &["checkpoint", "signature"])?;
+        let body = field(&signed, "checkpoint")?;
+        need(
+            encode_cbor(body)? == encode_cbor(current)?,
+            "ERR_CHECKPOINT_WITNESS",
+            "witness must cover the exact current checkpoint",
+        )?;
+        crate::crypto::verify_ed25519(
+            &key,
+            &message("witness", current)?,
+            bytes(&signed, "signature", 64)?,
+        )?;
+        self.report["witness_evidence"] = json!("pinned_signature_matched");
+        self.report["witness_key"] = json!(pin);
+        Ok(())
+    }
+
+    pub(super) fn check_history(
+        &mut self,
+        id: &str,
+        trust: &super::operator::Trust,
+        checks: &HistoryChecks,
+    ) -> Result<()> {
         let current = self.current(id)?;
         let digest = hex::encode(sha256_bytes(&message("checkpoint", &current)?));
         self.report["checkpoint_digest"] = json!(digest);
@@ -170,6 +207,13 @@ impl VerifiedPrefix {
             self.report["event_inclusion"] = json!("matched");
             self.report["included_event_index"] = json!(position);
             self.report["included_event_digest"] = json!(expected);
+        }
+        if let Some((path, pin)) = pair(
+            checks.witness.as_deref(),
+            checks.witness_key.as_deref(),
+            "supply both --witness and --witness-key",
+        )? {
+            self.check_witness(&current, path, pin, trust)?;
         }
         if let Some(path) = &checks.checkpoint_out {
             save(path, &current)?;

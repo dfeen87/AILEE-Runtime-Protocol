@@ -27,6 +27,7 @@ pub(super) fn check_role(key: &[u8]) -> Result<()> {
 pub(super) struct Trust {
     policy: Vec<u8>,
     signature: Vec<u8>,
+    roles: [Vec<u8>; 3],
 }
 
 impl Trust {
@@ -103,7 +104,24 @@ impl Trust {
         Ok(Self {
             policy,
             signature: signature.to_vec(),
+            roles: [root, issuer, executor].map(|k| k.to_vec()),
         })
+    }
+
+    pub(super) fn witness_key(&self, pin: &str) -> Result<Vec<u8>> {
+        need(
+            pin.len() == 64,
+            TRUST,
+            "expected a 32-byte witness public key",
+        )?;
+        let public = decode_hex_exact(pin, Some(32))?;
+        check_role(&public)?;
+        need(
+            hex::encode(&public) == pin && !self.roles.contains(&public),
+            TRUST,
+            "expected a separate witness key in lowercase hex",
+        )?;
+        Ok(public)
     }
 
     pub(super) fn check(&self, policy: &[u8], signature: &[u8]) -> Result<()> {

@@ -275,7 +275,7 @@ pub fn verify_operator_history(
 ) -> Result<Value> {
     let pins = operator::Trust::read(trust, trust_sha256, expected_id)?;
     let mut prefix = verify_prefix(path, expected_id, false, Check::Replay, Some(&pins))?;
-    prefix.check_history(expected_id, checks)?;
+    prefix.check_history(expected_id, &pins, checks)?;
     let mut report = prefix.report;
     report["trust_sha256"] = json!(trust_sha256);
     report["locally_pinned_policy"] = json!(true);

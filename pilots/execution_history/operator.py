@@ -181,9 +181,12 @@ def main() -> int:
     run = commands.add_parser("run", parents=[executor], allow_abbrev=False)
     run.add_argument("--grant", type=Path, required=True)
     run.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
+    return run_cli(execute, parser.parse_args())
+
+
+def run_cli(handler, args: argparse.Namespace) -> int:
     try:
-        result = execute(args)
+        result = handler(args)
         print(
             json.dumps(
                 {**result, "mode": "offline_operator", "execution_verified": False, "operational_authority": False}

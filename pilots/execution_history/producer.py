@@ -104,12 +104,18 @@ def _seal(history: dict, pending: dict | None, executor: Executor = FIXTURE_EXEC
     return sealed
 
 
-def _load(db: sqlite3.Connection, history_id: str, scope: Scope) -> tuple[bytes, dict, dict | None]:
+def _snapshot(db: sqlite3.Connection) -> bytes:
     require(db.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)], "CORRUPT_STORE")
     require(db.execute("SELECT sql FROM sqlite_schema LIMIT 2").fetchall() == [(_SCHEMA,)], "INVALID_STORE")
     rows = db.execute("SELECT id, snapshot FROM journal LIMIT 2").fetchall()
     require(len(rows) == 1 and rows[0][0] == 1, "INVALID_STORE")
     raw = rows[0][1]
+    require(type(raw) is bytes and len(raw) <= MAX_BYTES, "INVALID_STORE")
+    return raw
+
+
+def _load(db: sqlite3.Connection, history_id: str, scope: Scope) -> tuple[bytes, dict, dict | None]:
+    raw = _snapshot(db)
     obj = canonical(raw)
     fields(obj, "body", "signature")
     body = obj["body"]
@@ -148,10 +154,14 @@ def initialize_store(path: Path, history_id: str, executor: Executor, policy_sig
         "head": GENESIS,
     }
     check_history(history, history_id, allow_empty=True, scope=scope)
+    _create_journal(path, _seal(history, None, executor))
+
+
+def _create_journal(path: Path, snapshot: bytes) -> None:
     os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     with _transaction(path) as db:
         db.execute(_SCHEMA)
-        db.execute("INSERT INTO journal VALUES (1, ?)", (_seal(history, None, executor),))
+        db.execute("INSERT INTO journal VALUES (1, ?)", (snapshot,))
 
 
 def _execute(artifact: bytes, data: bytes) -> tuple[str, bytes]:
