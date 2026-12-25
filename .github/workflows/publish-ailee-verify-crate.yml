@@ -46,10 +46,14 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.93.1 --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.93.1" >> "$GITHUB_ENV"
-      - name: Run locked unit tests, 43-fixture conformance, and clean crate packaging check
+      - name: Run locked unit tests, 43-fixture conformance, security audit, and clean crate packaging check
         run: |
           set -euo pipefail
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install --locked cargo-audit
+          fi
           cd sdk/ailee-verify
+          cargo audit
           cargo test --locked
           cargo run --locked -- conformance --conformance-dir ../../conformance/v1
           cargo package --locked

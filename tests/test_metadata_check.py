@@ -84,7 +84,7 @@ class MetadataCheckTests(unittest.TestCase):
         wire_spec = (ROOT / "spec/v1/WIRE_SPEC_V1.md").read_text(encoding="utf-8")
         self.assertRegex(sdk_pyproject, r'(?m)^version = "1\.0\.0"$')
         self.assertIn('__version__ = "1.0.0"', sdk_init)
-        self.assertRegex(rust_cargo, r'(?m)^version = "1\.0\.0"$')
+        self.assertRegex(rust_cargo, r'(?m)^version = "1\.0\.[0-9]+"$')
         self.assertIn("anchored to `v42.0.0`", wire_spec)
 
     def test_phase43_spec_cddl_and_error_code_parity(self):

@@ -15,8 +15,8 @@ use ailee_verify::crypto::{
     verify_vcp_hybrid_bundle_json, VCP_ALG_ID, VCP_CTX,
 };
 use ailee_verify::graph::{
-    analyze_manifests, validate_dependency_report_epistemics, verify_public_bundle,
-    FORBIDDEN_PUBLIC_VERTEX_KEYS,
+    analyze_manifests, validate_dependency_report_epistemics, verify_manifest_payload_binding,
+    verify_public_bundle, FORBIDDEN_PUBLIC_VERTEX_KEYS,
 };
 use ailee_verify::transparency::{
     c2sp_key_id, evaluate_corc_round, merkle_root, parse_c2sp_checkpoint_note,
@@ -433,4 +433,155 @@ fn t15_monorepo_conformance_suite_if_present() {
         assert_eq!(rep["failed"], 0);
         assert_eq!(rep["all_passed"], true);
     }
+}
+
+#[test]
+fn t16_multi_operator_bundle_rejects_traversal_and_symlinks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let escape_dir = tmp.path().join("escape");
+    std::fs::create_dir(&escape_dir).unwrap();
+    std::fs::write(escape_dir.join("public_graph.json"), b"{}").unwrap();
+    std::fs::write(escape_dir.join("public_context.json"), b"{}").unwrap();
+
+    for bad_subdir in ["../escape", "/tmp/outside", ".", ""] {
+        let bdir = tempfile::tempdir().expect("bundle tempdir");
+        std::fs::create_dir(bdir.path().join("op2")).unwrap();
+        let multi = json!({
+            "schema": "ailee-43-multi-operator-public-bundle-v1",
+            "private_workload_verified": false,
+            "independence_proven": false,
+            "operators": {
+                "op1": {"bundle_subdir": bad_subdir},
+                "op2": {"bundle_subdir": "op2"},
+            },
+            "cross_operator_links": [],
+        });
+        std::fs::write(
+            bdir.path().join("multi_operator_bundle.json"),
+            serde_json::to_vec(&multi).unwrap(),
+        )
+        .unwrap();
+        let err = verify_public_bundle(bdir.path(), None).unwrap_err().to_string();
+        assert!(
+            err.contains("ERR_PUBLIC_BUNDLE_PATH"),
+            "expected ERR_PUBLIC_BUNDLE_PATH for {bad_subdir:?}, got: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        let bdir = tempfile::tempdir().expect("symlink multi tempdir");
+        std::fs::create_dir(bdir.path().join("op2")).unwrap();
+        std::os::unix::fs::symlink(&escape_dir, bdir.path().join("op_link")).unwrap();
+        let multi = json!({
+            "schema": "ailee-43-multi-operator-public-bundle-v1",
+            "private_workload_verified": false,
+            "independence_proven": false,
+            "operators": {
+                "op1": {"bundle_subdir": "op_link"},
+                "op2": {"bundle_subdir": "op2"},
+            },
+            "cross_operator_links": [],
+        });
+        std::fs::write(
+            bdir.path().join("multi_operator_bundle.json"),
+            serde_json::to_vec(&multi).unwrap(),
+        )
+        .unwrap();
+        let err = verify_public_bundle(bdir.path(), None).unwrap_err().to_string();
+        assert!(
+            err.contains("ERR_PUBLIC_BUNDLE_PATH"),
+            "expected ERR_PUBLIC_BUNDLE_PATH for symlink subdir, got: {err}"
+        );
+
+        let sdir = tempfile::tempdir().expect("symlink single tempdir");
+        std::os::unix::fs::symlink(
+            escape_dir.join("public_graph.json"),
+            sdir.path().join("public_graph.json"),
+        )
+        .unwrap();
+        std::fs::write(sdir.path().join("public_context.json"), b"{}").unwrap();
+        let err2 = verify_public_bundle(sdir.path(), None).unwrap_err().to_string();
+        assert!(
+            err2.contains("ERR_PUBLIC_BUNDLE_PATH"),
+            "expected ERR_PUBLIC_BUNDLE_PATH for symlink public_graph.json, got: {err2}"
+        );
+    }
+}
+
+#[test]
+fn t17_manifest_payload_binding_rejects_spoofed_payload_obj() {
+    let ed_sk = EdSigningKey::from_bytes(&[0x51u8; 32]);
+    let ed_pk_hex = hex::encode(ed_sk.verifying_key().to_bytes());
+    let (pq_pk, pq_sk) = ml_dsa_65::KG::keygen_from_seed(&[0x52u8; 32]);
+    let pq_pk_hex = hex::encode(pq_pk.into_bytes());
+
+    let payload_obj = serde_json::json!({
+        "declared_operator_id": "op_shared",
+        "ed25519_pub_hex": ed_pk_hex,
+        "epoch": 1,
+        "mldsa65_pub_hex": pq_pk_hex,
+        "role_id": "node_issuer",
+    });
+    let cbor_map = CborValue::from_json(&payload_obj).unwrap();
+    let payload_cbor = encode_cbor(&cbor_map).unwrap();
+
+    let pre = vcp_signature_preimage("vcp-issuer", 1, "m-nonce-1", 10_000, &payload_cbor);
+    let ed_sig = ed_sk.sign(&pre).to_bytes();
+    let pq_sig = pq_sk.try_sign_with_seed(&[0x53u8; 32], &pre, VCP_CTX).unwrap();
+    let vcp_bundle = json!({
+        "algorithm": VCP_ALG_ID,
+        "signer_key_id": "vcp-issuer",
+        "epoch": 1,
+        "nonce": "m-nonce-1",
+        "expires_at": 10_000,
+        "ed25519_sig_hex": hex::encode(ed_sig),
+        "mldsa65_sig_hex": hex::encode(pq_sig),
+    });
+
+    let valid_manifest = json!({
+        "role_id": "node_issuer",
+        "sig_format": "vcp_hybrid_bundle",
+        "payload_obj": payload_obj,
+        "payload_cbor_hex": hex::encode(&payload_cbor),
+        "vcp_bundle": vcp_bundle,
+    });
+    assert!(verify_manifest_payload_binding(&valid_manifest).is_ok());
+
+    let mut exp_roles = BTreeMap::new();
+    exp_roles.insert(
+        "node_issuer".to_string(),
+        json!({
+            "ed_raw_hex": ed_pk_hex,
+            "pq_raw_hex": pq_pk_hex,
+            "sig_format": "vcp_hybrid_bundle",
+            "signer_key_id": "vcp-issuer",
+        }),
+    );
+    let ok_rep = analyze_manifests(&exp_roles, &[valid_manifest.clone()], 1, None, None).unwrap();
+    assert_eq!(ok_rep["overlap_status"], "NO_DECLARED_OR_OBSERVED_OVERLAP_DETECTED");
+
+    let mut spoofed_manifest = valid_manifest;
+    spoofed_manifest["payload_obj"]["declared_operator_id"] = Value::String("op_spoofed".into());
+
+    let bind_err = verify_manifest_payload_binding(&spoofed_manifest)
+        .unwrap_err()
+        .to_string();
+    assert!(bind_err.contains("ERR_MANIFEST_BINDING"), "got: {bind_err}");
+
+    let lib_err = analyze_manifests(&exp_roles, &[spoofed_manifest.clone()], 1, None, None)
+        .unwrap_err()
+        .to_string();
+    assert!(lib_err.contains("ERR_MANIFEST_BINDING"), "got: {lib_err}");
+
+    let tmp = tempfile::tempdir().expect("cli spoof tempdir");
+    let spoof_path = tmp.path().join("spoofed_manifest.json");
+    std::fs::write(&spoof_path, serde_json::to_vec(&spoofed_manifest).unwrap()).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args(["analyze-manifests", spoof_path.to_str().unwrap()])
+        .output()
+        .expect("run ailee-verify CLI");
+    assert!(!out.status.success(), "CLI unexpectedly succeeded on spoofed manifest");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("ERR_MANIFEST_BINDING"), "CLI stderr: {stderr}");
 }

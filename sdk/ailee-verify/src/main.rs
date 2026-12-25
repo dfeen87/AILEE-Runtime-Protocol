@@ -8,7 +8,8 @@ use ailee_verify::conformance::run_conformance_suite;
 use ailee_verify::crypto::assert_raw_keys_distinct;
 use ailee_verify::error::{VerifyError, need};
 use ailee_verify::graph::{
-    analyze_manifests, validate_dependency_report_epistemics, verify_public_bundle,
+    analyze_manifests, validate_dependency_report_epistemics, verify_manifest_payload_binding,
+    verify_public_bundle,
 };
 
 #[derive(Parser)]
@@ -61,6 +62,9 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
                 let mans = item["manifests"]
                     .as_array()
                     .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "missing manifests"))?;
+                for m in mans {
+                    verify_manifest_payload_binding(m)?;
+                }
                 let ep = item["epoch"].as_u64().unwrap_or(1);
                 let obs_r = item.get("observed_rounds").and_then(|v| v.as_array()).map(|v| v.as_slice());
                 let prefixes: Option<BTreeMap<String, String>> = item
@@ -86,6 +90,9 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
             let mans = val["manifests"]
                 .as_array()
                 .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "bad manifests"))?;
+            for m in mans {
+                verify_manifest_payload_binding(m)?;
+            }
             let ep = cli_epoch.unwrap_or_else(|| val["epoch"].as_u64().unwrap_or(1));
             let obs_r = val.get("observed_rounds").and_then(|v| v.as_array()).map(|v| v.as_slice());
             let prefixes: Option<BTreeMap<String, String>> = val
@@ -114,20 +121,21 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
             .and_then(|v| v.as_str())
             .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "manifest missing role_id"))?
             .to_string();
-        let pobj = m
+        let _pobj = m
             .get("payload_obj")
             .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "manifest missing payload_obj"))?;
-        let ed_hex = pobj
+        let cbor_obj = verify_manifest_payload_binding(&m)?;
+        let ed_hex = cbor_obj
             .get("ed25519_pub_hex")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let pq_hex = pobj
+        let pq_hex = cbor_obj
             .get("mldsa65_pub_hex")
             .and_then(|v| v.as_str())
             .unwrap_or("");
         let sig_fmt = m.get("sig_format").and_then(|v| v.as_str()).unwrap_or("ailee_cose");
         if detected_epoch.is_none() {
-            detected_epoch = pobj.get("epoch").and_then(|v| v.as_u64());
+            detected_epoch = cbor_obj.get("epoch").and_then(|v| v.as_u64());
         }
         let signer_key_id = m
             .get("vcp_bundle")

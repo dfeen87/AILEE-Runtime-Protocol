@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
@@ -57,6 +57,30 @@ pub fn validate_dependency_report_epistemics(report: &Value) -> Result<()> {
         "ERR_DEPENDENCY_REPORT_STATUS",
         "invalid overlap_status",
     )
+}
+
+/// Decode `payload_cbor_hex` from a dependency manifest and enforce binding
+/// with `payload_obj` when present (`ERR_MANIFEST_BINDING`).
+pub fn verify_manifest_payload_binding(manifest: &Value) -> Result<Value> {
+    let cbor_hex = manifest
+        .get("payload_cbor_hex")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| VerifyError::new("ERR_MANIFEST_BINDING", "manifest missing payload_cbor_hex"))?;
+    let cbor_b = decode_hex_exact(cbor_hex, None)
+        .map_err(|e| VerifyError::new("ERR_MANIFEST_BINDING", format!("invalid payload_cbor_hex: {e}")))?;
+    let cbor_val = decode_cbor(&cbor_b, false)
+        .map_err(|e| VerifyError::new("ERR_MANIFEST_BINDING", format!("invalid manifest CBOR: {e}")))?;
+    let cbor_obj = cbor_val
+        .to_json()
+        .map_err(|e| VerifyError::new("ERR_MANIFEST_BINDING", format!("manifest CBOR not JSON-representable: {e}")))?;
+    if let Some(pobj) = manifest.get("payload_obj") {
+        need(
+            raw_json(pobj)? == raw_json(&cbor_obj)?,
+            "ERR_MANIFEST_BINDING",
+            "payload_obj != decoded payload_cbor_hex",
+        )?;
+    }
+    Ok(cbor_obj)
 }
 
 pub fn analyze_manifests(
@@ -141,9 +165,16 @@ pub fn analyze_manifests(
                     false
                 };
 
-                if sig_ok {
-                    if let Ok(obj) = cbor_val.to_json() {
-                        if obj.get("role_id").and_then(|v| v.as_str()) == Some(rid)
+                if let Ok(obj) = cbor_val.to_json() {
+                    if let Some(pobj) = m.get("payload_obj") {
+                        need(
+                            raw_json(pobj)? == raw_json(&obj)?,
+                            "ERR_MANIFEST_BINDING",
+                            "payload_obj != decoded payload_cbor_hex",
+                        )?;
+                    }
+                    if sig_ok
+                        && obj.get("role_id").and_then(|v| v.as_str()) == Some(rid)
                             && obj.get("epoch").and_then(|v| v.as_u64()) == Some(expected_epoch)
                             && obj.get("ed25519_pub_hex").and_then(|v| v.as_str())
                                 == role_entry.get("ed_raw_hex").and_then(|v| v.as_str())
@@ -151,7 +182,6 @@ pub fn analyze_manifests(
                                 == role_entry.get("pq_raw_hex").and_then(|v| v.as_str())
                         {
                             verified_obj = Some(obj);
-                        }
                     }
                 }
             }
@@ -737,6 +767,66 @@ pub fn verify_public_graph_data(
     }))
 }
 
+fn reject_symlink_rel_components(root: &Path, rel: &Path) -> Result<()> {
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                cur.push(seg);
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(meta) => need(
+                        !meta.file_type().is_symlink(),
+                        "ERR_PUBLIC_BUNDLE_PATH",
+                        format!("symlink disallowed in public bundle: {}", rel.display()),
+                    )?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        return Err(VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", e.to_string()));
+                    }
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(VerifyError::new(
+                    "ERR_PUBLIC_BUNDLE_PATH",
+                    format!("disallowed bundle path component: {}", rel.display()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn safe_bundle_path(root: &Path, rel: &str, expect_dir: bool) -> Result<PathBuf> {
+    need(
+        !rel.is_empty() && !rel.contains('\0') && !rel.contains('\\') && !rel.starts_with('/'),
+        "ERR_PUBLIC_BUNDLE_PATH",
+        format!("invalid bundle path: {rel:?}"),
+    )?;
+    let rel_path = Path::new(rel);
+    need(
+        rel_path.components().any(|c| matches!(c, Component::Normal(_))),
+        "ERR_PUBLIC_BUNDLE_PATH",
+        format!("empty bundle path: {rel:?}"),
+    )?;
+    reject_symlink_rel_components(root, rel_path)?;
+    let resolved = root
+        .join(rel_path)
+        .canonicalize()
+        .map_err(|e| VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", format!("resolve {rel:?}: {e}")))?;
+    need(
+        resolved.starts_with(root) && resolved != root,
+        "ERR_PUBLIC_BUNDLE_PATH",
+        format!("bundle path escapes root: {rel:?}"),
+    )?;
+    if expect_dir {
+        need(resolved.is_dir(), "ERR_PUBLIC_BUNDLE_PATH", format!("not a directory: {rel:?}"))?;
+    } else {
+        need(resolved.is_file(), "ERR_PUBLIC_BUNDLE_PATH", format!("not a file: {rel:?}"))?;
+    }
+    Ok(resolved)
+}
+
 pub fn verify_public_bundle(
     bundle_dir: &Path,
     forbidden_canaries: Option<&[String]>,
@@ -744,20 +834,27 @@ pub fn verify_public_bundle(
     let root = bundle_dir
         .canonicalize()
         .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("bad bundle_dir: {e}")))?;
-    if root.join("private_audit_bundle").exists() || root.join("private_openings.json").exists() {
+    if std::fs::symlink_metadata(root.join("private_audit_bundle")).is_ok()
+        || std::fs::symlink_metadata(root.join("private_openings.json")).is_ok()
+    {
         return Err(VerifyError::new(
             "ERR_PUBLIC_LEAKAGE_DETECTED",
             "private files present inside public bundle dir",
         ));
     }
     let multi_path = root.join("multi_operator_bundle.json");
+    reject_symlink_rel_components(&root, Path::new("multi_operator_bundle.json"))?;
     if multi_path.exists() {
         return verify_multi_operator_bundle(&root, &multi_path, forbidden_canaries);
     }
 
+    reject_symlink_rel_components(&root, Path::new("public_evidence_bundle/public_graph.json"))?;
+    reject_symlink_rel_components(&root, Path::new("public_evidence_bundle/public_context.json"))?;
     let mut graph_path = root.join("public_evidence_bundle").join("public_graph.json");
     let mut ctx_path = root.join("public_evidence_bundle").join("public_context.json");
     if !graph_path.exists() {
+        reject_symlink_rel_components(&root, Path::new("public_graph.json"))?;
+        reject_symlink_rel_components(&root, Path::new("public_context.json"))?;
         graph_path = root.join("public_graph.json");
         ctx_path = root.join("public_context.json");
     }
@@ -767,6 +864,7 @@ pub fn verify_public_bundle(
         .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read public_context: {e}")))?;
 
     for manifest_name in ["PILOT_MANIFEST.json", "public_manifest.json"] {
+        reject_symlink_rel_components(&root, Path::new(manifest_name))?;
         let mp = root.join(manifest_name);
         if mp.is_file() {
             let mbytes = std::fs::read(&mp)
@@ -817,14 +915,22 @@ fn verify_multi_operator_bundle(
         fn collect_json_bytes(dir: &Path, out: &mut String) -> Result<()> {
             let mut entries: Vec<_> = std::fs::read_dir(dir)
                 .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?
-                .filter_map(|r| r.ok())
-                .collect();
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
             entries.sort_by_key(|e| e.file_name());
             for ent in entries {
+                let ft = ent
+                    .file_type()
+                    .map_err(|e| VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", e.to_string()))?;
+                need(
+                    !ft.is_symlink(),
+                    "ERR_PUBLIC_BUNDLE_PATH",
+                    format!("symlink disallowed in public bundle: {}", ent.path().display()),
+                )?;
                 let p = ent.path();
-                if p.is_dir() {
+                if ft.is_dir() {
                     collect_json_bytes(&p, out)?;
-                } else if p.extension().and_then(|s| s.to_str()) == Some("json") {
+                } else if ft.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json") {
                     let b = std::fs::read(&p).map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
                     out.push_str(&String::from_utf8_lossy(&b).to_ascii_lowercase());
                 }
@@ -855,20 +961,26 @@ fn verify_multi_operator_bundle(
     let mut total_ts_leaves = 0u64;
 
     for (op_id, op_entry) in operators {
-        let sub = root.join(op_entry["bundle_subdir"].as_str().unwrap_or(""));
+        let sub_rel = op_entry
+            .get("bundle_subdir")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", format!("operator {op_id} missing bundle_subdir")))?;
+        let sub = safe_bundle_path(root, sub_rel, true)?;
         let res = verify_public_bundle(&sub, forbidden_canaries)?;
         need(
             res["public_relationships_valid"] == Value::Bool(true),
             "ERR_SCHEMA",
             format!("operator {op_id} failed"),
         )?;
+        let pg_path = safe_bundle_path(&sub, "public_graph.json", false)?;
+        let pc_path = safe_bundle_path(&sub, "public_context.json", false)?;
         let pg: Value = serde_json::from_slice(
-            &std::fs::read(sub.join("public_graph.json"))
+            &std::fs::read(&pg_path)
                 .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?,
         )
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
         let pc: Value = serde_json::from_slice(
-            &std::fs::read(sub.join("public_context.json"))
+            &std::fs::read(&pc_path)
                 .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?,
         )
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;

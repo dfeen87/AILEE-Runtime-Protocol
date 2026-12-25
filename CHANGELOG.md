@@ -7,10 +7,10 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 ## [Unreleased]
 
 ### Changed
-- None.
+- **Hardened `ailee-verify` (`1.0.1`):** Added `ERR_PUBLIC_BUNDLE_PATH` traversal and symlink checks on multi-operator `bundle_subdir` and public bundle reads in `sdk/ailee-verify/src/graph.rs`, enforced `payload_obj == decoded(payload_cbor_hex)` (`ERR_MANIFEST_BINDING`) in `analyze_manifests` / `ailee-verify analyze-manifests`, upgraded `fips204` (`0.5.2`) and `ed25519-dalek` (`3.0.0` / `curve25519-dalek` `5.1.0`) to clear RustSec advisories, wired `cargo audit` into `.github/workflows/phase44-public-protocol.yml` and `.github/workflows/publish-ailee-verify-crate.yml`, and read `sdk/ailee-verify/Cargo.toml` version dynamically in `portal/build_portal.py`.
 
 ### Rationale
-This change improves alignment between documentation and current implementation status.
+Hardens path safety, manifest payload binding, and dependency hygiene for the standalone Rust verifier while keeping frozen Phase 40–43 protocol sources (`live-observer/`, `spec/v1/`, `conformance/v1/`, `vcp/`) byte-identical.
 
 ---
 
