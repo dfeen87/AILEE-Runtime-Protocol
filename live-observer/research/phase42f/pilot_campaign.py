@@ -734,9 +734,12 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             fc.delay_witnesses(host_b_ports(), delay_amt(), slot_names=list(protocol42d.HOST_B_WITNESSES))
             rnd_b2 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b1['size'], cp_info=cp_b2, tp_bundle_path=pub_tp_public, scenario='pilot_w2_slow', round_id=det_nonce(campaign_mode, 'pub_w2'), budget_ms=1300, grace_s=4.5, fc=fc)
             fc.heal()
-            assert rnd_b2['frozen_record']['evaluation']['verdict'] == 'HOLD_INSUFFICIENT_DISTINCT_VOTES', (
+            b2_evaluation = rnd_b2['frozen_record']['evaluation']
+            b2_arrivals = rnd_b2['late_archive']['arrivals_telemetry']
+            assert b2_evaluation['verdict'] == 'HOLD_INSUFFICIENT_DISTINCT_VOTES', (
                 f"Phase 42F window 2 expected a delayed-vote hold; "
-                f"evaluation={rnd_b2['frozen_record']['evaluation']!r}; arrivals={rnd_b2['arrivals']!r}"
+                f"evaluation={b2_evaluation!r}; timely_witness_ids={rnd_b2['frozen_record']['timely_witness_ids']!r}; "
+                f"arrivals={b2_arrivals!r}"
             )
             batches.append(b2); pub_rounds.append(rnd_b2)
 
