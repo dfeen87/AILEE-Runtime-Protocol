@@ -12,14 +12,14 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ailee-42c-repro.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-# 1. Offline standalone 5-axis auditor against checked-in deterministic archive + 14 mutations
+# 1. Offline standalone 5-axis auditor against checked-in deterministic archive + 15 mutations
 "$PYTHON_BIN" verify_phase42c_archive.py \
   --archive qualification.json \
   --context fixture-context.json \
   --mutations > "$TMP_DIR/offline.json"
 cmp "$TMP_DIR/offline.json" independent-replay.json
 
-# 2. Live 10-process fixed-fixture campaign (14 scenarios + 14 mutations -> exact replay match)
+# 2. Live 10-process fixed-fixture campaign (14 scenarios + 15 mutations -> exact replay match)
 "$PYTHON_BIN" campaign.py --check > "$TMP_DIR/check.json"
 cmp "$TMP_DIR/check.json" independent-replay.json
 
@@ -29,7 +29,7 @@ cmp "$TMP_DIR/check.json" independent-replay.json
 import json, sys
 v = json.load(open(sys.argv[1]))
 assert v['all_scenarios_passed'] is True and v['scenario_count'] == 14
-assert v['all_mutations_rejected'] is True and v['mutation_count'] == 14
+assert v['all_mutations_rejected'] is True and v['mutation_count'] == 15
 assert v['separate_process_count'] == 10
 assert v['max_spawn_count_per_slot'] == 1
 assert v['total_executor_slots'] == 7 and v['total_worker_invocations'] == 7

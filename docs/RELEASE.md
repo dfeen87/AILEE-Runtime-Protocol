@@ -1,6 +1,15 @@
 # Release Process (Draft)
 
-## Release candidate: 41.0.0
+## Release candidate: 42.0.0
+
+The v42 candidate contains Phase 41F continuity recovery and the Phase 42A–42F
+federated runtime and evidence stack. Require the normal builds, the full 41F
+and 42A–42F qualification workflows, hardening checks, and authoritative
+metadata regression checks on the exact versioned head. Merge, tag, release,
+and live deployment remain separate author-controlled actions. Preserve all
+historical phase evidence and the live 40A Worker/D1 deployment unchanged.
+
+## Historical release candidate: 41.0.0
 
 The v41 candidate contains governed quarantine exit and continuity, frozen
 cross-layer composition, actual local wire transparency and witnessing,

@@ -469,6 +469,9 @@ def verify_report(q, ctx, root=None):
     need(total_recovery_sigkills == 5 and all(all(rc == -9 for rc in c['child_returncodes']) for c in crashes), 'expected 5 authentic -9 crashes across 4 seams')
     need(all(c['blocked_http_status_while_pending'] == 423 and c['idempotent_reopen'] == 'NO_PENDING' for c in crashes), 'crash barrier/idempotence failed')
     need(crashes[1]['deterministic_resumption_attempt_count'] == 2 and crashes[1]['competing_pop_rejected_while_open'] is True, 'seam2 resumption failed')
+    need(crashes[1]['candidate_key_preserved_across_attempts'] is True
+         and crashes[1]['candidate_producer_thumbprint'] == ks['replacement-producer']['thumbprint'],
+         'seam2 changed candidate replacement key across successive recovery attempts')
     need(crashes[3]['bare_exit_preserved_byte_for_byte'] is True and crashes[3]['post_recovery_epoch2_execution_verified'] is True, 'seam4 checks failed')
 
     # 5. Verify post-recovery authority finality controls + retired key cryptographic controls

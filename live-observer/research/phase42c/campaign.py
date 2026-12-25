@@ -5,6 +5,7 @@ import argparse
 import base64
 import copy
 import json
+import multiprocessing as mp
 import os
 from pathlib import Path
 import selectors
@@ -28,7 +29,7 @@ for _p in (str(HERE), str(PHASE42B_DIR), str(PHASE42A_DIR), str(PHASE41D_DIR)):
 
 import protocol42b  # noqa: E402
 import supervisor  # noqa: E402
-from issuer_42c import EquivocationError, IssuerNode42C, ORIGIN, ROUND_BUDGET_MS, WITNESS_IDS, atomic_replace, http_req, sha256_hex, tp_bridge  # noqa: E402
+from issuer_42c import EquivocationError, ORIGIN, ROUND_BUDGET_MS, WITNESS_IDS, atomic_replace, http_req, issuer_process_main, sha256_hex, tp_bridge  # noqa: E402
 
 NON_CLAIMS = {
     'complete_history_proven_by_receipt_alone': False,
@@ -164,6 +165,80 @@ class ExecutorProc:
                 pass
 
 
+class IssuerProcess:
+    """Synchronous RPC facade for a dedicated Phase 42C node-issuer OS process."""
+
+    def __init__(self, **config) -> None:
+        context = mp.get_context('spawn')
+        parent_conn, child_conn = context.Pipe(duplex=True)
+        self.p = context.Process(
+            target=issuer_process_main,
+            args=(child_conn, config),
+            name='phase42c-node-issuer',
+        )
+        self.p.start()
+        child_conn.close()
+        self.conn = parent_conn
+        self.lock = threading.RLock()
+        if not self.conn.poll(30):
+            self.p.terminate()
+            self.p.join(timeout=5)
+            raise TimeoutError('node-issuer process startup timeout')
+        ready = self.conn.recv()
+        if ready.get('ok') is not True:
+            self.p.join(timeout=5)
+            raise RuntimeError(f"node-issuer process failed startup: {ready.get('error')}")
+        self.pid = int(ready['pid'])
+        if self.pid != self.p.pid:
+            self.close()
+            raise RuntimeError('node-issuer reported a different OS PID')
+
+    def _request(self, request: dict):
+        with self.lock:
+            if not self.p.is_alive():
+                raise RuntimeError('node-issuer process is not alive')
+            self.conn.send(request)
+            if not self.conn.poll(180):
+                raise TimeoutError(f"node-issuer RPC timed out: {request.get('operation')}")
+            response = self.conn.recv()
+            if response.get('ok') is not True:
+                if response.get('error_type') == 'EquivocationError':
+                    raise EquivocationError(response.get('error', 'issuer equivocation'))
+                raise RuntimeError(f"node-issuer RPC failed: {response.get('error')}")
+            return response.get('value')
+
+    def __getattr__(self, name: str):
+        if name in ('sidecar', 'bare_entries'):
+            return self._request({'operation': 'get_state', 'name': name})
+        return lambda *args, **kwargs: self._request({
+            'operation': 'call', 'name': name, 'args': args, 'kwargs': kwargs,
+        })
+
+    @property
+    def sidecar(self) -> dict:
+        return self._request({'operation': 'get_state', 'name': 'sidecar'})
+
+    @sidecar.setter
+    def sidecar(self, value: dict) -> None:
+        self._request({'operation': 'set_sidecar', 'value': value})
+
+    @property
+    def bare_entries(self) -> list[dict]:
+        return self._request({'operation': 'get_state', 'name': 'bare_entries'})
+
+    def close(self) -> None:
+        if self.p.is_alive():
+            try:
+                self._request({'operation': 'stop'})
+            except (EOFError, BrokenPipeError, OSError, RuntimeError):
+                pass
+        self.p.join(timeout=5)
+        if self.p.is_alive():
+            self.p.terminate()
+            self.p.join(timeout=5)
+        self.conn.close()
+
+
 def strip_for_role(bundle: dict, role: str) -> dict:
     """Ensure strict key isolation per process domain on disk (never expose other domains' private keys)."""
     b = copy.deepcopy(bundle)
@@ -290,7 +365,7 @@ def execute(campaign_mode: str = 'fixture') -> tuple[dict, dict, dict]:
             state_dir=exec_dir,
             fault_config_path=fc_path,
         )
-        issuer = IssuerNode42C(
+        issuer = IssuerProcess(
             state_dir=iss_dir,
             allowlist_path=allowlist_path,
             cert_file=pki['issuer']['cert'],
@@ -533,7 +608,7 @@ def execute(campaign_mode: str = 'fixture') -> tuple[dict, dict, dict]:
             # Real executor SIGKILL -9 while spin WASM executes -> restart -> CONFIRMED_GONE -> TERMINAL_HOLD
             n05_hold = det_nonce(campaign_mode, 's05hold')
             hold_slot = protocol42b.slot_key_hex(protocol42b.ISSUER_NODE_ID, protocol42b.EXECUTOR_NODE_ID, 1, n05_hold)
-            issuer.client42b.close()
+            issuer.close_client()
             p_cli = subprocess.Popen(
                 [
                     sys.executable, str(PHASE42B_DIR / 'issuer_node.py'), 'dispatch',
@@ -572,16 +647,8 @@ def execute(campaign_mode: str = 'fixture') -> tuple[dict, dict, dict]:
                 ca_file=ca_bundle,
                 state_dir=exec_dir,
             )
-            from issuer_node import IssuerClient  # noqa: E402
-            issuer.client42b = IssuerClient(
-                allowlist_path=allowlist_path,
-                cert_file=pki['issuer']['cert'],
-                key_file=pki['issuer']['key'],
-                ca_file=ca_bundle,
-                keydir=issuer_keydir,
-                state_dir=iss_dir / 'dispatch42b',
-            )
-            d05_hold = issuer.client42b.send_and_reconcile(hold_slot, port=executor.port)
+            issuer.reopen_client()
+            d05_hold = issuer.send_and_reconcile(hold_slot, port=executor.port)
             assert d05_hold['outcome'] == 'TERMINAL_HOLD' and not d05_hold['promotion_allowed']
             b05_hold = issuer.append_bare_continuity(d05_hold)
 
@@ -604,7 +671,7 @@ def execute(campaign_mode: str = 'fixture') -> tuple[dict, dict, dict]:
                 }
             finally:
                 issuer.sidecar = saved_sidecar
-                issuer._save_sidecar()
+                issuer.save_sidecar()
                 ts_om.stop()
 
             # Register trap + hold into main ts_proc (8 -> 12) so main log achieves full completeness!
@@ -948,6 +1015,26 @@ def execute(campaign_mode: str = 'fixture') -> tuple[dict, dict, dict]:
                 'allowlist': copy.deepcopy(allowlist),
                 'trust_bundle': public_only_bundle(bundle),
             }
+            process_manifest = [
+                {'role': 'node-issuer', 'pid': issuer.pid, 'state_dir': str(iss_dir.resolve())},
+                {'role': 'node-executor', 'pid': executor.pid, 'state_dir': str(exec_dir.resolve())},
+                {'role': 'receipt-service', 'pid': ts_proc.pid, 'state_dir': str(ts_dir.resolve())},
+            ] + [
+                {'role': f'witness-{wid}', 'pid': wprocs[wid].pid, 'state_dir': str(wit_dirs[wid].resolve())}
+                for wid in WITNESS_IDS
+            ]
+            expected_process_roles = {
+                'node-issuer', 'node-executor', 'receipt-service',
+                *(f'witness-{wid}' for wid in WITNESS_IDS),
+            }
+            process_pids = [int(proc['pid']) for proc in process_manifest]
+            process_state_dirs = [str(Path(proc['state_dir']).resolve()) for proc in process_manifest]
+            assert {proc['role'] for proc in process_manifest} == expected_process_roles
+            assert len(process_manifest) == 10 and len(set(process_pids)) == 10
+            assert all(pid > 0 and pid != os.getpid() for pid in process_pids)
+            assert len(set(process_state_dirs)) == 10
+            assert issuer.p.is_alive() and executor.p.poll() is None and ts_proc.p.poll() is None
+            assert all(wprocs[wid].p.poll() is None for wid in WITNESS_IDS)
             report_obj = {
                 'schema': 'ailee-42c-qualification-v1',
                 'scope': 'LOCAL_LOOPBACK_MULTI_PROCESS_TRANSPARENCY_AND_WITNESSING_ONLY',
@@ -960,7 +1047,9 @@ def execute(campaign_mode: str = 'fixture') -> tuple[dict, dict, dict]:
                     'executor_domain': 'node-executor + vcp-worker-exec',
                     'receipt_service_domain': 'receipt-service',
                     'witness_domains': [f'witness-{wid}' for wid in WITNESS_IDS],
-                    'separate_process_count': 10,
+                    'campaign_driver_pid': os.getpid(),
+                    'process_manifest': process_manifest,
+                    'separate_process_count': len(process_manifest),
                 },
                 'executor_meta': exec_meta,
                 'executor_dispatches': exec_dispatches,

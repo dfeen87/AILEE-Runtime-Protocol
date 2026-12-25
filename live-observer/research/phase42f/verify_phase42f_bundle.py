@@ -204,14 +204,19 @@ def verify_bundle_data(manifest: dict, go_no_go: dict, pub_bundle: dict, pub_ctx
     need(int(ca['cumulative_wire_bytes']) <= int(cc['max_total_wire_bytes']), 'max_total_wire_bytes exceeded')
     need(float(ca['monotonic_elapsed_ms']) <= float(cc['max_campaign_monotonic_ms']), 'max_campaign_monotonic_ms exceeded')
     need(len(priv_audit['ceiling_denied_controls']) >= 2, 'missing PILOT_CEILING_EXCEEDED controls')
+    live_denials = [c for c in priv_audit['ceiling_denied_controls'] if c.get('admission_code') == 'PILOT_CEILING_EXCEEDED']
+    need(len(live_denials) == 1 and live_denials[0].get('spawn_count') == 0
+         and live_denials[0].get('state') == 'WIRE_REJECTED'
+         and live_denials[0].get('reject_sig_valid') is True,
+         'live executor ceiling denial evidence missing or invalid')
 
     # 4. Public graph: zero canary leaks, 3 chained lexicographic batches, independence_proven=False
-    serialized_pub = json.dumps(pub_bundle, sort_keys=True).lower()
+    serialized_public_bytes = raw_json(pub_bundle).lower() + raw_json(pub_ctx).lower()
     for tok in priv_audit['canary_tokens']:
-        need(tok.lower() not in serialized_pub, f'canary leaked into public bundle: {tok[:20]}')
+        need(tok.lower().encode('utf-8') not in serialized_public_bytes, f'canary leaked into raw public bytes: {tok[:20]}')
 
     rv = pub_bundle['reported_public_verdict']
-    need(rv['private_workload_verified'] is False and rv['independence_proven'] is False, 'public verdict epistemic violation')
+    need(rv['public_relationships_valid'] is True and rv['private_workload_verified'] is False and rv['independence_proven'] is False, 'public verdict epistemic violation')
     batches = pub_bundle['window_batches']
     need(len(batches) == 3, f'expected 3 window batches, got {len(batches)}')
     prev_d = '0' * 64
@@ -228,10 +233,17 @@ def verify_bundle_data(manifest: dict, go_no_go: dict, pub_bundle: dict, pub_ctx
     # 5. Private audit: authorized openings, spawn_count <= 1, epoch=2, AUTHORITY_FENCED, STALE_EPOCH
     need(int(priv_audit['executor_min_accepted_epoch']) == 2, 'min_accepted_epoch != 2')
     inv_counts: dict[str, int] = {}
+    denied_invocations = []
     for inv in priv_audit['executor_worker_invocations']:
         sk = inv['slot_key']
         inv_counts[sk] = inv_counts.get(sk, 0) + 1
         need(inv_counts[sk] <= 1, f'spawn_count > 1 on {sk}')
+        if int(inv.get('spawn_count', 1)) == 0:
+            denied_invocations.append(inv)
+            need(inv.get('admission_code') == 'PILOT_CEILING_EXCEEDED', 'unclassified non-spawn executor invocation')
+            need(inv.get('pid') == 0 and inv.get('pgid') == 0, 'ceiling-denied grant has a worker process identity')
+    need(len(denied_invocations) == 1, 'expected one executor-ledger ceiling denial with spawn_count == 0')
+    need(denied_invocations[0].get('proc_identity_json') == '{"admission_code": "PILOT_CEILING_EXCEEDED", "spawned": false}', 'ceiling denial process identity is not a no-spawn record')
     need(any(a['code'] == 'AUTHORITY_FENCED' for a in priv_audit['executor_anomalies']), 'missing AUTHORITY_FENCED')
     need(any(a['code'] == 'STALE_EPOCH' for a in priv_audit['executor_anomalies']), 'missing STALE_EPOCH')
 
@@ -250,6 +262,9 @@ def verify_bundle_data(manifest: dict, go_no_go: dict, pub_bundle: dict, pub_ctx
         need(verify_vcp_bundle(json.loads(prec['receipt_bundle_json']), decode_hex(prec['receipt_payload_cbor_hex']), exe_ed, exe_pq, int(prec['epoch'])), 'VCP receipt sig invalid')
 
     need(go_no_go['go_for_phase43_external_adoption_kit'] is True, 'GO_NO_GO_PHASE43 not True')
+    gate_neg = manifest.get('entry_gate_negative_controls', {})
+    need(gate_neg.get('missing_artifact_blocked') is True and gate_neg.get('failed_verdict_blocked') is True, 'entry-gate negative controls missing')
+    need(gate_neg.get('processes_launched_before_block') == 0 and gate_neg.get('grants_launched_before_block') == 0, 'entry-gate negative control launched work before blocking')
     return {
         'verified': True,
         'topology_mode': mode,
@@ -257,6 +272,7 @@ def verify_bundle_data(manifest: dict, go_no_go: dict, pub_bundle: dict, pub_ctx
         'grants_admitted': ca['grants_admitted'],
         'openings_verified': len(priv_audit['authorized_openings']),
         'canary_leaks': 0,
+        'live_ceiling_denials': len(denied_invocations),
         'independence_proven': False,
     }
 

@@ -713,6 +713,11 @@ def execute(campaign_mode: str = 'fixture') -> tuple[dict, dict, dict]:
             )
             assert s9_outer['msg_type'] == 'WireReject' and s9_pay['error_code'] == 'IDEMPOTENCY_CONFLICT'
             assert s9_sig_ok and not s9_pay['authority_granted']
+            assert set(s9_pay) == {
+                'authority_granted', 'detail', 'epoch', 'error_code', 'idempotency_key',
+                'msg_type', 'nonce', 'pre_auth', 'profile_id', 'protocol_version',
+                'receiver_node_id', 'sender_node_id', 'sender_tls_spki_sha256', 'slot_key',
+            }, 'slot collision reject leaked receipt or carried unrecognized fields'
             adversarial_frames.append({'kind': 's09_conflict_reject', 'tx_hex': mut_frame.hex(), 'rx_hex': s9_rx_frame.hex()})
             scenario_evidence['s09_idempotency_slot_collision'] = {
                 'passed': True,

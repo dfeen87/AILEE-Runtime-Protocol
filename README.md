@@ -13,7 +13,31 @@
 
 ---
 
-Current Version number: 41.0.0
+Current Version number: 42.0.0
+
+## v42.0.0 — Federated Runtime and Evidence Hardening
+
+Phase 42 extends the prior continuity work with a federated identity and wire
+contract, durable distributed dispatch, independently witnessed transparency,
+multi-host failure experiments, a public evidence graph, and a bounded
+three-window operational pilot. Phase 41F qualifies combined recovery and
+backfill continuity.
+
+- **41F:** combined 41A/41D recovery, complete predecessor-linked backfill,
+  real process-kill seams, and post-quarantine epoch finality.
+- **42A–42B:** TLS 1.3 hybrid identity, strict pre-authentication CBOR checks,
+  signed payload binding, durable slot admission, and exact stored retry bytes.
+- **42C–42D:** separate issuer, executor, receipt-service, and witness process
+  domains; witnessed transparency; silent-drop partitions; and isolated
+  non-loopback network qualification where the host supports it.
+- **42E–42F:** CSPRNG-salted public commitments, selective openings, bounded
+  pilot budgets, an offline public-only verifier, and reproducible evidence.
+
+**Qualification boundary:** the campaigns are restricted research fixtures.
+Local process separation, loopback tests, and isolated CI networking do not
+establish a public multi-host deployment or production authority. The exact
+release candidate remains subject to hosted CI; no release or deployment is
+implied.
 
 ## v41.0.0 — Governed Interoperability and Mechanized Continuity
 

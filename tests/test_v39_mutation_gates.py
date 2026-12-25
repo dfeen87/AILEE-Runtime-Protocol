@@ -2,7 +2,7 @@
 
 Proves that mutating or omitting critical evidence, heartbeats, signatures,
 epochs, or transitions causes each respective gate to fail closed rather than
-silently succeeding. Also enforces reconciled v41.0.0 metadata and exact frozen v12 artifact bytes.
+silently succeeding. Also enforces reconciled v42.0.0 metadata and exact frozen v12 artifact bytes.
 """
 
 from __future__ import annotations
@@ -147,20 +147,22 @@ def test_malformed_evidence_and_invalid_transition_mutation_gates():
 
 def test_v39_release_metadata_and_frozen_artifacts_preserved():
     checks = [
-        ("CMakeLists.txt", r"project\(AILEE_Core VERSION (\d+\.\d+\.\d+)"),
-        ("pyproject.toml", r'^version = "(\d+\.\d+\.\d+)"'),
-        ("CITATION.cff", r"^version:\s*(\d+\.\d+\.\d+)"),
-        ("api/config.py", r'app_version:.*default="(\d+\.\d+\.\d+)"'),
-        ("examples/WebServerDemo.cpp", r'status\.version\s*=\s*"(\d+\.\d+\.\d+)'),
-        ("src/ailee/protocol/RuntimeProtocol.cpp", r'state\.version\s*=\s*"(\d+\.\d+\.\d+)"'),
-        ("README.md", r"Current Version number:.*?(\d+\.\d+\.\d+)"),
+        ("CMake project", "CMakeLists.txt", r"project\(AILEE_Core VERSION (\d+\.\d+\.\d+)"),
+        ("CMake protocol default", "CMakeLists.txt", r'set\(AILEE_PROTOCOL_VERSION "(\d+\.\d+\.\d+)"'),
+        ("pyproject.toml", "pyproject.toml", r'^version = "(\d+\.\d+\.\d+)"'),
+        ("CITATION.cff", "CITATION.cff", r"^version:\s*(\d+\.\d+\.\d+)"),
+        ("api/config.py", "api/config.py", r'app_version:.*default="(\d+\.\d+\.\d+)"'),
+        ("api v37 status", "api/routers/v37.py", r'^\s*"version": "(\d+\.\d+\.\d+)"'),
+        ("WebServerDemo", "examples/WebServerDemo.cpp", r'status\.version\s*=\s*"(\d+\.\d+\.\d+)'),
+        ("RuntimeProtocol.hpp", "include/ailee/protocol/RuntimeProtocol.hpp", r'version\{"(\d+\.\d+\.\d+)"\}'),
+        ("README.md", "README.md", r"Current Version number:.*?(\d+\.\d+\.\d+)"),
     ]
     versions = {}
-    for rel, pattern in checks:
+    for label, rel, pattern in checks:
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         m = re.search(pattern, text, re.MULTILINE | re.DOTALL)
-        assert m is not None, f"Version pattern not found in {rel}"
-        versions[rel] = m.group(1)
+        assert m is not None, f"Version pattern not found in {label}"
+        versions[label] = m.group(1)
 
     pkg = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))
     versions["package.json"] = pkg["version"]
@@ -168,7 +170,14 @@ def test_v39_release_metadata_and_frozen_artifacts_preserved():
     lock = json.loads((REPO_ROOT / "package-lock.json").read_text(encoding="utf-8"))
     versions["package-lock root"] = lock["version"]
     versions["package-lock package"] = lock["packages"][""]["version"]
-    assert set(versions.values()) == {"41.0.0"}, f"Unexpected version divergence: {versions}"
+    runtime_versions = re.findall(
+        r'state\.version\s*=\s*"(\d+\.\d+\.\d+)"',
+        (REPO_ROOT / "src/ailee/protocol/RuntimeProtocol.cpp").read_text(encoding="utf-8"),
+    )
+    assert len(runtime_versions) == 2, f"Expected both runtime version assignments, got {runtime_versions}"
+    versions.update({f"RuntimeProtocol.cpp assignment {i + 1}": value for i, value in enumerate(runtime_versions)})
+    assert len(versions) == 14, f"Authoritative version field inventory changed: {versions}"
+    assert set(versions.values()) == {"42.0.0"}, f"Unexpected version divergence: {versions}"
     historical = json.loads((REPO_ROOT / "artifacts/v39/v39_evidence_manifest.json").read_text())["artifact_sha256_hashes"]
     expected = {p: v for p, v in historical.items() if p.startswith("artifacts/v12/")}
     actual = {p.relative_to(REPO_ROOT).as_posix(): "0x" + hashlib.sha256(p.read_bytes()).hexdigest()

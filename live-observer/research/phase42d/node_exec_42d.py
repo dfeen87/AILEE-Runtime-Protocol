@@ -95,7 +95,9 @@ def init_executor_db(db_path: Path):
             finished_mono_ns INTEGER,
             exit_code INTEGER,
             signal_num INTEGER,
-            deadline_met INTEGER
+            deadline_met INTEGER,
+            spawn_count INTEGER NOT NULL DEFAULT 1,
+            admission_code TEXT
         );
 
         CREATE TABLE IF NOT EXISTS epoch_transitions (
@@ -121,6 +123,11 @@ def init_executor_db(db_path: Path):
         );
         """
     )
+    invocation_cols = {row[1] for row in conn.execute('PRAGMA table_info(worker_invocations)').fetchall()}
+    if 'spawn_count' not in invocation_cols:
+        conn.execute('ALTER TABLE worker_invocations ADD COLUMN spawn_count INTEGER NOT NULL DEFAULT 1')
+    if 'admission_code' not in invocation_cols:
+        conn.execute('ALTER TABLE worker_invocations ADD COLUMN admission_code TEXT')
     conn.commit()
     return conn
 
@@ -137,6 +144,7 @@ class Phase42DExecutor:
         ca_file: str,
         skew_sec: int = 0,
         hook_dir: Path | None = None,
+        pilot_max_total_grants: int | None = None,
     ):
         self.bind_ip = bind_ip
         self.state_dir = Path(state_dir)
@@ -145,6 +153,9 @@ class Phase42DExecutor:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.allowlist = allowlist
         self.skew_sec = int(skew_sec)
+        if pilot_max_total_grants is not None and int(pilot_max_total_grants) < 1:
+            raise ValueError('pilot_max_total_grants must be positive')
+        self.pilot_max_total_grants = int(pilot_max_total_grants) if pilot_max_total_grants is not None else None
         self.hook_dir = Path(hook_dir) if hook_dir else None
         if self.hook_dir:
             self.hook_dir.mkdir(parents=True, exist_ok=True)
@@ -701,6 +712,12 @@ class Phase42DExecutor:
                         )
                         write_wire_frame(tls_sock, self._sign_reject('IDEMPOTENCY_CONFLICT', 'slot_key already bound to different request', epoch=epoch, nonce=nonce))
                         return
+                    if existing['state'] == 'PILOT_CEILING_EXCEEDED':
+                        write_wire_frame(tls_sock, self._sign_reject(
+                            'PILOT_CEILING_EXCEEDED', 'max_total_grants durable executor admission ceiling reached',
+                            epoch=epoch, nonce=nonce,
+                        ))
+                        return
                     if existing['state'] in ('ADMITTED_PRE_SPAWN', 'WORKER_ARMED', 'EXECUTING'):
                         write_wire_frame(
                             tls_sock,
@@ -736,33 +753,67 @@ class Phase42DExecutor:
                     return
 
                 now_ns = time.monotonic_ns()
-                self.conn.execute(
-                    """
-                    INSERT INTO dispatches(
-                        slot_key, idempotency_key, issuer_node_id, epoch, sequence_no, nonce,
-                        canonical_request_digest, ailee_grant_pair_digest, wasm_name, input_hex,
-                        fuel_limit, timeout_ms, advisory_utc_ns, state, spawn_count, created_mono_ns, updated_mono_ns
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ADMITTED_PRE_SPAWN', 0, ?, ?)
-                    """,
-                    (
-                        slot_key,
-                        idem_key,
-                        protocol42d.ISSUER_NODE_ID_42D,
-                        epoch,
-                        seq_no,
-                        nonce,
-                        req_digest,
-                        pair_digest,
-                        mod_spec['name'],
-                        in_bytes.hex(),
-                        int(req_obj['fuel_limit']),
-                        int(req_obj['execution_timeout_ms']),
-                        int(payload.get('advisory_utc_ns', 0)),
-                        now_ns,
-                        now_ns,
-                    ),
-                )
-                self.conn.commit()
+                try:
+                    self.conn.execute('BEGIN IMMEDIATE')
+                    admitted_count = int(self.conn.execute(
+                        "SELECT COUNT(*) FROM dispatches WHERE state IN "
+                        "('ADMITTED_PRE_SPAWN','WORKER_ARMED','EXECUTING','VERIFIED_SUCCESS',"
+                        "'VERIFIED_EXECUTION_FAILURE','TERMINAL_HOLD')"
+                    ).fetchone()[0])
+                    ceiling_denied = self.pilot_max_total_grants is not None and admitted_count >= self.pilot_max_total_grants
+                    self.conn.execute(
+                        """
+                        INSERT INTO dispatches(
+                            slot_key, idempotency_key, issuer_node_id, epoch, sequence_no, nonce,
+                            canonical_request_digest, ailee_grant_pair_digest, wasm_name, input_hex,
+                            fuel_limit, timeout_ms, advisory_utc_ns, state, spawn_count, created_mono_ns, updated_mono_ns
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                        """,
+                        (
+                            slot_key,
+                            idem_key,
+                            protocol42d.ISSUER_NODE_ID_42D,
+                            epoch,
+                            seq_no,
+                            nonce,
+                            req_digest,
+                            pair_digest,
+                            mod_spec['name'],
+                            in_bytes.hex(),
+                            int(req_obj['fuel_limit']),
+                            int(req_obj['execution_timeout_ms']),
+                            int(payload.get('advisory_utc_ns', 0)),
+                            'PILOT_CEILING_EXCEEDED' if ceiling_denied else 'ADMITTED_PRE_SPAWN',
+                            now_ns,
+                            now_ns,
+                        ),
+                    )
+                    if ceiling_denied:
+                        self.conn.execute(
+                            """
+                            INSERT INTO worker_invocations(
+                                slot_key, idempotency_key, epoch, sequence_no, nonce,
+                                pid, pgid, proc_identity_json, armed_mono_ns, finished_mono_ns,
+                                exit_code, signal_num, deadline_met, spawn_count, admission_code
+                            ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL, NULL, 0, 0, 'PILOT_CEILING_EXCEEDED')
+                            """,
+                            (
+                                slot_key, idem_key, epoch, seq_no, nonce,
+                                json.dumps({'spawned': False, 'admission_code': 'PILOT_CEILING_EXCEEDED'}, sort_keys=True),
+                                now_ns, now_ns,
+                            ),
+                        )
+                    self.conn.commit()
+                except BaseException:
+                    if self.conn.in_transaction:
+                        self.conn.rollback()
+                    raise
+                if ceiling_denied:
+                    write_wire_frame(tls_sock, self._sign_reject(
+                        'PILOT_CEILING_EXCEEDED', 'max_total_grants durable executor admission ceiling reached',
+                        epoch=epoch, nonce=nonce,
+                    ))
+                    return
                 is_new = True
                 ev = threading.Event()
                 with self.events_lock:
@@ -1035,6 +1086,7 @@ def main() -> None:
     ap.add_argument('--ca', required=True)
     ap.add_argument('--skew-sec', type=int, default=0)
     ap.add_argument('--hook-dir', default='')
+    ap.add_argument('--pilot-max-total-grants', type=int, default=None)
     args = ap.parse_args()
 
     allowlist = json.loads(Path(args.allowlist).read_text())
@@ -1047,6 +1099,7 @@ def main() -> None:
         ca_file=args.ca,
         skew_sec=args.skew_sec,
         hook_dir=Path(args.hook_dir) if args.hook_dir else None,
+        pilot_max_total_grants=args.pilot_max_total_grants,
     )
     exe.serve()
 

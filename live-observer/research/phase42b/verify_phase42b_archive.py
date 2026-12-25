@@ -593,6 +593,11 @@ def verify_archive(archive: dict, ctx: dict) -> dict:
     s09_rx = parse_wire_frame(adv_map['s09_conflict_reject']['rx_hex'])
     s09_pay = cbor_decode_strict(s09_rx['payload_cbor'])
     need(s09_rx['msg_type'] == 'WireReject' and s09_pay['error_code'] == 'IDEMPOTENCY_CONFLICT' and verify_vcp_native_bundle(s09_rx['auth']['bundle'], s09_rx['payload_cbor'], peers[EXECUTOR_NODE_ID], s09_pay['epoch']), 'S09 reject check')
+    need(set(s09_pay) == {
+        'authority_granted', 'detail', 'epoch', 'error_code', 'idempotency_key',
+        'msg_type', 'nonce', 'pre_auth', 'profile_id', 'protocol_version',
+        'receiver_node_id', 'sender_node_id', 'sender_tls_spki_sha256', 'slot_key',
+    }, 'S09 idempotency conflict leaked a receipt or carried unrecognized fields')
 
     # S10b signed WireReject(UNAUTHORIZED_REQUESTER)
     s10_rx = parse_wire_frame(adv_map['s10b_unauth_reject']['rx_hex'])

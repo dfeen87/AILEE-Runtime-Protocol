@@ -14,6 +14,29 @@ This change improves alignment between documentation and current implementation 
 
 ---
 
+## v42.0.0 — Federated Runtime and Evidence Hardening
+
+### Added
+- Phase 41F combined continuity and recovery qualification, plus Phase 42A–42F
+  federated wire identity, durable dispatch, witnessed transparency, partition
+  testing, public evidence graph, and bounded operational pilot.
+- Adversarial hardening checks for real process boundaries, durable admission,
+  recovery finality, pre-authentication limits, topology honesty, public-only
+  verification, and fail-closed pilot budgets.
+
+### Changed
+- Reconciled authoritative current-version metadata and regression checks to
+  42.0.0 while preserving prior release records, phase evidence, protocol
+  identifiers, pinned upstream sources, and live 40A deployment configuration.
+
+### Qualification and scope
+The exact versioned head still requires hosted CI. These bounded research
+campaigns do not establish public multi-host operation, production identity,
+deployment readiness, or release approval. No merge, tag, release, or live
+deployment is included in this candidate.
+
+---
+
 ## v41.0.0 — Governed Interoperability and Mechanized Continuity
 
 ### Added

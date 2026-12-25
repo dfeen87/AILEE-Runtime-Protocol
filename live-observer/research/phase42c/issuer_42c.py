@@ -110,14 +110,15 @@ class IssuerNode42C:
         self.bundle_path = Path(bundle_path)
         self.bundle = json.loads(self.bundle_path.read_bytes())
 
-        self.client42b = IssuerClient(
-            allowlist_path=allowlist_path,
-            cert_file=cert_file,
-            key_file=key_file,
-            ca_file=ca_file,
-            keydir=issuer_keydir,
-            state_dir=self.state_dir / 'dispatch42b',
-        )
+        self._client_cfg = {
+            'allowlist_path': allowlist_path,
+            'cert_file': cert_file,
+            'key_file': key_file,
+            'ca_file': ca_file,
+            'keydir': issuer_keydir,
+            'state_dir': self.state_dir / 'dispatch42b',
+        }
+        self.client42b = IssuerClient(**self._client_cfg)
 
         self.bare_path = self.state_dir / 'continuity_bare.jsonl'
         self.head_path = self.state_dir / 'retained_head.json'
@@ -138,6 +139,26 @@ class IssuerNode42C:
 
     def close(self) -> None:
         self.client42b.close()
+
+    def close_client(self) -> None:
+        self.client42b.close()
+
+    def reopen_client(self) -> None:
+        self.client42b = IssuerClient(**self._client_cfg)
+
+    def send_and_reconcile(self, slot_key: str, *, port: int) -> dict:
+        return self.client42b.send_and_reconcile(slot_key, port=port)
+
+    def get_process_state(self, name: str):
+        if name not in ('sidecar', 'bare_entries'):
+            raise ValueError(f'unsupported issuer process state: {name}')
+        return getattr(self, name)
+
+    def replace_sidecar(self, value: dict[str, dict]) -> None:
+        self.sidecar = value
+
+    def save_sidecar(self) -> None:
+        self._save_sidecar()
 
     def _log_http(self, role: str, port: int, method: str, path: str, req_b: bytes | None, status: int | None, rhdrs: dict | None, rbody: bytes | None, err: str | None = None) -> None:
         protocol42b.append_jsonl_fsync(
@@ -584,3 +605,45 @@ class IssuerNode42C:
             'frozen_record': frozen_record,
             'late_archive': self.late_arrivals[round_id],
         }
+
+
+def issuer_process_main(connection, config: dict) -> None:
+    """Own the complete 42C issuer object in a dedicated OS process."""
+    issuer = None
+    try:
+        issuer = IssuerNode42C(**config)
+        connection.send({'ok': True, 'pid': os.getpid()})
+        while True:
+            request = connection.recv()
+            operation = request.get('operation')
+            if operation == 'stop':
+                issuer.close()
+                issuer = None
+                connection.send({'ok': True, 'value': None})
+                break
+            try:
+                if operation == 'call':
+                    value = getattr(issuer, request['name'])(*request['args'], **request['kwargs'])
+                elif operation == 'get_state':
+                    value = issuer.get_process_state(request['name'])
+                elif operation == 'set_sidecar':
+                    issuer.replace_sidecar(request['value'])
+                    value = None
+                else:
+                    raise ValueError(f'unknown issuer process operation {operation!r}')
+                connection.send({'ok': True, 'value': value})
+            except Exception as exc:
+                connection.send({
+                    'ok': False,
+                    'error_type': type(exc).__name__,
+                    'error': f'{type(exc).__name__}: {exc}',
+                })
+    except BaseException as exc:
+        try:
+            connection.send({'ok': False, 'error': f'{type(exc).__name__}: {exc}'})
+        except (BrokenPipeError, EOFError, OSError):
+            pass
+    finally:
+        if issuer is not None:
+            issuer.close()
+        connection.close()

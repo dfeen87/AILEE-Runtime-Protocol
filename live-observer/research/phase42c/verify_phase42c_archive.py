@@ -9,7 +9,7 @@ Zero imports from any Phase 42A/42B/42C runtime modules. Independently verifies:
   - RFC 9162 Merkle trees, inclusion & consistency proofs, & RFC 9942 header 394/396 receipts
   - C2SP tlog-witness v1.1.0 / v1.0.1 3-line checkpoint & cosignatures
   - CORC D02/D14 independent structural & blast-radius diversity oracle, frozen deadlines, & late counterfactuals
-  - Explicit 5-axis verdicts + Epistemic Controls A & B + 14 archived mutation rejections (--mutations)
+  - Explicit 5-axis verdicts + Epistemic Controls A & B + 15 archived mutation rejections (--mutations)
 """
 from __future__ import annotations
 
@@ -596,6 +596,26 @@ def verify_archive(archive: dict, ctx: dict) -> dict:
         if p.exists():
             need(sha256_hex(p.read_bytes()) == exp_sha, f'pinned file changed: {rel}')
 
+    # 1a. Verify actual role-process inventory and disjoint durable state paths.
+    pd = archive['process_domains']
+    process_manifest = pd.get('process_manifest')
+    expected_roles = {
+        'node-issuer', 'node-executor', 'receipt-service',
+        *(f'witness-{wid}' for wid in WITNESS_IDS),
+    }
+    need(type(process_manifest) is list and len(process_manifest) == 10, '10-process manifest missing')
+    need({p.get('role') for p in process_manifest} == expected_roles, 'process manifest role inventory mismatch')
+    process_pids = [p.get('pid') for p in process_manifest]
+    need(all(type(pid) is int and pid > 0 for pid in process_pids), 'invalid process PID in manifest')
+    need(len(set(process_pids)) == 10, 'role processes do not have distinct OS PIDs')
+    driver_pid = pd.get('campaign_driver_pid')
+    need(type(driver_pid) is int and driver_pid > 0 and driver_pid not in process_pids, 'campaign driver and node-issuer share a PID')
+    state_dirs = [Path(p.get('state_dir', '')).resolve() for p in process_manifest]
+    need(all(p.is_absolute() and str(p) != '/' for p in state_dirs), 'invalid process state path')
+    need(len(set(state_dirs)) == 10, 'role processes share a state path')
+    need(not any(a in b.parents or b in a.parents for i, a in enumerate(state_dirs) for b in state_dirs[i + 1:]),
+         'role process state paths overlap')
+
     # 2. Strict key-role distinctness across ALL roles (11 Ed25519, 10 ML-DSA-65)
     tb = ctx['trust_bundle']
     al = ctx['allowlist']
@@ -837,7 +857,7 @@ def verify_archive(archive: dict, ctx: dict) -> dict:
 
 
 def run_mutations(archive: dict, ctx: dict) -> list[dict]:
-    """Run 14 archived negative mutations and verify every single one is rejected fail-closed."""
+    """Run 15 archived negative mutations and verify every single one is rejected fail-closed."""
     results = []
 
     def check_mut(name: str, mut_fn) -> None:
@@ -956,7 +976,12 @@ def run_mutations(archive: dict, ctx: dict) -> list[dict]:
         a['issuer_receipt_sidecar'][eid_last]['receipt_hex'] = a['issuer_receipt_sidecar'][eid0]['receipt_hex']
     check_mut('receipt_spliced_to_wrong_root', m14)
 
-    need(len(results) == 14, f'expected 14 mutations, got {len(results)}')
+    # 15. Forged process manifest with colliding role PID.
+    def m15(a, _c):
+        a['process_domains']['process_manifest'][1]['pid'] = a['process_domains']['process_manifest'][0]['pid']
+    check_mut('colliding_role_process_pid', m15)
+
+    need(len(results) == 15, f'expected 15 mutations, got {len(results)}')
     return results
 
 

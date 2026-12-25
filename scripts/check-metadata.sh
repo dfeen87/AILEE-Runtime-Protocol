@@ -4,6 +4,8 @@
 
 set -e
 
+EXPECTED_VERSION="42.0.0"
+
 echo "🔍 AILEE-Core Metadata Consistency Check"
 echo "========================================"
 echo ""
@@ -65,13 +67,13 @@ echo ""
 # Check version consistency
 VERSION_MATCH=true
 for version in "$CMAKE_VERSION" "$CMAKE_FALLBACK_VERSION" "$PYPROJECT_VERSION" "$CITATION_VERSION" "$API_VERSION" "$WEBDEMO_VERSION" "$PACKAGE_VERSION" "$LOCK_VERSION" "$HEADER_VERSION" "$LEGACY_STATUS_VERSION" "$RUNTIME_VERSION" "$README_VERSION"; do
-    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$version" != "$CMAKE_VERSION" ]]; then
+    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$version" != "$EXPECTED_VERSION" ]] || [[ "$version" != "$CMAKE_VERSION" ]]; then
         VERSION_MATCH=false
     fi
 done
 
 if [ "$VERSION_MATCH" = true ]; then
-    echo "✅ All version numbers match: $CMAKE_VERSION"
+    echo "✅ All version numbers match: $EXPECTED_VERSION"
 else
     echo "❌ Version mismatch detected!"
     echo "   Please update all version numbers to match."

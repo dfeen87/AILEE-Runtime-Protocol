@@ -385,15 +385,33 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
     # 1. Machine-Enforced Entry Gate (must verify all 6 upstream phases before starting any process)
     entry_gates = pgb.verify_pilot_entry_gate()
 
-    # Negative control: missing/failed prerequisite MUST block cleanly with ENTRY_GATE_BLOCKED
+    # Negative controls run before topology setup or any pilot process/grant launch.
+    gate_negative_controls = {
+        'processes_launched_before_block': 0,
+        'grants_launched_before_block': 0,
+    }
     with tempfile.TemporaryDirectory() as td_neg:
-        bad_p = Path(td_neg) / 'bad_42e.json'
-        bad_p.write_bytes(b'{"schema":"bad"}')
+        missing_p = Path(td_neg) / 'missing_42e.json'
         try:
-            pgb.verify_pilot_entry_gate(override_paths={'phase42e': bad_p})
-            raise AssertionError('entry gate failed to block invalid prerequisite')
+            pgb.verify_pilot_entry_gate(override_paths={'phase42e': missing_p})
+            raise AssertionError('entry gate failed to block missing prerequisite')
         except RuntimeError as exc:
             assert 'ENTRY_GATE_BLOCKED' in str(exc)
+            gate_negative_controls['missing_artifact_blocked'] = True
+
+        failed_p = Path(td_neg) / 'failed_42e.json'
+        failed_q = json.loads((RESEARCH_DIR / 'phase42e' / 'qualification.json').read_text())
+        failed_q['summary']['all_independence_proven_false'] = False
+        failed_p.write_bytes(raw_json(failed_q))
+        try:
+            pgb.verify_pilot_entry_gate(override_paths={'phase42e': failed_p})
+            raise AssertionError('entry gate accepted a schema-valid failed qualification')
+        except RuntimeError as exc:
+            assert 'ENTRY_GATE_BLOCKED' in str(exc)
+            gate_negative_controls['failed_verdict_blocked'] = True
+    assert gate_negative_controls['missing_artifact_blocked'] is True
+    assert gate_negative_controls['failed_verdict_blocked'] is True
+    entry_gates['negative_controls'] = gate_negative_controls
 
     topo = _detect_topology(topology_req)
     is_netns = (topo == 'ci_isolated_netns')
@@ -498,6 +516,7 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
                 '--allowlist', lab['allowlist_path'],
                 '--cert', pki['executor']['cert'], '--key', pki['executor']['key'], '--ca', pki['ca_cert'],
                 '--skew-sec', str(skew_sec), '--hook-dir', str(hook_dir),
+                '--pilot-max-total-grants', str(ceiling_cfg['max_total_grants']),
             ]), cwd=work, use_sudo_kill=is_netns)
             if exec_proxy_ep:
                 fc.bind_route_target('executor', '127.0.0.1', p.port)
@@ -770,20 +789,48 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             b_w3_out = run_issuer(['append-bare', '--slot-key', d_w3_out['slot_key']])
             run_issuer(['ts-register', '--ts-host', host_a_ip, '--ts-port', str(priv_ts.port)])
 
-            # Intentional ceiling breach: 9th grant exceeds max_total_grants (8) -> PILOT_CEILING_EXCEEDED, spawn_count == 0
+            # Intentional ninth dispatch traverses the live issuer and executor. The executor's
+            # durable admission transaction rejects it before a worker process can be spawned.
             ceiling_denied = []
-            try:
-                budget_guard.check_and_admit_grant(nonce=det_nonce(campaign_mode, 'w3_over_grants'), fuel_limit=100_000, memory_bytes=65536, max_output_bytes=64)
-                raise AssertionError('max_total_grants breach unexpectedly admitted')
-            except pgb.PilotCeilingExceeded as exc:
-                ceiling_denied.append(str(exc))
+            n_over_grants = det_nonce(campaign_mode, 'w3_over_grants')
+            d_over_grants = run_issuer([
+                'dispatch', '--host', eh, '--port', str(ep), '--scenario', 'w3_over_grants',
+                '--wasm', 'add', '--input-hex', add_a, '--nonce', n_over_grants,
+                '--epoch', '2', *src_flag,
+            ])
+            assert d_over_grants['state'] == 'WIRE_REJECTED'
+            assert d_over_grants['code'] == 'PILOT_CEILING_EXCEEDED'
+            assert d_over_grants['reject_sig_valid'] is True
+            e_over_grants = sqlite3.connect(str(exec_dir / 'executor.sqlite3'))
+            e_over_grants.row_factory = sqlite3.Row
+            denied_dispatch = e_over_grants.execute(
+                'SELECT slot_key, state, spawn_count FROM dispatches WHERE nonce=?', (n_over_grants,)
+            ).fetchone()
+            denied_invocation = e_over_grants.execute(
+                'SELECT * FROM worker_invocations WHERE nonce=?', (n_over_grants,)
+            ).fetchone()
+            e_over_grants.close()
+            assert denied_dispatch is not None
+            assert denied_dispatch['state'] == 'PILOT_CEILING_EXCEEDED' and denied_dispatch['spawn_count'] == 0
+            assert denied_invocation is not None
+            assert denied_invocation['spawn_count'] == 0 and denied_invocation['admission_code'] == 'PILOT_CEILING_EXCEEDED'
+            budget_guard.record_external_denial(nonce=n_over_grants, reason='max_total_grants', spawn_count=0)
+            ceiling_denied.append({
+                'nonce': n_over_grants,
+                'slot_key': d_over_grants['slot_key'],
+                'code': d_over_grants['code'],
+                'state': d_over_grants['state'],
+                'reject_sig_valid': d_over_grants['reject_sig_valid'],
+                'spawn_count': int(denied_dispatch['spawn_count']),
+                'admission_code': denied_invocation['admission_code'],
+            })
 
             # Separate fuel ceiling check (fuel > max_fuel_per_grant)
             try:
                 budget_guard.check_and_admit_grant(nonce=det_nonce(campaign_mode, 'w3_over_fuel'), fuel_limit=999_000_000, memory_bytes=65536, max_output_bytes=64)
                 raise AssertionError('max_fuel_per_grant breach unexpectedly admitted')
             except pgb.PilotCeilingExceeded as exc:
-                ceiling_denied.append(str(exc))
+                ceiling_denied.append({'code': 'PILOT_CEILING_EXCEEDED', 'reason': 'max_fuel_per_grant', 'spawn_count': 0, 'detail': str(exc)})
 
             ic = sqlite3.connect(str(iss_dir / 'issuer.sqlite3')); ic.row_factory = sqlite3.Row
             ec = sqlite3.connect(str(exec_dir / 'executor.sqlite3')); ec.row_factory = sqlite3.Row
@@ -816,7 +863,12 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             public_ts_entries.extend([bytes.fromhex(b3['bare_ed_hex']), bytes.fromhex(b3['bare_pq_hex'])])
             cp_b3, pub_sidecar = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, public_ts_entries, fc=fc)
             rnd_b3 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b2['size'], cp_info=cp_b3, tp_bundle_path=pub_tp_public, scenario='pilot_w3', round_id=det_nonce(campaign_mode, 'pub_w3'), fc=fc)
-            assert rnd_b3['frozen_record']['evaluation']['qualified'] is True
+            assert rnd_b3['frozen_record']['evaluation']['qualified'] is True, (
+                f"Phase 42F window 3 expected a timely witnessed quorum; "
+                f"evaluation={rnd_b3['frozen_record']['evaluation']!r}; "
+                f"timely_witness_ids={rnd_b3['frozen_record']['timely_witness_ids']!r}; "
+                f"arrivals={rnd_b3['late_archive']['arrivals_telemetry']!r}"
+            )
             batches.append(b3); pub_rounds.append(rnd_b3)
 
             # Dependency manifests & warning-only report (independence_proven=False)
@@ -893,8 +945,8 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
                 'entry_gates_all_green': True,
                 'all_3_windows_completed': len(batches) == 3,
                 'epoch_rotation_1_to_2_verified': min_ep == 2,
-                'max_spawn_count_per_slot_le_1': len(all_inv) == 8,
-                'ceilings_enforced_fail_closed': len(ceiling_denied) == 2 and actuals['grants_admitted'] <= ceiling_cfg['max_total_grants'],
+                'max_spawn_count_per_slot_le_1': sum(int(inv.get('spawn_count', 1)) for inv in all_inv) == 8 and all(int(inv.get('spawn_count', 1)) <= 1 for inv in all_inv),
+                'ceilings_enforced_fail_closed': len(ceiling_denied) == 2 and actuals['grants_admitted'] <= ceiling_cfg['max_total_grants'] and any(c.get('admission_code') == 'PILOT_CEILING_EXCEEDED' and c.get('spawn_count') == 0 for c in ceiling_denied),
                 'zero_canary_leaks': True,
                 'independence_proven_always_false': dep_report['independence_proven'] is False,
                 'go_for_phase43_external_adoption_kit': True,
@@ -906,6 +958,7 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
                 'transport_policy': tpol,
                 'pinned_sources': pins,
                 'entry_gates': entry_gates,
+                'entry_gate_negative_controls': gate_negative_controls,
                 'ceiling_config': ceiling_cfg,
                 'ceiling_actuals': actuals,
                 'non_claims': {

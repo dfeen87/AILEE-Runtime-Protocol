@@ -336,12 +336,17 @@ def run_crash_matrix(quarantined_snapshot, trust_json, keydir, keys, auth, pop, 
         need(denied(lambda: st2.commit_pop(competing_pop, signer_role='competing-producer')), 'competing PoP accepted at Seam 2')
         pending_before = read_json(s2_root / 'recovery' / 'exit_pending_pop.json')
         need(pending_before['attempt_count'] == 1, 'competing PoP altered pending state')
+        need(pending_before['candidate_producer_thumbprint'] == keys['replacement-producer']['thumbprint'],
+             'seam2 pending recovery did not retain the authorized replacement key')
     finally:
         st2.close()
     # Second recovery attempt deterministically resumes single persisted auth, then second -9 before active switch
     run_child('recover-step', s2_root, trust_json, keydir, 'exit-auth', '--auth-file', auth_file, '--crash-seam', 'AFTER_SECOND_ATTEMPT_RESUME', expect=-9)
     pending_after = read_json(s2_root / 'recovery' / 'exit_pending_pop.json')
     need(pending_after['attempt_count'] == 2 and not (s2_root / 'recovery' / 'pop.json').exists(), 'seam2 deterministic resumption state wrong')
+    need(pending_after['candidate_producer_thumbprint'] == pending_before['candidate_producer_thumbprint']
+         == keys['replacement-producer']['thumbprint'],
+         'seam2 successive recovery attempt changed the single candidate replacement key')
     d2 = Daemon(s2_root, trust_json)
     try:
         blocked2 = submit_grant(d2, issue_grant(keydir, 'replacement-producer', make_id(902), 'add', 2, 10, int(time.time()) + 240), 423)
@@ -356,6 +361,8 @@ def run_crash_matrix(quarantined_snapshot, trust_json, keydir, keys, auth, pop, 
         'sigkill_count': 2,
         'child_returncodes': [-9, -9],
         'deterministic_resumption_attempt_count': pending_after['attempt_count'],
+        'candidate_producer_thumbprint': pending_after['candidate_producer_thumbprint'],
+        'candidate_key_preserved_across_attempts': True,
         'competing_pop_rejected_while_open': True,
         'blocked_http_status_while_pending': blocked2['status'],
         'final_recovery_status': res2['status'],
