@@ -3,7 +3,9 @@
 #include "AmbientAI.h"
 #include "crypto_utils.h"
 
-#include <cmath>
+#include <array>
+#include <openssl/evp.h>
+#include <openssl/sha.h>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -24,20 +26,6 @@ std::vector<uint8_t> encode_f32(const std::vector<float>& vals) {
     return out;
 }
 
-std::vector<float> decode_f32(const std::vector<uint8_t>& bytes) {
-    std::vector<float> out;
-    for (size_t i = 0; i + 3 < bytes.size(); i += 4) {
-        uint32_t u = static_cast<uint32_t>(bytes[i]) |
-                     (static_cast<uint32_t>(bytes[i + 1]) << 8) |
-                     (static_cast<uint32_t>(bytes[i + 2]) << 16) |
-                     (static_cast<uint32_t>(bytes[i + 3]) << 24);
-        float f = 0.0f;
-        std::memcpy(&f, &u, 4);
-        out.push_back(f);
-    }
-    return out;
-}
-
 ailee::fl::FLTask make_task(ailee::fl::AggregationStrategy strat, size_t min_p = 3) {
     ailee::fl::FLTask t;
     t.taskId = "fl-task-1";
@@ -50,7 +38,8 @@ ailee::fl::FLTask make_task(ailee::fl::AggregationStrategy strat, size_t min_p =
     t.privacyBudget.epsilon = 5.0;
     t.aggregationStrategy = strat;
     t.compressionMethod = ailee::fl::CompressionMethod::NONE;
-    t.requireZKProof = true;
+    t.requireZKProof = false;
+    t.qualificationOnly = true;
     t.totalRewardPool = 9000;
     return t;
 }
@@ -86,53 +75,136 @@ TEST(FederatedLearningTest, DeterministicOrderIndependentFedAvgAndDpClipping) {
     ASSERT_TRUE(r1.success);
     ASSERT_TRUE(r2.success);
     EXPECT_EQ(r1.aggregatedModelHash, r2.aggregatedModelHash);
-    EXPECT_EQ(r1.aggregatedModelBytes, r2.aggregatedModelBytes);
+    EXPECT_TRUE(r1.aggregatedModelBytes == r2.aggregatedModelBytes);
 }
 
-TEST(FederatedLearningTest, RejectsMissingProofAndNonFiniteInputs) {
+TEST(FederatedLearningTest, RejectsProofRequirementsAndNonFiniteOrOverBudgetInputs) {
     auto agg = ailee::fl::FederatedLearningFactory::createAggregator(ailee::fl::AggregationStrategy::FEDAVG);
-    auto task = make_task(ailee::fl::AggregationStrategy::FEDAVG, 1);
+    auto task = make_task(ailee::fl::AggregationStrategy::FEDAVG, 2);
     std::string err;
+
+    task.requireZKProof = true;
+    EXPECT_FALSE(agg->postJob(task, &err));
+    task.requireZKProof = false;
+    task.qualificationOnly = false;
+    EXPECT_FALSE(agg->postJob(task, &err));
+    task.qualificationOnly = true;
+    task.totalRounds = 1;
     ASSERT_TRUE(agg->postJob(task, &err));
 
-    ailee::fl::LocalDelta bad;
-    bad.workerId = "w-nan";
-    bad.taskId = task.taskId;
-    bad.modelHash = task.globalModelHash;
-    bad.numSamplesTrained = 10;
-    bad.deltaBytes = encode_f32({1.0f, std::numeric_limits<float>::quiet_NaN(), 0.2f});
-    EXPECT_FALSE(agg->acceptDelta(bad, &err));
+    ailee::fl::LocalDelta delta;
+    delta.workerId = "w1";
+    delta.taskId = task.taskId;
+    delta.modelHash = task.globalModelHash;
+    delta.numSamplesTrained = 10;
+    delta.deltaBytes = encode_f32({1.0f, std::numeric_limits<float>::quiet_NaN(), 0.2f});
+    EXPECT_FALSE(agg->acceptDelta(delta, &err));
 
-    bad.deltaBytes = encode_f32({0.1f, 0.2f, 0.3f});
-    bad.proofVerified = true; // Spoofed flag without actual cryptographic commitment
-    EXPECT_FALSE(agg->acceptDelta(bad, &err));
+    delta.deltaBytes = encode_f32({0.1f, 0.2f, 0.3f});
+    delta.epsilonSpentFp = 50'001;
+    EXPECT_FALSE(agg->acceptDelta(delta, &err));
+    delta.epsilonSpentFp = 50'000;
+    ASSERT_TRUE(agg->acceptDelta(delta, &err));
+    EXPECT_FALSE(agg->forceAggregate(task.taskId).success);
+    delta.workerId = "w2";
+    ASSERT_TRUE(agg->acceptDelta(delta, &err));
+    const auto result = agg->aggregateTask(task.taskId);
+    ASSERT_TRUE(result.success);
+    EXPECT_TRUE(result.privacyBudgetExhausted);
+    EXPECT_FALSE(result.nextRoundTask.has_value());
+    delta.roundNumber = 1;
+    delta.modelHash = result.aggregatedModelHash;
+    delta.epsilonSpentFp = 0;
+    EXPECT_FALSE(agg->acceptDelta(delta, &err));
 }
 
-TEST(FederatedLearningTest, KrumExcludesByzantineOutlierAndAmbientNodeIntegrates) {
+TEST(FederatedLearningTest, OperationalRoundsRequirePinnedWorkerAndModelBytes) {
+    auto agg = ailee::fl::FederatedLearningFactory::createAggregator(ailee::fl::AggregationStrategy::FEDAVG);
+    auto task = make_task(ailee::fl::AggregationStrategy::FEDAVG, 1);
+    task.qualificationOnly = false;
+    const auto initial = encode_f32({0.0f, 0.0f});
+    task.globalModelHash = ailee::crypto::sha256_hex(initial);
+
+    std::array<uint8_t, 32> test_seed{};
+    test_seed.fill(0x42);
+    auto key = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>(
+        EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr, test_seed.data(), test_seed.size()), EVP_PKEY_free);
+    ASSERT_TRUE(key != nullptr);
+    std::vector<uint8_t> public_key(32);
+    size_t public_key_size = public_key.size();
+    ASSERT_EQ(EVP_PKEY_get_raw_public_key(key.get(), public_key.data(), &public_key_size), 1);
+    const auto as_hex = [](const std::vector<uint8_t>& bytes) {
+        constexpr char digits[] = "0123456789abcdef";
+        std::string hex;
+        for (uint8_t byte : bytes) {
+            hex += digits[byte >> 4];
+            hex += digits[byte & 15];
+        }
+        return hex;
+    };
+    task.authorizedWorkerKeys.emplace("worker", as_hex(public_key));
+    std::string err;
+    ASSERT_TRUE(agg->postJob(task, &err));
+    EXPECT_FALSE(agg->updateGlobalModel(task.taskId, encode_f32({0.0f}), &err));
+    ASSERT_TRUE(agg->updateGlobalModel(task.taskId, initial, &err));
+
+    ailee::fl::LocalDelta delta;
+    delta.workerId = "worker";
+    delta.taskId = task.taskId;
+    delta.modelHash = task.globalModelHash;
+    delta.deltaBytes = encode_f32({1.0f, 0.0f});
+    delta.numSamplesTrained = 10;
+    EXPECT_FALSE(agg->acceptDelta(delta, &err));
+
+    const auto preimage = "AILEE_FL_DELTA_V1|" + task.taskId + "|0|worker|" + task.globalModelHash + "|" +
+        ailee::crypto::sha256_hex(delta.deltaBytes) + "|10|0";
+    std::array<uint8_t, 32> digest{};
+    ASSERT_TRUE(SHA256(reinterpret_cast<const uint8_t*>(preimage.data()), preimage.size(), digest.data()));
+
+    auto ctx = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    ASSERT_TRUE(ctx != nullptr);
+    ASSERT_EQ(EVP_DigestSignInit(ctx.get(), nullptr, nullptr, nullptr, key.get()), 1);
+    delta.workerSignature.emplace(64);
+    size_t size = delta.workerSignature->size();
+    ASSERT_EQ(EVP_DigestSign(ctx.get(), delta.workerSignature->data(), &size, digest.data(), digest.size()), 1);
+
+    delta.workerPubkey = std::string(64, '0');
+    EXPECT_FALSE(agg->acceptDelta(delta, &err));
+    delta.workerPubkey = task.authorizedWorkerKeys.at("worker");
+    ASSERT_TRUE(agg->acceptDelta(delta, &err));
+    EXPECT_TRUE(agg->aggregateTask(task.taskId).success);
+}
+
+TEST(FederatedLearningTest, KrumMatchesStandaloneReplayVector) {
     auto agg = ailee::fl::FederatedLearningFactory::createAggregator(ailee::fl::AggregationStrategy::KRUM);
-    auto task = make_task(ailee::fl::AggregationStrategy::KRUM, 4);
-    task.privacyBudget.clipNorm = 10000.0;
+    auto task = make_task(ailee::fl::AggregationStrategy::KRUM, 5);
+    task.privacyBudget.clipNorm = 100.0;
+    task.numByzantine = 1;
     std::string err;
     ASSERT_TRUE(agg->postJob(task, &err));
 
     ambient::SafetyPolicy policy;
-    ambient::AmbientNode node1({"node-1", "us", "gpu"}, policy);
-    ambient::AmbientNode node2({"node-2", "us", "gpu"}, policy);
-    ambient::AmbientNode node3({"node-3", "us", "gpu"}, policy);
-    ambient::AmbientNode node_byz({"node-4-byz", "eu", "gpu"}, policy);
-
-    ASSERT_TRUE(agg->acceptDelta(node1.runLocalTraining(task, encode_f32({1.0f, 1.0f, 1.0f}), 10, 500, 10, 100), &err));
-    ASSERT_TRUE(agg->acceptDelta(node2.runLocalTraining(task, encode_f32({1.05f, 0.95f, 1.02f}), 10, 500, 10, 100), &err));
-    ASSERT_TRUE(agg->acceptDelta(node3.runLocalTraining(task, encode_f32({0.98f, 1.02f, 0.99f}), 10, 500, 10, 100), &err));
-    ASSERT_TRUE(agg->acceptDelta(node_byz.runLocalTraining(task, encode_f32({500.0f, -500.0f, 500.0f}), 10, 500, 10, 100), &err));
-
-    auto res = agg->aggregateTask(task.taskId);
-    ASSERT_TRUE(res.success);
-    ASSERT_EQ(res.byzantineWorkersDetected.size(), 1U);
-    EXPECT_EQ(res.byzantineWorkersDetected[0], "node-4-byz");
-    auto out = decode_f32(res.aggregatedModelBytes);
-    ASSERT_EQ(out.size(), 3U);
-    EXPECT_LT(std::fabs(out[0]), 2.0f);
+    const std::vector<std::pair<std::string, std::vector<float>>> updates = {
+        {"w1", {1.0f, 1.0f}},
+        {"w2", {1.05f, 0.95f}},
+        {"w3", {0.98f, 1.02f}},
+        {"w4", {1.06f, 0.94f}},
+        {"w_byz", {90.0f, -90.0f}},
+    };
+    for (const auto& [worker, weights] : updates) {
+        ambient::AmbientNode node({worker, "us", "gpu"}, policy);
+        const auto delta = node.runLocalTraining(task, encode_f32(weights), 10, 500, 10, 100);
+        EXPECT_FALSE(ailee::fl::integration::verifyFLProof(delta, task.circuitId));
+        ASSERT_TRUE(agg->acceptDelta(delta, &err));
+    }
+    const auto result = agg->aggregateTask(task.taskId);
+    ASSERT_TRUE(result.success);
+    ASSERT_EQ(result.acceptedWorkers.size(), 1U);
+    EXPECT_EQ(result.acceptedWorkers.front(), "w2");
+    ASSERT_EQ(result.byzantineWorkersDetected.size(), 1U);
+    EXPECT_EQ(result.byzantineWorkersDetected.front(), "w_byz");
+    EXPECT_TRUE(result.aggregatedModelBytes == encode_f32({1.05f, 0.95f}));
+    EXPECT_EQ(result.aggregatedModelHash, "9dde914d79a1969f92c1b8182e5c3aa395337551a64ebf2df891cca2c72dbe32");
 }
 
 TEST(FederatedLearningTest, AmbientVerifyComputationProofFailsClosedWhenDisabled) {

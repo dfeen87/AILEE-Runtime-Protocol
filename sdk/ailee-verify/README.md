@@ -34,4 +34,8 @@ For OP_RETURN, the txid-bound script must be exactly `OP_RETURN PUSH32 commitmen
 
 ### Federated learning replay trust boundary
 
-The offline replay validates aggregation arithmetic and optional signature/fixture commitments, not actual worker authorization, differential privacy, Byzantine guarantees, or a real ZK proof. Mock proof hashes are counted separately and cannot satisfy `require_zk_proof: true`. Partial worker signature evidence is rejected. A successful replay reports these limits explicitly; production authorization requires independently trusted worker identities, policy and proof verification.
+FL replay checks deterministic round arithmetic and reports signature and fixture commitment counts. Operational C++ tasks require independently configured Ed25519 worker keys. The verifier reports worker authorization, differential privacy, Byzantine guarantees, and real ZK verification as unestablished. Mock commitments require explicit qualification mode. Tasks requiring real training proofs or secure aggregation fail closed.
+
+The supported round strategies are sample-weighted FedAvg, single-winner Krum, coordinate median, and coordinate mean with one value removed at each end when at least three workers participate. Krum uses a configured fault bound and requires at least 2f + 3 workers. Workers are sorted by ID before calculations. Model hashes are SHA-256 of consecutive IEEE-754 binary32 weights serialized little-endian. Epsilon limits account for the maximum reported worker epsilon in a round, in units of 1e-4. This accounting records worker declarations.
+
+`verify-dual-clock` reports checkpoint consistency separately from inclusion under an independently trusted mainnet tip. Pass the tip as `--trusted-mainnet-tip`. Each settled checkpoint requires a `bitcoin_anchor_proof` bound to its transaction, block, local commitment, and confirmations to obtain the conditional mainnet verdict.

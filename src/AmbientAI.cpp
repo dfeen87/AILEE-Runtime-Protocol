@@ -7,6 +7,7 @@
 #include "AmbientAI.h"
 #include "crypto_utils.h"
 #include "zk_proofs.h"
+#include <locale>
 #include <sstream>
 #include <iomanip>
 #include <cmath>
@@ -146,24 +147,23 @@ FederatedUpdate AmbientNode::runLocalTraining(const ailee::fl::FLTask& task,
     update.numSamplesTrained = numSamplesTrained;
     update.numEpochs = task.localEpochs;
     update.trainingLossFp = trainingLossFp;
-    if (lastSample_.has_value()) {
-        update.epsilonSpentFp = lastSample_->privacy.epsilonFp;
-        update.deltaSpentFp = lastSample_->privacy.deltaFp;
-        update.isDPNoisyUpdate = lastSample_->privacy.epsilonFp < FIXED_POINT_SCALE;
-    }
     update.submissionTimestampMs = protocolTimestampMs;
     update.computeTimeMs = computeTimeMs;
 
-    std::ostringstream bind_ss;
-    bind_ss << "AILEE_FL_DELTA_V1|" << update.taskId << "|" << update.roundNumber << "|"
-            << update.workerId << "|" << update.modelHash << "|" << sha256Hex(deltaBytes) << "|"
-            << update.numSamplesTrained << "|" << update.epsilonSpentFp;
-    const std::string deltaHash = sha256Hex(bind_ss.str());
-    ailee::zk::ZKEngine zkEngine;
-    auto proof = zkEngine.generateProof(task.taskId, deltaHash);
-    update.proofBytes.assign(proof.proofData.begin(), proof.proofData.end());
-    update.proofHash = proof.proofData;
-    update.proofVerified = zkEngine.verifyProof(proof);
+    if (task.qualificationOnly && !task.requireZKProof) {
+        std::ostringstream bind_ss;
+        bind_ss.imbue(std::locale::classic());
+        bind_ss << "AILEE_FL_DELTA_V1|" << update.taskId << "|" << update.roundNumber << "|"
+                << update.workerId << "|" << update.modelHash << "|" << sha256Hex(deltaBytes) << "|"
+                << update.numSamplesTrained << "|" << update.epsilonSpentFp;
+        const std::string deltaHash = sha256Hex(bind_ss.str());
+        ailee::zk::ZKEngine zkEngine;
+        auto proof = zkEngine.generateProof(task.taskId, deltaHash);
+        update.proofBytes.assign(proof.proofData.begin(), proof.proofData.end());
+        update.proofHash = proof.proofData;
+        update.proofVerified = false;
+
+    }
 
     return update;
 }

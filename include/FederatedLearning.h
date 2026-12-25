@@ -1,8 +1,6 @@
 // Licensed under the MIT License
 // Copyright (c) 2026 Don Michael Feeney Jr.
-// FederatedLearning.h — Production-Grade Federated Learning for AILEE-Core
-// Privacy-preserving distributed ML with differential privacy, secure aggregation,
-// Byzantine fault tolerance, ZK proof verification, and token incentive alignment.
+// Deterministic FL coordination with separate qualification and authorization policies.
 
 #pragma once
 
@@ -21,11 +19,11 @@ namespace ailee::fl {
 // ==================== PRIVACY & SECURITY PARAMETERS ====================
 
 struct PrivacyBudget {
-    double epsilon = 1.0;           // Differential privacy epsilon
+    double epsilon = 1.0;           // Limit on reported epsilon in units of 1e-4
     double delta = 1e-5;            // Differential privacy delta
     double clipNorm = 1.0;          // Gradient clipping threshold
     double noiseMultiplier = 1.0;   // Gaussian noise scale
-    bool enableSecureAggregation = true;
+    bool enableSecureAggregation = false;
     bool enableHomomorphicEncryption = false;
 };
 
@@ -54,7 +52,7 @@ enum class CompressionMethod {
 struct FLTask {
     // Identity
     std::string taskId;             // Unique task identifier
-    std::string globalModelHash;    // SHA3-256 of initial global model
+    std::string globalModelHash;    // SHA-256 of the little-endian float32 model bytes
     std::string circuitId;          // ZK circuit for proof verification
     
     // Data specification
@@ -64,8 +62,11 @@ struct FLTask {
     
     // Participation
     std::size_t minParticipants = 10;
-    std::size_t maxParticipants = 1000;
+    std::size_t maxParticipants = 128;
     std::size_t currentParticipantCount = 0;
+    std::size_t numByzantine = 0;  // Configured Krum fault bound, with n >= 2f + 3.
+    std::unordered_map<std::string, std::string> authorizedWorkerKeys; // Ed25519 public key hex, by worker ID.
+    bool qualificationOnly = false;
     
     // Training hyperparameters
     uint32_t localEpochs = 1;       // Epochs per worker per round
@@ -77,7 +78,7 @@ struct FLTask {
     // Privacy & security
     PrivacyBudget privacyBudget;
     AggregationStrategy aggregationStrategy = AggregationStrategy::FEDAVG;
-    CompressionMethod compressionMethod = CompressionMethod::QUANTIZATION;
+    CompressionMethod compressionMethod = CompressionMethod::NONE;
     
     // Economic incentives
     uint64_t rewardPerParticipant = 0;  // Base reward in protocol tokens
@@ -122,7 +123,7 @@ struct LocalDelta {
     std::optional<uint64_t> validationAccuracyFp;
     
     // Privacy guarantees
-    uint64_t epsilonSpentFp = 0;      // DP budget consumed
+    uint64_t epsilonSpentFp = 0;      // Reported epsilon in units of 1e-4
     uint64_t deltaSpentFp = 0;
     bool isDPNoisyUpdate = false;
     

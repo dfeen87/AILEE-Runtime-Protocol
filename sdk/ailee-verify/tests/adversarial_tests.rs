@@ -1749,10 +1749,14 @@ fn t26_federated_learning_replay_byzantine_and_cli_smoke() {
         "task": {
             "task_id": "fl-1",
             "current_round": 0,
+            "total_rounds": 1,
+            "max_participants": 10,
+            "remaining_epsilon_fp": 50_000,
+            "qualification_only": true,
             "global_model_hash_before": "0x".to_string() + &"aa".repeat(32),
             "clip_norm": 100.0,
             "aggregation_strategy": "KRUM",
-            "min_participants": 4,
+            "min_participants": 5,
             "num_byzantine": 1,
             "require_zk_proof": false
         },
@@ -1760,11 +1764,23 @@ fn t26_federated_learning_replay_byzantine_and_cli_smoke() {
             {"worker_id": "w1", "num_samples_trained": 10, "weights": [1.0, 1.0]},
             {"worker_id": "w2", "num_samples_trained": 10, "weights": [1.05, 0.95]},
             {"worker_id": "w3", "num_samples_trained": 10, "weights": [0.98, 1.02]},
+            {"worker_id": "w4", "num_samples_trained": 10, "weights": [1.06, 0.94]},
             {"worker_id": "w_byz", "num_samples_trained": 10, "weights": [90.0, -90.0]}
         ]
     });
     let ok = verify_federated_round_bundle(&doc).expect("krum FL round verifies");
     assert_eq!(ok["verified"], true);
+    assert_eq!(ok["model_hash_after"], "9dde914d79a1969f92c1b8182e5c3aa395337551a64ebf2df891cca2c72dbe32");
+    assert_eq!(ok["rounds_complete"], true);
+    let mut over_budget = doc.clone();
+    over_budget["deltas"][0]["epsilon_spent_fp"] = json!(50_001);
+    assert!(verify_federated_round_bundle(&over_budget).unwrap_err().to_string().contains("ERR_FL_BUDGET"));
+    let mut exhausted = doc.clone();
+    exhausted["task"]["remaining_epsilon_fp"] = json!(0);
+    assert!(verify_federated_round_bundle(&exhausted).is_err());
+    let mut unsupported = doc.clone();
+    unsupported["task"]["aggregation_strategy"] = json!("BULYAN");
+    assert!(verify_federated_round_bundle(&unsupported).is_err());
     assert_eq!(ok["excluded_byzantine_workers"][0], "w_byz");
     assert_eq!(ok["zk_proof_verified"], false);
     assert_eq!(ok["worker_identity_authorized"], false);

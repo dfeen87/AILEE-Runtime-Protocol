@@ -1,10 +1,9 @@
 // Licensed under the MIT License
 // Copyright (c) 2026 Don Michael Feeney Jr.
-// FederatedLearning.cpp — Deterministic, Byzantine-Robust, Fail-Closed FL Coordination
+// Deterministic federated learning round coordination.
 
 #include "FederatedLearning.h"
 #include "crypto_utils.h"
-#include "zk_proofs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,8 +15,10 @@
 #include <numeric>
 #include <openssl/evp.h>
 #include <openssl/sha.h>
-#include <secp256k1.h>
+#include <set>
+#include <locale>
 #include <sstream>
+#include <string_view>
 
 namespace ailee::fl {
 
@@ -31,29 +32,43 @@ inline std::string sha256_hex_bytes(const std::vector<uint8_t>& b) {
     return ailee::crypto::sha256_hex(b);
 }
 
-std::vector<uint8_t> hex_decode(const std::string& hex_in) {
-    std::string hex = hex_in;
-    if (hex.rfind("0x", 0) == 0 || hex.rfind("0X", 0) == 0) {
-        hex = hex.substr(2);
-    }
-    if (hex.empty() || hex.size() % 2 != 0) return {};
-    std::vector<uint8_t> out;
-    out.reserve(hex.size() / 2);
+constexpr size_t MAX_PARTICIPANTS = 128;
+constexpr size_t MAX_MODEL_COORDINATES = 65'536;
+constexpr uint64_t MAX_SAMPLES_PER_WORKER = 1'000'000'000;
+constexpr uint64_t MAX_EPSILON_FP = 1'000'000'000;
+constexpr double EPSILON_SCALE = 10'000.0;
+
+bool lower_hex(std::string_view value, size_t length) {
+    return value.size() == length && std::all_of(value.begin(), value.end(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
+
+bool valid_id(const std::string& id) {
+    return !id.empty() && id.size() <= 128 && std::all_of(id.begin(), id.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+    });
+}
+
+std::string_view model_hash(std::string_view value) {
+    if (value.substr(0, 2) == "0x") value.remove_prefix(2);
+    return value;
+}
+
+std::vector<uint8_t> decode_digest(const std::string& hex) {
+    std::vector<uint8_t> result;
+    if (!lower_hex(hex, 64)) return result;
+    const auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
     for (size_t i = 0; i < hex.size(); i += 2) {
-        unsigned int v = 0;
-        if (hex[i] < '0' || (hex[i] > '9' && (hex[i] < 'a' || hex[i] > 'f') && (hex[i] < 'A' || hex[i] > 'F'))) {
-            return {};
-        }
-        std::istringstream iss(hex.substr(i, 2));
-        iss >> std::hex >> v;
-        out.push_back(static_cast<uint8_t>(v));
+        result.push_back(static_cast<uint8_t>(16 * nibble(hex[i]) + nibble(hex[i + 1])));
     }
-    return out;
+    return result;
 }
 
 bool decode_floats_le(const std::vector<uint8_t>& bytes, std::vector<float>& out) {
     out.clear();
-    if (bytes.empty() || (bytes.size() % 4 != 0)) {
+    if (bytes.empty() || bytes.size() > 4 * MAX_MODEL_COORDINATES || (bytes.size() % 4 != 0)) {
         return false;
     }
     out.reserve(bytes.size() / 4);
@@ -77,9 +92,8 @@ std::vector<uint8_t> encode_floats_le(const std::vector<float>& vals) {
     std::vector<uint8_t> out;
     out.reserve(vals.size() * 4);
     for (float f : vals) {
-        float clean = std::isfinite(f) ? f : 0.0f;
         uint32_t u = 0;
-        std::memcpy(&u, &clean, sizeof(uint32_t));
+        std::memcpy(&u, &f, sizeof(uint32_t));
         out.push_back(static_cast<uint8_t>(u & 0xFF));
         out.push_back(static_cast<uint8_t>((u >> 8) & 0xFF));
         out.push_back(static_cast<uint8_t>((u >> 16) & 0xFF));
@@ -91,7 +105,7 @@ std::vector<uint8_t> encode_floats_le(const std::vector<float>& vals) {
 double compute_l2_norm(const std::vector<float>& v) {
     double sum_sq = 0.0;
     for (float f : v) {
-        sum_sq += static_cast<double>(f) * static_cast<double>(f);
+        sum_sq = std::fma(static_cast<double>(f), static_cast<double>(f), sum_sq);
     }
     return std::sqrt(sum_sq);
 }
@@ -99,11 +113,10 @@ double compute_l2_norm(const std::vector<float>& v) {
 void clip_l2_norm(std::vector<float>& v, double clip_norm) {
     if (clip_norm <= 0.0 || !std::isfinite(clip_norm)) return;
     const double norm = compute_l2_norm(v);
-    if (norm > clip_norm && norm > 0.0) {
-        const double scale = clip_norm / norm;
-        for (float& f : v) {
-            f = static_cast<float>(static_cast<double>(f) * scale);
-        }
+    const double scale = norm > clip_norm ? clip_norm / norm : 1.0;
+    for (float& f : v) {
+        f = static_cast<float>(static_cast<double>(f) * scale);
+        if (f == 0.0f) f = 0.0f;
     }
 }
 
@@ -111,13 +124,14 @@ double l2_distance_sq(const std::vector<float>& a, const std::vector<float>& b) 
     double acc = 0.0;
     for (size_t i = 0; i < a.size(); ++i) {
         const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
-        acc += d * d;
+        acc = std::fma(d, d, acc);
     }
     return acc;
 }
 
 std::string canonical_delta_binding(const LocalDelta& d) {
     std::ostringstream oss;
+    oss.imbue(std::locale::classic());
     oss << "AILEE_FL_DELTA_V1|" << d.taskId << "|" << d.roundNumber << "|"
         << d.workerId << "|" << d.modelHash << "|" << sha256_hex_bytes(d.deltaBytes) << "|"
         << d.numSamplesTrained << "|" << d.epsilonSpentFp;
@@ -132,36 +146,41 @@ bool verify_worker_signature(const LocalDelta& d) {
         d.workerSignature->empty() || d.workerPubkey->empty()) {
         return false;
     }
-    const std::vector<uint8_t> pub = hex_decode(*d.workerPubkey);
-    if (pub.empty()) return false;
-    const std::string digest_hex = canonical_delta_binding(d);
-    const std::vector<uint8_t> digest_bytes = hex_decode(digest_hex);
-    if (digest_bytes.size() != 32) return false;
+    const auto pub = decode_digest(*d.workerPubkey);
+    if (pub.size() != 32 || d.workerSignature->size() != 64) return false;
+    const auto message = decode_digest(canonical_delta_binding(d));
 
-    if (pub.size() == 32) {
-        EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr, pub.data(), pub.size());
-        if (!pkey) return false;
-        EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-        bool ok = ctx &&
-                  EVP_DigestVerifyInit(ctx, nullptr, nullptr, nullptr, pkey) == 1 &&
-                  EVP_DigestVerify(ctx, d.workerSignature->data(), d.workerSignature->size(),
-                                   digest_bytes.data(), digest_bytes.size()) == 1;
-        if (ctx) EVP_MD_CTX_free(ctx);
-        EVP_PKEY_free(pkey);
-        return ok;
-    }
+    EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr, pub.data(), pub.size());
+    if (!pkey) return false;
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    const bool ok = ctx &&
+        EVP_DigestVerifyInit(ctx, nullptr, nullptr, nullptr, pkey) == 1 &&
+        EVP_DigestVerify(ctx, d.workerSignature->data(), d.workerSignature->size(),
+                         message.data(), message.size()) == 1;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(pkey);
+    return ok;
+}
 
-    static secp256k1_context* sctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY);
-    secp256k1_pubkey pk;
-    secp256k1_ecdsa_signature sig;
-    if (!sctx ||
-        secp256k1_ec_pubkey_parse(sctx, &pk, pub.data(), pub.size()) != 1 ||
-        secp256k1_ecdsa_signature_parse_der(sctx, &sig, d.workerSignature->data(), d.workerSignature->size()) != 1) {
-        return false;
+bool verify_qualification_commitment(const LocalDelta& delta) {
+    const auto expected = sha256_hex_str("MOCK_ZK_PROOF:" + delta.taskId + ":" + canonical_delta_binding(delta));
+    return delta.proofHash == expected &&
+        (delta.proofBytes.empty() || std::string(delta.proofBytes.begin(), delta.proofBytes.end()) == expected);
+}
+
+std::vector<std::pair<double, size_t>> krum_scores(const std::vector<std::vector<float>>& vectors, size_t f) {
+    std::vector<std::pair<double, size_t>> scores;
+    const size_t nearest = vectors.size() - f - 2;
+    for (size_t i = 0; i < vectors.size(); ++i) {
+        std::vector<double> distances;
+        for (size_t j = 0; j < vectors.size(); ++j) {
+            if (i != j) distances.push_back(l2_distance_sq(vectors[i], vectors[j]));
+        }
+        std::sort(distances.begin(), distances.end());
+        scores.emplace_back(std::accumulate(distances.begin(), distances.begin() + nearest, 0.0), i);
     }
-    secp256k1_ecdsa_signature norm_sig;
-    secp256k1_ecdsa_signature_normalize(sctx, &norm_sig, &sig);
-    return secp256k1_ecdsa_verify(sctx, &norm_sig, digest_bytes.data(), &pk) == 1;
+    std::sort(scores.begin(), scores.end());
+    return scores;
 }
 
 class DeterministicAggregator final : public IAggregator {
@@ -170,30 +189,57 @@ public:
 
     bool postJob(const FLTask& jobSpec, std::string* err) override {
         std::lock_guard<std::mutex> lock(mu_);
-        if (jobSpec.taskId.empty() || jobSpec.globalModelHash.empty()) {
-            if (err) *err = "taskId and globalModelHash must be non-empty";
+        if (!valid_id(jobSpec.taskId) || !lower_hex(model_hash(jobSpec.globalModelHash), 64) ||
+            jobSpec.totalRounds == 0 || jobSpec.currentRound >= jobSpec.totalRounds) {
+            if (err) *err = "Invalid task identity, model hash or round bounds";
             return false;
         }
-        if (jobSpec.minParticipants == 0 || jobSpec.minParticipants > jobSpec.maxParticipants) {
-            if (err) *err = "Invalid min/max participant bounds";
+        if (jobSpec.requireZKProof || jobSpec.requireDataCommitment ||
+            jobSpec.privacyBudget.enableSecureAggregation || jobSpec.privacyBudget.enableHomomorphicEncryption) {
+            if (err) *err = "The required proof, data commitment or secure aggregation backend is unavailable";
             return false;
         }
-        if (jobSpec.privacyBudget.clipNorm <= 0.0 || !std::isfinite(jobSpec.privacyBudget.clipNorm) ||
-            jobSpec.privacyBudget.epsilon <= 0.0 || !std::isfinite(jobSpec.privacyBudget.epsilon)) {
-            if (err) *err = "PrivacyBudget clipNorm and epsilon must be positive finite values";
+        if (jobSpec.minParticipants == 0 || jobSpec.minParticipants > jobSpec.maxParticipants ||
+            jobSpec.maxParticipants > MAX_PARTICIPANTS || jobSpec.compressionMethod != CompressionMethod::NONE) {
+            if (err) *err = "Invalid participant bounds or unsupported compression";
             return false;
         }
-        if (tasks_.count(jobSpec.taskId) > 0) {
+        const double epsilon_fp = jobSpec.privacyBudget.epsilon * EPSILON_SCALE;
+        if (!std::isfinite(epsilon_fp) || epsilon_fp < 1.0 || epsilon_fp > MAX_EPSILON_FP ||
+            jobSpec.privacyBudget.clipNorm <= 0 || !std::isfinite(jobSpec.privacyBudget.clipNorm)) {
+            if (err) *err = "Invalid epsilon budget or clip norm";
+            return false;
+        }
+        if (tasks_.count(jobSpec.taskId) || cancelled_tasks_.count(jobSpec.taskId)) {
             if (err) *err = "Duplicate taskId: " + jobSpec.taskId;
             return false;
         }
+        std::set<std::string> distinct_keys;
+        for (const auto& [worker, key] : jobSpec.authorizedWorkerKeys) {
+            if (!valid_id(worker) || !lower_hex(key, 64) || !distinct_keys.insert(key).second) {
+                if (err) *err = "Worker IDs and authorized Ed25519 keys must be valid and distinct";
+                return false;
+            }
+        }
+        if ((!jobSpec.qualificationOnly || !distinct_keys.empty()) && distinct_keys.size() < jobSpec.minParticipants) {
+            if (err) *err = "A quorum of independently authorized workers is required";
+            return false;
+        }
+
         FLTask copy = jobSpec;
-        if (copy.aggregationStrategy == AggregationStrategy::FEDAVG && default_strategy_ != AggregationStrategy::FEDAVG) {
+        if (copy.aggregationStrategy == AggregationStrategy::FEDAVG) {
             copy.aggregationStrategy = default_strategy_;
         }
+        const auto strategies = FederatedLearningFactory::getAvailableStrategies();
+        if (std::find(strategies.begin(), strategies.end(), copy.aggregationStrategy) == strategies.end() ||
+            (copy.aggregationStrategy == AggregationStrategy::KRUM &&
+                (copy.numByzantine > MAX_PARTICIPANTS / 2 || copy.minParticipants < 2 * copy.numByzantine + 3))) {
+            if (err) *err = "Unsupported aggregation strategy or invalid Krum quorum";
+            return false;
+        }
+
         tasks_[copy.taskId] = copy;
-        cancelled_tasks_.erase(copy.taskId);
-        remaining_privacy_[copy.taskId] = copy.privacyBudget;
+        remaining_epsilon_fp_[copy.taskId] = static_cast<uint64_t>(epsilon_fp);
         metrics_.totalJobsPosted++;
         audit_log_.push_back("POST_JOB:" + copy.taskId + ":round=" + std::to_string(copy.currentRound));
         return true;
@@ -216,6 +262,7 @@ public:
         cancelled_tasks_[taskId] = true;
         tasks_.erase(it);
         pending_deltas_.erase(taskId);
+        remaining_epsilon_fp_.erase(taskId);
         audit_log_.push_back("CANCEL_JOB:" + taskId);
         return true;
     }
@@ -233,18 +280,18 @@ public:
     bool acceptDelta(const LocalDelta& delta, std::string* err) override {
         std::lock_guard<std::mutex> lock(mu_);
         auto t_it = tasks_.find(delta.taskId);
-        if (t_it == tasks_.end() || cancelled_tasks_[delta.taskId]) {
+        if (t_it == tasks_.end()) {
             metrics_.totalDeltasRejected++;
             if (err) *err = "Task not active: " + delta.taskId;
             return false;
         }
         const FLTask& task = t_it->second;
-        if (delta.workerId.empty() || blacklisted_workers_.count(delta.workerId) > 0) {
+        if (!valid_id(delta.workerId) || blacklisted_workers_.count(delta.workerId) > 0) {
             metrics_.totalDeltasRejected++;
             if (err) *err = "Worker empty or blacklisted: " + delta.workerId;
             return false;
         }
-        if (delta.roundNumber != task.currentRound) {
+        if (delta.roundNumber != task.currentRound || task.currentRound >= task.totalRounds) {
             metrics_.totalDeltasRejected++;
             if (err) *err = "Round mismatch";
             return false;
@@ -254,43 +301,51 @@ public:
             if (err) *err = "globalModelHash mismatch";
             return false;
         }
-        if (delta.numSamplesTrained == 0) {
+        if (delta.numSamplesTrained == 0 || delta.numSamplesTrained > MAX_SAMPLES_PER_WORKER ||
+            delta.compression != CompressionMethod::NONE || delta.encryptedDelta || delta.secretSharingShare ||
+            delta.isDPNoisyUpdate || delta.deltaSpentFp != 0) {
             metrics_.totalDeltasRejected++;
-            if (err) *err = "numSamplesTrained must be > 0";
+            if (err) *err = "Unsupported update parameters or sample count";
+            return false;
+        }
+        const auto remaining = remaining_epsilon_fp_.at(delta.taskId);
+        if (remaining == 0 || delta.epsilonSpentFp > remaining) {
+            metrics_.totalDeltasRejected++;
+            if (err) *err = "Reported epsilon exceeds the remaining budget";
+            return false;
+        }
+        const auto key = task.authorizedWorkerKeys.find(delta.workerId);
+        const bool requires_membership = !task.qualificationOnly || !task.authorizedWorkerKeys.empty();
+        if ((requires_membership && (key == task.authorizedWorkerKeys.end() || !delta.workerPubkey ||
+                                        *delta.workerPubkey != key->second)) ||
+            !verify_worker_signature(delta)) {
+            metrics_.totalDeltasRejected++;
+            if (err) *err = "Missing authorized worker key or invalid worker signature";
+            return false;
+        }
+        if ((!delta.proofHash.empty() || !delta.proofBytes.empty()) &&
+            (!task.qualificationOnly || !verify_qualification_commitment(delta))) {
+            metrics_.totalDeltasRejected++;
+            if (err) *err = "Invalid qualification commitment or operational use of mock evidence";
             return false;
         }
 
-        std::vector<uint8_t> raw_bytes = delta.deltaBytes;
-        if (delta.compression == CompressionMethod::QUANTIZATION) {
-            raw_bytes = compression::dequantize(delta.deltaBytes, 8);
-        } else if (delta.compression == CompressionMethod::SPARSIFICATION) {
-            raw_bytes = compression::densify(delta.deltaBytes);
-        }
         std::vector<float> weights;
-        if (!decode_floats_le(raw_bytes, weights)) {
+        const auto model = global_models_.find(delta.taskId);
+        if (((!task.qualificationOnly || task.currentRound != 0) && model == global_models_.end()) ||
+            (model != global_models_.end() && model->second.size() != delta.deltaBytes.size()) ||
+            !decode_floats_le(delta.deltaBytes, weights)) {
             metrics_.totalDeltasRejected++;
-            if (err) *err = "Malformed or non-finite delta weights rejected";
-            return false;
-        }
-
-        if (!verify_worker_signature(delta)) {
-            metrics_.totalDeltasRejected++;
-            if (err) *err = "Invalid worker signature";
-            return false;
-        }
-
-        if (task.requireZKProof && !integration::verifyFLProof(delta, task.circuitId)) {
-            metrics_.totalDeltasRejected++;
-            if (err) *err = "FL ZK/commitment proof verification failed (fail closed)";
+            if (err) *err = "Missing model bytes or mismatched, non-finite delta";
             return false;
         }
 
         // Reject duplicate submission from same worker in same round
         auto& q = pending_deltas_[delta.taskId];
         for (const auto& existing : q) {
-            if (existing.workerId == delta.workerId) {
+            if (existing.workerId == delta.workerId || existing.deltaBytes.size() != delta.deltaBytes.size()) {
                 metrics_.totalDeltasRejected++;
-                if (err) *err = "Duplicate delta from worker in same round: " + delta.workerId;
+                if (err) *err = "Duplicate worker or mismatched vector dimension: " + delta.workerId;
                 return false;
             }
         }
@@ -300,11 +355,11 @@ public:
             return false;
         }
 
-        // Enforce DP L2 clip bound deterministically
+        // Clip using the same float32/f64 arithmetic as the offline replay.
         clip_l2_norm(weights, task.privacyBudget.clipNorm);
         LocalDelta stored = delta;
         stored.deltaBytes = encode_floats_le(weights);
-        stored.compression = CompressionMethod::NONE;
+        stored.proofVerified = false;
         stored.updateNorm = compute_l2_norm(weights);
         q.push_back(std::move(stored));
         tasks_[delta.taskId].currentParticipantCount = q.size();
@@ -366,11 +421,11 @@ public:
     }
 
     AggregationResult aggregateTask(const std::string& taskId) override {
-        return aggregate_internal(taskId, false);
+        return aggregate_internal(taskId);
     }
 
     AggregationResult forceAggregate(const std::string& taskId) override {
-        return aggregate_internal(taskId, true);
+        return aggregate_internal(taskId);
     }
 
     std::vector<std::string> detectByzantineWorkers(const std::string& taskId) const override {
@@ -381,10 +436,7 @@ public:
         const auto& deltas = d_it->second;
         switch (t_it->second.aggregationStrategy) {
             case AggregationStrategy::KRUM:
-            case AggregationStrategy::BULYAN: {
-                size_t f = deltas.size() >= 3 ? (deltas.size() - 1) / 3 : 0;
-                return byzantine::detectKrum(deltas, f);
-            }
+                return byzantine::detectKrum(deltas, t_it->second.numByzantine);
             case AggregationStrategy::TRIMMED_MEAN:
                 return byzantine::detectTrimmedMean(deltas, 0.2);
             case AggregationStrategy::MEDIAN:
@@ -399,6 +451,12 @@ public:
         if (workerId.empty()) return false;
         blacklisted_workers_[workerId] = reason ? *reason : "blacklisted";
         reputation_[workerId] = 0.0;
+        for (auto& [task_id, deltas] : pending_deltas_) {
+            deltas.erase(std::remove_if(deltas.begin(), deltas.end(), [&](const LocalDelta& d) {
+                return d.workerId == workerId;
+            }), deltas.end());
+            tasks_.at(task_id).currentParticipantCount = deltas.size();
+        }
         audit_log_.push_back("BLACKLIST:" + workerId);
         return true;
     }
@@ -461,17 +519,17 @@ public:
 
     PrivacyBudget getRemainingPrivacyBudget(const std::string& taskId) const override {
         std::lock_guard<std::mutex> lock(mu_);
-        auto it = remaining_privacy_.find(taskId);
-        if (it == remaining_privacy_.end()) return PrivacyBudget{};
-        return it->second;
+        auto it = tasks_.find(taskId);
+        if (it == tasks_.end()) return PrivacyBudget{};
+        auto budget = it->second.privacyBudget;
+        budget.epsilon = remaining_epsilon_fp_.at(taskId) / EPSILON_SCALE;
+        return budget;
     }
 
     bool enableSecureAggregation(const std::string& taskId, bool enable) override {
         std::lock_guard<std::mutex> lock(mu_);
         auto it = tasks_.find(taskId);
-        if (it == tasks_.end()) return false;
-        it->second.privacyBudget.enableSecureAggregation = enable;
-        return true;
+        return it != tasks_.end() && !enable;
     }
 
     std::unordered_map<std::string, bool> verifyAllProofs(const std::string& taskId) const override {
@@ -499,18 +557,18 @@ public:
         std::string* err
     ) override {
         std::lock_guard<std::mutex> lock(mu_);
-        if (tasks_.count(taskId) == 0) {
-            if (err) *err = "Unknown taskId";
+        auto task = tasks_.find(taskId);
+        if (task == tasks_.end() || pending_deltas_.count(taskId) || global_models_.count(taskId)) {
+            if (err) *err = "Model initialization requires an active task before its first submission";
             return false;
         }
         std::vector<float> weights;
-        if (!decode_floats_le(modelBytes, weights)) {
-            if (err) *err = "Global model must encode finite float32 weights";
+        if (!decode_floats_le(modelBytes, weights) || sha256_hex_bytes(modelBytes) != model_hash(task->second.globalModelHash)) {
+            if (err) *err = "Global model bytes must match the pinned float32 model hash";
             return false;
         }
         global_models_[taskId] = modelBytes;
         model_history_[taskId].push_back(modelBytes);
-        tasks_[taskId].globalModelHash = sha256_hex_bytes(modelBytes);
         return true;
     }
 
@@ -541,7 +599,7 @@ public:
     }
 
 private:
-    AggregationResult aggregate_internal(const std::string& taskId, bool force) {
+    AggregationResult aggregate_internal(const std::string& taskId) {
         AggregationResult res;
         EventCallback cb;
         {
@@ -557,7 +615,8 @@ private:
 
             auto d_it = pending_deltas_.find(taskId);
             std::vector<LocalDelta> deltas = (d_it == pending_deltas_.end()) ? std::vector<LocalDelta>{} : d_it->second;
-            if (deltas.empty() || (!force && deltas.size() < task.minParticipants)) {
+            if (deltas.size() < task.minParticipants || task.currentRound >= task.totalRounds ||
+                remaining_epsilon_fp_.at(taskId) == 0) {
                 res.error = "Insufficient participants for FL aggregation";
                 return res;
             }
@@ -580,35 +639,22 @@ private:
                 vectors.push_back(std::move(w));
             }
 
-            std::vector<std::string> byzantine_ids;
-            if (task.aggregationStrategy == AggregationStrategy::KRUM ||
-                task.aggregationStrategy == AggregationStrategy::BULYAN) {
-                size_t f = deltas.size() >= 3 ? (deltas.size() - 1) / 3 : 0;
-                byzantine_ids = byzantine::detectKrum(deltas, f);
-            } else if (task.aggregationStrategy == AggregationStrategy::TRIMMED_MEAN) {
-                byzantine_ids = byzantine::detectTrimmedMean(deltas, 0.2);
-            } else if (task.aggregationStrategy == AggregationStrategy::MEDIAN) {
-                byzantine_ids = byzantine::detectMedian(deltas);
+            uint64_t epsilon_round = 0;
+            for (const auto& d : deltas) epsilon_round = std::max(epsilon_round, d.epsilonSpentFp);
+            auto& remaining = remaining_epsilon_fp_.at(taskId);
+            if (epsilon_round > remaining) {
+                res.error = "Reported epsilon exceeds the remaining budget";
+                return res;
             }
-            res.byzantineWorkersDetected = byzantine_ids;
-            metrics_.totalByzantineDetections += byzantine_ids.size();
 
             std::vector<float> agg(dim, 0.0f);
             std::vector<size_t> accepted_indices;
             if (task.aggregationStrategy == AggregationStrategy::KRUM) {
-                std::map<std::string, bool> rejected_set;
-                for (const auto& bid : byzantine_ids) rejected_set[bid] = true;
-                for (size_t i = 0; i < deltas.size(); ++i) {
-                    if (!rejected_set.count(deltas[i].workerId)) {
-                        accepted_indices.push_back(i);
-                    }
-                }
-                if (accepted_indices.empty()) accepted_indices.push_back(0);
-                // Multi-krum average over non-rejected workers (for n>=3, typically the Krum winner)
-                for (size_t k = 0; k < dim; ++k) {
-                    double acc = 0.0;
-                    for (size_t idx : accepted_indices) acc += vectors[idx][k];
-                    agg[k] = static_cast<float>(acc / static_cast<double>(accepted_indices.size()));
+                const auto ranked = krum_scores(vectors, task.numByzantine);
+                accepted_indices.push_back(ranked.front().second);
+                agg = vectors[ranked.front().second];
+                for (size_t i = 0; i < task.numByzantine; ++i) {
+                    res.byzantineWorkersDetected.push_back(deltas[ranked[ranked.size() - 1 - i].second].workerId);
                 }
             } else if (task.aggregationStrategy == AggregationStrategy::MEDIAN) {
                 for (size_t i = 0; i < deltas.size(); ++i) accepted_indices.push_back(i);
@@ -620,32 +666,20 @@ private:
                     size_t m = coords.size();
                     agg[k] = static_cast<float>((m % 2 == 1) ? coords[m / 2] : 0.5 * (coords[m / 2 - 1] + coords[m / 2]));
                 }
-            } else if (task.aggregationStrategy == AggregationStrategy::TRIMMED_MEAN ||
-                       task.aggregationStrategy == AggregationStrategy::BULYAN) {
-                std::map<std::string, bool> rejected_set;
-                if (task.aggregationStrategy == AggregationStrategy::BULYAN) {
-                    for (const auto& bid : byzantine_ids) rejected_set[bid] = true;
-                }
-                std::vector<size_t> pool;
-                for (size_t i = 0; i < deltas.size(); ++i) {
-                    if (!rejected_set.count(deltas[i].workerId)) pool.push_back(i);
-                }
-                if (pool.empty()) {
-                    for (size_t i = 0; i < deltas.size(); ++i) pool.push_back(i);
-                }
-                accepted_indices = pool;
-                const size_t trim = std::min<size_t>(pool.size() > 2 ? 1 : 0, (pool.size() - 1) / 2);
+            } else if (task.aggregationStrategy == AggregationStrategy::TRIMMED_MEAN) {
+                for (size_t i = 0; i < deltas.size(); ++i) accepted_indices.push_back(i);
+                const size_t trim = vectors.size() > 2 ? 1 : 0;
                 for (size_t k = 0; k < dim; ++k) {
                     std::vector<double> coords;
-                    coords.reserve(pool.size());
-                    for (size_t idx : pool) coords.push_back(vectors[idx][k]);
+                    coords.reserve(vectors.size());
+                    for (const auto& v : vectors) coords.push_back(v[k]);
                     std::sort(coords.begin(), coords.end());
                     double acc = 0.0;
                     for (size_t j = trim; j < coords.size() - trim; ++j) acc += coords[j];
                     agg[k] = static_cast<float>(acc / static_cast<double>(coords.size() - 2 * trim));
                 }
             } else {
-                // Sample-weighted FEDAVG / FEDPROX / FEDADAM / SCAFFOLD
+                // Sample-weighted FedAvg
                 uint64_t total_samples = 0;
                 for (size_t i = 0; i < deltas.size(); ++i) {
                     accepted_indices.push_back(i);
@@ -654,8 +688,8 @@ private:
                 for (size_t k = 0; k < dim; ++k) {
                     double weighted = 0.0;
                     for (size_t i = 0; i < deltas.size(); ++i) {
-                        weighted += static_cast<double>(vectors[i][k]) *
-                                    (static_cast<double>(deltas[i].numSamplesTrained) / static_cast<double>(total_samples));
+                        weighted = std::fma(static_cast<double>(vectors[i][k]),
+                            static_cast<double>(deltas[i].numSamplesTrained) / static_cast<double>(total_samples), weighted);
                     }
                     agg[k] = static_cast<float>(weighted);
                 }
@@ -665,20 +699,21 @@ private:
             auto m_it = global_models_.find(taskId);
             if (m_it != global_models_.end()) {
                 std::vector<float> prev;
-                if (decode_floats_le(m_it->second, prev) && prev.size() == dim) {
-                    for (size_t k = 0; k < dim; ++k) new_global[k] = prev[k] + agg[k];
-                } else {
-                    new_global = agg;
+                if (!decode_floats_le(m_it->second, prev) || prev.size() != dim) {
+                    res.error = "Previous model dimension mismatch";
+                    return res;
                 }
+                for (size_t k = 0; k < dim; ++k) new_global[k] = prev[k] + agg[k];
             } else {
                 new_global = agg;
             }
 
+            if (!std::all_of(new_global.begin(), new_global.end(), [](float v) { return std::isfinite(v); })) {
+                res.error = "Non-finite aggregate model";
+                return res;
+            }
             res.aggregatedModelBytes = encode_floats_le(new_global);
-            res.aggregatedModelHash = sha256_hex_str(
-                "AILEE_FL_MODEL_V1|" + task.globalModelHash + "|" + std::to_string(task.currentRound) + "|" +
-                sha256_hex_bytes(res.aggregatedModelBytes)
-            );
+            res.aggregatedModelHash = sha256_hex_bytes(res.aggregatedModelBytes);
             global_models_[taskId] = res.aggregatedModelBytes;
             model_history_[taskId].push_back(res.aggregatedModelBytes);
 
@@ -692,7 +727,7 @@ private:
                     reputation_[deltas[i].workerId] = std::min(1.0, getWorkerReputationLocked(deltas[i].workerId) + 0.05);
                 } else {
                     res.rejectedWorkers.push_back(deltas[i].workerId);
-                    res.rejectionReasons[deltas[i].workerId] = "Byzantine outlier excluded";
+                    res.rejectionReasons[deltas[i].workerId] = "Update not selected by Krum";
                 }
             }
             res.participantsAccepted = res.acceptedWorkers.size();
@@ -700,20 +735,18 @@ private:
             res.globalLoss = res.participantsAccepted > 0 ? (loss_acc / static_cast<double>(res.participantsAccepted)) : 0.0;
             res.convergenceDelta = compute_l2_norm(agg);
 
-            double eps_round = 0.0;
-            for (size_t idx : accepted_indices) {
-                eps_round = std::max(eps_round, static_cast<double>(deltas[idx].epsilonSpentFp) / 10000.0);
-            }
-            res.totalEpsilonSpent = eps_round;
-            auto& rem = remaining_privacy_[taskId];
-            rem.epsilon = std::max(0.0, rem.epsilon - eps_round);
-            res.privacyBudgetExhausted = (rem.epsilon <= 0.0);
+            res.totalEpsilonSpent = epsilon_round / EPSILON_SCALE;
+            remaining -= epsilon_round;
+            res.privacyBudgetExhausted = remaining == 0;
+            metrics_.totalByzantineDetections += res.byzantineWorkersDetected.size();
 
             task.currentRound += 1;
             task.globalModelHash = res.aggregatedModelHash;
             task.currentParticipantCount = 0;
             pending_deltas_.erase(taskId);
-            res.nextRoundTask = task;
+            if (task.currentRound < task.totalRounds && remaining != 0) {
+                res.nextRoundTask = task;
+            }
             res.success = true;
             metrics_.totalAggregations++;
             if (task.currentRound >= task.totalRounds) {
@@ -739,7 +772,7 @@ private:
     std::unordered_map<std::string, std::vector<LocalDelta>> pending_deltas_;
     std::unordered_map<std::string, std::vector<uint8_t>> global_models_;
     std::unordered_map<std::string, std::vector<std::vector<uint8_t>>> model_history_;
-    std::unordered_map<std::string, PrivacyBudget> remaining_privacy_;
+    std::unordered_map<std::string, uint64_t> remaining_epsilon_fp_;
     std::unordered_map<std::string, std::string> blacklisted_workers_;
     std::unordered_map<std::string, double> reputation_;
     AggregatorMetrics metrics_;
@@ -765,8 +798,9 @@ public:
         const std::vector<uint8_t>& localData,
         std::string* err
     ) override {
-        if (localData.empty()) {
-            if (err) *err = "Local training data cannot be empty";
+        if (!jobSpec.qualificationOnly || jobSpec.requireZKProof || localData.empty() ||
+            localData.size() > MAX_SAMPLES_PER_WORKER) {
+            if (err) *err = "This participant supports bounded local qualification only";
             return std::nullopt;
         }
         std::vector<float> grad(4, 0.0f);
@@ -784,8 +818,8 @@ public:
         delta.numSamplesTrained = std::max<size_t>(1, localData.size());
         delta.numEpochs = jobSpec.localEpochs;
         delta.trainingLossFp = 1000;
-        delta.epsilonSpentFp = dp_enabled_ ? static_cast<uint64_t>(std::llround(budget_.epsilon * 1000.0)) : 0;
-        delta.isDPNoisyUpdate = dp_enabled_;
+        delta.epsilonSpentFp = 0;
+        delta.isDPNoisyUpdate = false;
         delta.updateNorm = compute_l2_norm(grad);
 
         auto proof = generateProof(delta);
@@ -795,7 +829,7 @@ public:
         }
         delta.proofBytes = *proof;
         delta.proofHash = std::string(proof->begin(), proof->end());
-        delta.proofVerified = true;
+        delta.proofVerified = false;
         local_model_ = delta.deltaBytes;
         metrics_.totalRoundsParticipated++;
         metrics_.totalSamplesTrained += delta.numSamplesTrained;
@@ -815,13 +849,13 @@ public:
     }
 
     bool validateModel(const std::vector<uint8_t>& modelBytes, const std::string& expectedHash) const override {
-        return !modelBytes.empty() && sha256_hex_bytes(modelBytes) == expectedHash;
+        return !modelBytes.empty() && sha256_hex_bytes(modelBytes) == model_hash(expectedHash);
     }
 
     std::optional<std::vector<uint8_t>> getLocalModel() const override { return local_model_; }
     void setPrivacyBudget(const PrivacyBudget& budget) override { budget_ = budget; }
     PrivacyBudget getRemainingPrivacyBudget() const override { return budget_; }
-    void enableDifferentialPrivacy(bool enable) override { dp_enabled_ = enable; }
+    void enableDifferentialPrivacy(bool /*enable*/) override {}
 
     bool loadLocalData(const std::vector<uint8_t>& data, std::string* err) override {
         if (data.empty()) {
@@ -849,9 +883,8 @@ public:
     }
 
     std::optional<std::vector<uint8_t>> generateProof(const LocalDelta& delta) const override {
-        ailee::zk::ZKEngine zk;
-        auto proof = zk.generateProof(delta.taskId, canonical_delta_binding(delta));
-        return std::vector<uint8_t>(proof.proofData.begin(), proof.proofData.end());
+        const auto commitment = sha256_hex_str("MOCK_ZK_PROOF:" + delta.taskId + ":" + canonical_delta_binding(delta));
+        return std::vector<uint8_t>(commitment.begin(), commitment.end());
     }
 
     bool verifySelfProof(const LocalDelta& delta) const override {
@@ -861,7 +894,7 @@ public:
     ParticipantMetrics getMetrics() const override { return metrics_; }
     void resetMetrics() override { metrics_ = ParticipantMetrics{}; }
     std::string getWorkerId() const override { return worker_id_; }
-    std::vector<std::string> getCapabilities() const override { return {"CPU", "ZKP_COMMIT"}; }
+    std::vector<std::string> getCapabilities() const override { return {"CPU", "QUALIFICATION_COMMITMENT"}; }
     bool canParticipate(const FLTask& task) const override {
         return !local_data_.empty() && task.currentParticipantCount < task.maxParticipants;
     }
@@ -869,7 +902,6 @@ public:
 private:
     std::string worker_id_;
     PrivacyBudget budget_;
-    bool dp_enabled_{true};
     std::vector<uint8_t> local_data_;
     std::optional<std::vector<uint8_t>> local_model_;
     ParticipantMetrics metrics_;
@@ -888,13 +920,9 @@ std::unique_ptr<IParticipant> FederatedLearningFactory::createParticipant(const 
 std::vector<AggregationStrategy> FederatedLearningFactory::getAvailableStrategies() {
     return {
         AggregationStrategy::FEDAVG,
-        AggregationStrategy::FEDPROX,
-        AggregationStrategy::FEDADAM,
-        AggregationStrategy::SCAFFOLD,
         AggregationStrategy::KRUM,
         AggregationStrategy::TRIMMED_MEAN,
-        AggregationStrategy::MEDIAN,
-        AggregationStrategy::BULYAN
+        AggregationStrategy::MEDIAN
     };
 }
 
@@ -914,13 +942,9 @@ std::string FederatedLearningFactory::getStrategyName(AggregationStrategy strate
 
 std::optional<AggregationStrategy> FederatedLearningFactory::parseStrategy(const std::string& name) {
     if (name == "FEDAVG") return AggregationStrategy::FEDAVG;
-    if (name == "FEDPROX") return AggregationStrategy::FEDPROX;
-    if (name == "FEDADAM") return AggregationStrategy::FEDADAM;
-    if (name == "SCAFFOLD") return AggregationStrategy::SCAFFOLD;
     if (name == "KRUM") return AggregationStrategy::KRUM;
     if (name == "TRIMMED_MEAN") return AggregationStrategy::TRIMMED_MEAN;
     if (name == "MEDIAN") return AggregationStrategy::MEDIAN;
-    if (name == "BULYAN") return AggregationStrategy::BULYAN;
     return std::nullopt;
 }
 
@@ -933,7 +957,7 @@ std::vector<uint8_t> PairwiseMasking::maskDelta(
     std::vector<uint8_t> out = delta;
     for (const auto& nid : neighborIds) {
         const std::string seed = sha256_hex_str("MASK_V1|" + nid);
-        const auto mask = hex_decode(seed);
+        const auto mask = decode_digest(seed);
         if (mask.empty()) continue;
         for (size_t i = 0; i < out.size(); ++i) {
             out[i] ^= mask[i % mask.size()];
@@ -961,7 +985,7 @@ std::vector<uint8_t> HomomorphicAggregation::encryptDelta(
     const std::vector<uint8_t>& delta,
     const std::string& publicKey
 ) {
-    const auto pad = hex_decode(sha256_hex_str("HE_PAD_V1|" + publicKey));
+    const auto pad = decode_digest(sha256_hex_str("HE_PAD_V1|" + publicKey));
     if (pad.empty()) return delta;
     std::vector<uint8_t> out = delta;
     for (size_t i = 0; i < out.size(); ++i) {
@@ -989,7 +1013,7 @@ std::vector<uint8_t> HomomorphicAggregation::decryptAggregate(
     const std::vector<uint8_t>& encryptedAggregate,
     const std::string& privateKey
 ) {
-    const auto pad = hex_decode(sha256_hex_str("HE_PAD_V1|" + privateKey));
+    const auto pad = decode_digest(sha256_hex_str("HE_PAD_V1|" + privateKey));
     if (pad.empty()) return encryptedAggregate;
     std::vector<uint8_t> out = encryptedAggregate;
     for (size_t i = 0; i < out.size(); ++i) {
@@ -1113,39 +1137,24 @@ double estimateCompressionRatio(CompressionMethod method, int bits) {
 namespace byzantine {
 
 std::vector<std::string> detectKrum(const std::vector<LocalDelta>& deltas, std::size_t numByzantine) {
-    if (deltas.size() < 3) return {};
-    std::vector<std::vector<float>> vecs;
-    size_t dim = 0;
-    for (const auto& d : deltas) {
-        std::vector<float> w;
-        if (!decode_floats_le(d.deltaBytes, w) || (dim != 0 && w.size() != dim)) return {};
-        dim = w.size();
-        vecs.push_back(std::move(w));
-    }
-    const size_t n = deltas.size();
-    const size_t f = std::min(numByzantine, n > 2 ? (n - 2) : 0);
-    const size_t m = std::max<size_t>(1, n - f - 2);
-    std::vector<std::pair<double, std::string>> scores;
-    scores.reserve(n);
-    for (size_t i = 0; i < n; ++i) {
-        std::vector<double> dists;
-        dists.reserve(n - 1);
-        for (size_t j = 0; j < n; ++j) {
-            if (i != j) dists.push_back(l2_distance_sq(vecs[i], vecs[j]));
-        }
-        std::sort(dists.begin(), dists.end());
-        double s = 0.0;
-        for (size_t k = 0; k < std::min(m, dists.size()); ++k) s += dists[k];
-        scores.emplace_back(s, deltas[i].workerId);
-    }
-    std::sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) {
-        if (a.first != b.first) return a.first > b.first; // Highest score = worst outlier
-        return a.second < b.second;
+    if (numByzantine > MAX_PARTICIPANTS / 2 || deltas.size() < 2 * numByzantine + 3 ||
+        deltas.size() > MAX_PARTICIPANTS) return {};
+    std::vector<const LocalDelta*> sorted;
+    for (const auto& delta : deltas) sorted.push_back(&delta);
+    std::sort(sorted.begin(), sorted.end(), [](const LocalDelta* a, const LocalDelta* b) {
+        return a->workerId < b->workerId;
     });
+    std::vector<std::vector<float>> vectors;
+    for (const auto* delta : sorted) {
+        std::vector<float> weights;
+        if (!decode_floats_le(delta->deltaBytes, weights) ||
+            (!vectors.empty() && weights.size() != vectors.front().size())) return {};
+        vectors.push_back(std::move(weights));
+    }
+    const auto scores = krum_scores(vectors, numByzantine);
     std::vector<std::string> outliers;
-    const size_t reject_count = std::min(f, scores.size());
-    for (size_t i = 0; i < reject_count; ++i) {
-        outliers.push_back(scores[i].second);
+    for (size_t i = 0; i < numByzantine; ++i) {
+        outliers.push_back(sorted[scores[scores.size() - 1 - i].second]->workerId);
     }
     return outliers;
 }
@@ -1219,18 +1228,9 @@ FLTask createAmbientAITask(const std::string& modelHash, std::size_t minNodes, u
     return t;
 }
 
-bool verifyFLProof(const LocalDelta& delta, const std::string& /*verificationKeyId*/) {
-    if (delta.proofBytes.empty() || delta.proofHash.empty()) {
-        return false;
-    }
-    const std::string proof_str(delta.proofBytes.begin(), delta.proofBytes.end());
-    if (proof_str != delta.proofHash) {
-        return false;
-    }
-    const std::string binding = canonical_delta_binding(delta);
-    ailee::zk::ZKEngine zk;
-    ailee::zk::Proof p{proof_str, delta.taskId + ":" + binding, std::nullopt, false, {}};
-    return zk.verifyProof(p);
+bool verifyFLProof(const LocalDelta& /*delta*/, const std::string& /*verificationKeyId*/) {
+    // No configured backend verifies the FL training statement against a pinned circuit.
+    return false;
 }
 
 RewardDistribution calculateFLReward(
@@ -1246,7 +1246,7 @@ RewardDistribution calculateFLReward(
             rd.baseReward = static_cast<uint64_t>(std::max(0.0, baseRewardRate * delta.numSamplesTrained));
             rd.totalReward = rd.baseReward;
             rd.contributionFraction = 1.0 / static_cast<double>(result.acceptedWorkers.size());
-            rd.reason = "Verified FL contribution";
+            rd.reason = "Update selected in a deterministic FL round";
             break;
         }
     }
