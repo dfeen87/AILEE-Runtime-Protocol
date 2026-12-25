@@ -160,6 +160,11 @@ pub fn evaluate_vector(vec: &Value) -> Result<(bool, String)> {
                 .as_array()
                 .ok_or_else(|| VerifyError::new("REJECT", "axes != array"))?;
             need(axes.len() == 5, "REJECT", "5-axis gate requires 5 booleans")?;
+            need(
+                axes.iter().all(|a| a.is_boolean()),
+                "REJECT",
+                "5-axis gate requires strict booleans",
+            )?;
             let eval = evaluate_five_axes(
                 axes[0].as_bool() == Some(true),
                 axes[1].as_bool() == Some(true),

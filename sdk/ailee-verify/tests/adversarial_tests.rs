@@ -17,7 +17,7 @@ use ailee_verify::crypto::{
 };
 use ailee_verify::graph::{
     analyze_manifests, validate_dependency_report_epistemics, verify_manifest_payload_binding,
-    verify_public_bundle, FORBIDDEN_PUBLIC_VERTEX_KEYS,
+    verify_opening, verify_public_bundle, FORBIDDEN_PUBLIC_VERTEX_KEYS,
 };
 use ailee_verify::transparency::{
     c2sp_key_id, evaluate_corc_round, evaluate_five_axes, merkle_root, parse_c2sp_checkpoint_note,
@@ -1068,4 +1068,336 @@ fn t21_cli_verify_opening_and_verify_wire_parity() {
     let g02_rep: Value = serde_json::from_slice(&out_g02.stdout).unwrap();
     assert_eq!(g02_rep["private_workload_verified"], true);
     assert_eq!(g02_rep["independence_proven"], false);
+}
+
+#[test]
+fn t22_canonical_request_rejects_cbor_bytes_and_uppercase_hex() {
+    let input_bytes = b"xyz";
+    let in_dig_bytes = sha256_bytes(input_bytes).to_vec();
+    let wasm_raw = vec![0xabu8; 32];
+    let wasm_upper = hex::encode_upper(&wasm_raw);
+
+    // 1. CBOR byte string masquerading as text for wasm_module_sha256 must fail
+    let bytes_for_text = CborValue::Map(vec![
+        (CborValue::Text("execution_timeout_ms".into()), CborValue::Int(5000)),
+        (CborValue::Text("fuel_limit".into()), CborValue::Int(500_000)),
+        (CborValue::Text("input_digest".into()), CborValue::Text(hex::encode(&in_dig_bytes))),
+        (CborValue::Text("max_output_bytes".into()), CborValue::Int(256)),
+        (CborValue::Text("memory_limit_bytes".into()), CborValue::Int(65_536)),
+        (CborValue::Text("profile_id".into()), CborValue::Text(PROFILE_AILEE_COSE.into())),
+        (CborValue::Text("protocol_version".into()), CborValue::Text(PROTOCOL_VERSION_42B.into())),
+        (CborValue::Text("wasm_module_sha256".into()), CborValue::Bytes(wasm_raw.clone())),
+    ]);
+    let enc_b = encode_cbor(&bytes_for_text).unwrap();
+    assert!(validate_canonical_request_bytes(&enc_b, input_bytes, None, None)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_CANONICAL_REQUEST_SHAPE"));
+
+    // 2. CBOR byte string masquerading as text for input_digest must fail
+    let bytes_for_indig = CborValue::Map(vec![
+        (CborValue::Text("execution_timeout_ms".into()), CborValue::Int(5000)),
+        (CborValue::Text("fuel_limit".into()), CborValue::Int(500_000)),
+        (CborValue::Text("input_digest".into()), CborValue::Bytes(in_dig_bytes)),
+        (CborValue::Text("max_output_bytes".into()), CborValue::Int(256)),
+        (CborValue::Text("memory_limit_bytes".into()), CborValue::Int(65_536)),
+        (CborValue::Text("profile_id".into()), CborValue::Text(PROFILE_AILEE_COSE.into())),
+        (CborValue::Text("protocol_version".into()), CborValue::Text(PROTOCOL_VERSION_42B.into())),
+        (CborValue::Text("wasm_module_sha256".into()), CborValue::Text(hex::encode(&wasm_raw))),
+    ]);
+    let enc_ib = encode_cbor(&bytes_for_indig).unwrap();
+    assert!(validate_canonical_request_bytes(&enc_ib, input_bytes, None, None)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_CANONICAL_REQUEST_SHAPE"));
+
+    // 3. Uppercase wasm_module_sha256 rejected
+    let upper_cbor = encode_cbor(&CborValue::from_json(&json!({
+        "execution_timeout_ms": 5000,
+        "fuel_limit": 500_000,
+        "input_digest": sha256_hex(input_bytes),
+        "max_output_bytes": 256,
+        "memory_limit_bytes": 65_536,
+        "profile_id": PROFILE_AILEE_COSE,
+        "protocol_version": PROTOCOL_VERSION_42B,
+        "wasm_module_sha256": wasm_upper,
+    })).unwrap()).unwrap();
+    assert!(validate_canonical_request_bytes(&upper_cbor, input_bytes, None, None)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_UNKNOWN_WASM_MODULE"));
+}
+
+#[test]
+fn t23_four_axis_opening_and_cli_edge_cases_hardened() {
+    let iss_ed = EdSigningKey::from_bytes(&[0x81u8; 32]);
+    let iss_ed_pk = iss_ed.verifying_key().to_bytes();
+    let (iss_pq_pk_obj, iss_pq_sk) = ml_dsa_65::KG::keygen_from_seed(&[0x82u8; 32]);
+    let iss_pq_pk = iss_pq_pk_obj.into_bytes();
+
+    let exe_ed = EdSigningKey::from_bytes(&[0x83u8; 32]);
+    let exe_ed_pk = exe_ed.verifying_key().to_bytes();
+    let (exe_pq_pk_obj, exe_pq_sk) = ml_dsa_65::KG::keygen_from_seed(&[0x84u8; 32]);
+    let exe_pq_pk = exe_pq_pk_obj.into_bytes();
+
+    let req_dig = sha256_hex(b"req");
+    let sk_a = slot_key_hex("issuer-1", "exec-1", 1, "n-1").unwrap();
+    let ik_a = idempotency_key_hex("issuer-1", "exec-1", &req_dig, 1, "n-1").unwrap();
+    let g_payload = encode_cbor(&CborValue::from_json(&json!({
+        "canonical_request_digest": req_dig,
+        "epoch": 1,
+        "idempotency_key": ik_a,
+        "nonce": "n-1",
+        "slot_key": sk_a,
+    }))
+    .unwrap())
+    .unwrap();
+
+    let build_cose = |alg: i128| -> Vec<u8> {
+        let ph = build_ailee_cose_protected_header(
+            alg,
+            &iss_ed_pk,
+            &iss_pq_pk,
+            "issuer",
+            1,
+            "ailee-42b-dispatch-v1",
+            &g_payload,
+            Some("application/cbor"),
+            &[],
+        )
+        .unwrap();
+        let to_sign = encode_cbor(&CborValue::Array(vec![
+            CborValue::Text("Signature1".into()),
+            CborValue::Bytes(ph.clone()),
+            CborValue::Bytes(vec![]),
+            CborValue::Bytes(g_payload.clone()),
+        ]))
+        .unwrap();
+        let sig = if alg == ED_ALG {
+            iss_ed.sign(&to_sign).to_bytes().to_vec()
+        } else {
+            iss_pq_sk
+                .try_sign_with_seed(&[0x85u8; 32], &to_sign, b"")
+                .unwrap()
+                .to_vec()
+        };
+        encode_cbor(&CborValue::Tag18(Box::new(CborValue::Array(vec![
+            CborValue::Bytes(ph),
+            CborValue::Map(vec![]),
+            CborValue::Bytes(g_payload.clone()),
+            CborValue::Bytes(sig),
+        ]))))
+        .unwrap()
+    };
+    let ed_cose = build_cose(ED_ALG);
+    let pq_cose = build_cose(PQ_ALG);
+    let g_dig = cose_pair_digest_hex(&ed_cose, &pq_cose);
+    let exe_spki = sha256_hex(b"exec-spki");
+    let iss_spki = sha256_hex(b"iss-spki");
+    let iss_entry = json!({
+        "node_id": "issuer-1",
+        "tls_spki_sha256": iss_spki,
+        "ed25519_pub_hex": hex::encode(iss_ed_pk),
+        "mldsa65_pub_hex": hex::encode(iss_pq_pk),
+    });
+    let exe_entry = json!({
+        "node_id": "exec-1",
+        "tls_spki_sha256": exe_spki,
+        "ed25519_pub_hex": hex::encode(exe_ed_pk),
+        "mldsa65_pub_hex": hex::encode(exe_pq_pk),
+    });
+
+    // Receipt with non-string sender_ed25519_pub_hex (integer) must NOT fall back and pass vcp_valid
+    let bad_sender_receipt = encode_cbor(&CborValue::from_json(&json!({
+        "ailee_grant_pair_digest": g_dig,
+        "canonical_request_digest": req_dig,
+        "epoch": 1,
+        "idempotency_key": ik_a,
+        "msg_type": "ExecutionReceipt",
+        "nonce": "n-1",
+        "outcome": "VERIFIED_SUCCESS",
+        "profile_id": PROFILE_VCP_NATIVE,
+        "protocol_version": PROTOCOL_VERSION_42B,
+        "receiver_node_id": "issuer-1",
+        "sender_ed25519_pub_hex": 12345,
+        "sender_node_id": "exec-1",
+        "sender_tls_spki_sha256": exe_spki,
+        "slot_key": sk_a,
+    }))
+    .unwrap())
+    .unwrap();
+    let r_pre = vcp_signature_preimage("vcp-executor", 1, "r-n1", 50_000, &bad_sender_receipt);
+    let r_bundle = json!({
+        "algorithm": VCP_ALG_ID,
+        "signer_key_id": "vcp-executor",
+        "epoch": 1,
+        "nonce": "r-n1",
+        "expires_at": 50_000,
+        "ed25519_sig_hex": hex::encode(exe_ed.sign(&r_pre).to_bytes()),
+        "mldsa65_sig_hex": hex::encode(exe_pq_sk.try_sign_with_seed(&[0x86u8; 32], &r_pre, VCP_CTX).unwrap()),
+    });
+    let binding_a = json!({
+        "slot_key": sk_a,
+        "idempotency_key": ik_a,
+        "canonical_request_digest": req_dig,
+        "ailee_grant_pair_digest": g_dig,
+        "epoch": 1,
+        "nonce": "n-1",
+    });
+    let pair_refs = [ed_cose.as_slice(), pq_cose.as_slice()];
+    let res_bad_sender = evaluate_four_axes(
+        &pair_refs,
+        &g_payload,
+        1,
+        &r_bundle,
+        &bad_sender_receipt,
+        1,
+        &iss_entry,
+        &exe_entry,
+        &binding_a,
+        "ailee-42b-dispatch-v1",
+        PROTOCOL_VERSION_42B,
+        Some(100),
+    )
+    .unwrap();
+    assert_eq!(res_bad_sender["vcp_native_bundle_valid"], false);
+    assert_eq!(res_bad_sender["admitted"], false);
+
+    // Grant/Receipt slot_key splicing (grant signed for sk_a, receipt + binding use sk_b) rejected!
+    let sk_b = slot_key_hex("issuer-1", "exec-1", 1, "n-2").unwrap();
+    let ik_b = idempotency_key_hex("issuer-1", "exec-1", &req_dig, 1, "n-2").unwrap();
+    let spliced_receipt = encode_cbor(&CborValue::from_json(&json!({
+        "ailee_grant_pair_digest": g_dig,
+        "canonical_request_digest": req_dig,
+        "epoch": 1,
+        "idempotency_key": ik_b,
+        "msg_type": "ExecutionReceipt",
+        "nonce": "n-2",
+        "outcome": "VERIFIED_SUCCESS",
+        "profile_id": PROFILE_VCP_NATIVE,
+        "protocol_version": PROTOCOL_VERSION_42B,
+        "receiver_node_id": "issuer-1",
+        "sender_ed25519_pub_hex": hex::encode(exe_ed_pk),
+        "sender_node_id": "exec-1",
+        "sender_tls_spki_sha256": exe_spki,
+        "slot_key": sk_b,
+    }))
+    .unwrap())
+    .unwrap();
+    let sp_pre = vcp_signature_preimage("vcp-executor", 1, "r-n2", 50_000, &spliced_receipt);
+    let sp_bundle = json!({
+        "algorithm": VCP_ALG_ID,
+        "signer_key_id": "vcp-executor",
+        "epoch": 1,
+        "nonce": "r-n2",
+        "expires_at": 50_000,
+        "ed25519_sig_hex": hex::encode(exe_ed.sign(&sp_pre).to_bytes()),
+        "mldsa65_sig_hex": hex::encode(exe_pq_sk.try_sign_with_seed(&[0x87u8; 32], &sp_pre, VCP_CTX).unwrap()),
+    });
+    let binding_b = json!({
+        "slot_key": sk_b,
+        "idempotency_key": ik_b,
+        "canonical_request_digest": req_dig,
+        "epoch": 1,
+        "nonce": "n-2",
+    });
+    let res_splice = evaluate_four_axes(
+        &pair_refs,
+        &g_payload,
+        1,
+        &sp_bundle,
+        &spliced_receipt,
+        1,
+        &iss_entry,
+        &exe_entry,
+        &binding_b,
+        "ailee-42b-dispatch-v1",
+        PROTOCOL_VERSION_42B,
+        Some(100),
+    )
+    .unwrap();
+    assert_eq!(res_splice["shared_context_binding_valid"], false);
+    assert_eq!(res_splice["admitted"], false);
+
+    // Partial/missing private 5-axis artifact in verify_opening rejects fail-closed
+    let vec_dir = Path::new("../../conformance/v1/vectors");
+    if vec_dir.exists() {
+        let mut g02: Value = serde_json::from_slice(
+            &std::fs::read(vec_dir.join("g02_valid_full_authorized_opening.json")).unwrap(),
+        )
+        .unwrap();
+        g02["opening"]["private_record"]["grant_payload_cbor_hex"] = json!("a0");
+        let err = verify_opening(
+            &g02["public_bundle"],
+            &g02["public_context"],
+            &g02["opening"],
+            Some(&g02["private_keys_ctx"]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("ERR_SHARED_CONTEXT_BINDING"), "got: {err}");
+
+        // CLI empty flag & duplicate role_id guard checks
+        let tmp = tempfile::tempdir().expect("cli guards");
+        let w01: Value = serde_json::from_slice(
+            &std::fs::read(vec_dir.join("w01_valid_node_hello.json")).unwrap(),
+        )
+        .unwrap();
+        let f_hex_p = tmp.path().join("w01.hex");
+        let al_p = tmp.path().join("w01_allow.json");
+        std::fs::write(&f_hex_p, w01["frame_hex"].as_str().unwrap()).unwrap();
+        std::fs::write(&al_p, serde_json::to_vec(&w01["allowlist"]).unwrap()).unwrap();
+        let bad_flag = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+            .args([
+                "verify-wire",
+                "--frame-hex-file",
+                f_hex_p.to_str().unwrap(),
+                "--allowlist",
+                al_p.to_str().unwrap(),
+                "--peer-node-id",
+                "",
+            ])
+            .output()
+            .expect("verify-wire empty flag");
+        assert!(!bad_flag.status.success());
+        assert!(String::from_utf8_lossy(&bad_flag.stderr).contains("ERR_SCHEMA"));
+
+        let ref_man = Path::new("../../operators/reference-ailee-node/dependency_manifest.json");
+        if ref_man.exists() {
+            let dup = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+                .args([
+                    "analyze-manifests",
+                    ref_man.to_str().unwrap(),
+                    ref_man.to_str().unwrap(),
+                ])
+                .output()
+                .expect("analyze-manifests dup");
+            assert!(!dup.status.success());
+            assert!(String::from_utf8_lossy(&dup.stderr).contains("duplicate role_id"));
+        }
+    }
+
+    // Empty allowlist node_id rejected cleanly
+    assert!(validate_allowlist(&json!({
+        "schema": "ailee-42a-allowlist-v1",
+        "peers": {
+            "p1": {
+                "node_id": "",
+                "ed25519_pub_hex": hex::encode(iss_ed_pk),
+                "mldsa65_pub_hex": hex::encode(iss_pq_pk),
+                "tls_spki_sha256": iss_spki,
+                "tls_cert_sha256": iss_spki,
+            },
+            "p2": {
+                "node_id": "exec-1",
+                "ed25519_pub_hex": hex::encode(exe_ed_pk),
+                "mldsa65_pub_hex": hex::encode(exe_pq_pk),
+                "tls_spki_sha256": exe_spki,
+                "tls_cert_sha256": exe_spki,
+            }
+        }
+    }))
+    .unwrap_err()
+    .to_string()
+    .contains("ERR_ALLOWLIST_SCHEMA"));
 }

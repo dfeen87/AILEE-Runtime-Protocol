@@ -1124,6 +1124,13 @@ fn verify_multi_operator_bundle(
         )?;
         let cb = decode_hex_exact(link["payload_cbor_hex"].as_str().unwrap_or(""), None)?;
         let obj = decode_cbor(&cb, false)?.to_json()?;
+        if let Some(pobj) = link.get("payload_obj") {
+            need(
+                raw_json(pobj)? == raw_json(&obj)?,
+                "ERR_MANIFEST_BINDING",
+                "cross-link payload_obj != decoded payload_cbor_hex",
+            )?;
+        }
         need(
             obj["from_vertex_id"].as_str() == Some(from_v) && obj["to_vertex_id"].as_str() == Some(to_v),
             "ERR_SCHEMA",
@@ -1377,7 +1384,16 @@ pub fn verify_opening(
         .map_err(|_| VerifyError::new("ERR_OPT_IN_SIGNATURE_INVALID", "opt-in signature invalid"))?;
         need(prec["spawn_count"].as_u64() == Some(1), "ERR_SPAWN_COUNT", "spawn_count != 1")?;
 
-        if prec.get("grant_payload_cbor_hex").is_some() && prec.get("receipt_payload_cbor_hex").is_some() {
+        let has_grant_cbor = prec.get("grant_payload_cbor_hex").is_some_and(|v| !v.is_null());
+        let has_receipt_cbor = prec.get("receipt_payload_cbor_hex").is_some_and(|v| !v.is_null());
+        let has_bare_cbor = prec.get("private_bare_payload_cbor_hex").is_some_and(|v| !v.is_null());
+        let has_sidecar = prec.get("private_rfc9942_sidecar").is_some_and(|v| !v.is_null());
+        if has_grant_cbor || has_receipt_cbor || has_bare_cbor || has_sidecar {
+            need(
+                has_grant_cbor && has_receipt_cbor && has_bare_cbor,
+                "ERR_SHARED_CONTEXT_BINDING",
+                "incomplete private 5-axis record artifacts in opening",
+            )?;
             let g_cbor = decode_hex_exact(prec["grant_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
             let r_cbor = decode_hex_exact(prec["receipt_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
             let b_cbor = decode_hex_exact(prec["private_bare_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
@@ -1405,9 +1421,11 @@ pub fn verify_opening(
                 prec["receipt_bundle"].clone()
             };
             verify_vcp_hybrid_bundle_json(&rbundle, &r_cbor, &exe_ed, &exe_pq, ep, Some("vcp-executor"), None, crate::crypto::VCP_CTX)?;
+            let b_ed = decode_hex_exact(prec["private_bare_ed_hex"].as_str().unwrap_or(""), None)?;
+            let b_pq = decode_hex_exact(prec["private_bare_pq_hex"].as_str().unwrap_or(""), None)?;
             verify_ailee_cose_pair(
-                &decode_hex_exact(prec["private_bare_ed_hex"].as_str().unwrap_or(""), None)?,
-                &decode_hex_exact(prec["private_bare_pq_hex"].as_str().unwrap_or(""), None)?,
+                &b_ed,
+                &b_pq,
                 &iss_ed,
                 &iss_pq,
                 &b_cbor,
@@ -1419,7 +1437,10 @@ pub fn verify_opening(
                 b"",
             )?;
             need(
-                g_obj["slot_key"] == prec["slot_key"]
+                g_obj.get("slot_key").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty())
+                    && r_obj.get("canonical_request_digest").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty())
+                    && r_obj.get("ailee_grant_pair_digest").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty())
+                    && g_obj["slot_key"] == prec["slot_key"]
                     && g_obj["idempotency_key"] == prec["idempotency_key"]
                     && g_obj["canonical_request_digest"] == r_obj["canonical_request_digest"]
                     && r_obj["canonical_request_digest"] == b_obj["canonical_request_digest"]
@@ -1432,6 +1453,37 @@ pub fn verify_opening(
                 "ERR_SHARED_CONTEXT_BINDING",
                 "private 5-axis binding mismatch",
             )?;
+            if has_sidecar {
+                let ts_pub = pctx
+                    .get("private_ts_pub")
+                    .filter(|v| !v.is_null())
+                    .ok_or_else(|| VerifyError::new("ERR_MISSING_PUBLIC_RECEIPT", "missing private_ts_pub for private_rfc9942_sidecar"))?;
+                let pt_ed = decode_hex_exact(ts_pub["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
+                let pt_pq = decode_hex_exact(ts_pub["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
+                need(
+                    pt_ed != iss_ed && pt_ed != exe_ed && pt_pq != iss_pq && pt_pq != exe_pq,
+                    "ERR_RAW_KEY_ROLE_COLLISION",
+                    "private_ts_pub shares raw keys with issuer/executor",
+                )?;
+                let sc = &prec["private_rfc9942_sidecar"];
+                let root_arr: [u8; 32] = decode_hex_exact(sc["root_hash"].as_str().unwrap_or(""), Some(32))?
+                    .try_into()
+                    .map_err(|_| VerifyError::new("ERR_MISSING_PUBLIC_RECEIPT", "invalid sidecar root_hash"))?;
+                let tree_size = usize::try_from(
+                    sc["tree_size"]
+                        .as_u64()
+                        .ok_or_else(|| VerifyError::new("ERR_INCLUSION_PATH", "sidecar missing tree_size"))?,
+                )
+                .map_err(|_| VerifyError::new("ERR_INCLUSION_PATH", "sidecar tree_size overflow"))?;
+                let leaf_idx = usize::try_from(
+                    sc.get("index")
+                        .or_else(|| sc.get("leaf_index"))
+                        .and_then(|v| v.as_u64())
+                        .ok_or_else(|| VerifyError::new("ERR_INCLUSION_PATH", "sidecar missing index"))?,
+                )
+                .map_err(|_| VerifyError::new("ERR_INCLUSION_PATH", "sidecar index overflow"))?;
+                verify_rfc9942_sidecar(sc, &b_ed, &pt_ed, &pt_pq, &root_arr, tree_size, leaf_idx)?;
+            }
         }
     }
 

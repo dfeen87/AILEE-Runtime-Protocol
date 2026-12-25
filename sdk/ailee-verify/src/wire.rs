@@ -80,12 +80,45 @@ pub fn collect_allowlist_entries(allowlist: &Value) -> Result<Vec<Value>> {
     Err(VerifyError::new("ERR_ALLOWLIST_SCHEMA", "unsupported allowlist schema"))
 }
 
+fn is_lower_hex_64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn cbor_req_str<'a>(map: &'a CborValue, key: &str, err_code: &str, msg: &str) -> Result<&'a str> {
+    map.map_get_str(key)
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| VerifyError::new(err_code, msg))
+}
+
+fn cbor_req_int(map: &CborValue, key: &str, err_code: &str, msg: &str) -> Result<i128> {
+    map.map_get_str(key)
+        .and_then(|v| v.as_int())
+        .ok_or_else(|| VerifyError::new(err_code, msg))
+}
+
+fn json_req_nonempty_str<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
+    obj.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+}
+
+fn json_req_lower_hex_64<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
+    obj.get(key)
+        .and_then(|v| v.as_str())
+        .filter(|s| is_lower_hex_64(s))
+}
+
 pub fn validate_allowlist(allowlist: &Value) -> Result<Vec<Value>> {
     let entries = collect_allowlist_entries(allowlist)?;
     for e in &entries {
         let obj = e
             .as_object()
             .ok_or_else(|| VerifyError::new("ERR_ALLOWLIST_SCHEMA", "entry must be object"))?;
+        if let Some(nid_val) = obj.get("node_id") {
+            need(
+                nid_val.as_str().is_some_and(|s| !s.is_empty()),
+                "ERR_ALLOWLIST_SCHEMA",
+                "allowlist entry node_id must be non-empty string",
+            )?;
+        }
         if let Some(ver) = obj.get("protocol_version").and_then(|v| v.as_str()) {
             need(supported_wire_version(ver), "ERR_ALLOWLIST_VERSION", "unsupported allowlist version")?;
         }
@@ -526,14 +559,19 @@ pub fn validate_canonical_request_bytes(
         "input_bytes exceeds 8 bytes",
     )?;
     let decoded = decode_cbor(canonical_request_bytes, false)?;
-    let obj = decoded.to_json()?;
-    let obj_map = obj
-        .as_object()
+    let cbor_map = decoded
+        .as_map()
         .ok_or_else(|| VerifyError::new("ERR_CANONICAL_REQUEST_SHAPE", "canonical_request must be map"))?;
+    let mut actual_keys: BTreeSet<&str> = BTreeSet::new();
+    for (k, _) in cbor_map {
+        let ks = k
+            .as_str()
+            .ok_or_else(|| VerifyError::new("ERR_CANONICAL_REQUEST_SHAPE", "canonical_request keys must be text"))?;
+        actual_keys.insert(ks);
+    }
     let expected_keys: BTreeSet<&str> = CANONICAL_REQUEST_KEYS.iter().copied().collect();
-    let actual_keys: BTreeSet<&str> = obj_map.keys().map(|s| s.as_str()).collect();
     need(
-        actual_keys == expected_keys,
+        actual_keys == expected_keys && cbor_map.len() == expected_keys.len(),
         "ERR_CANONICAL_REQUEST_SHAPE",
         "canonical_request keys mismatch",
     )?;
@@ -543,9 +581,7 @@ pub fn validate_canonical_request_bytes(
         "canonical_request not deterministic CBOR",
     )?;
 
-    let ver = obj_map["protocol_version"]
-        .as_str()
-        .ok_or_else(|| VerifyError::new("ERR_VERSION_MISMATCH", "protocol_version must be string"))?;
+    let ver = cbor_req_str(&decoded, "protocol_version", "ERR_VERSION_MISMATCH", "protocol_version must be text")?;
     need(
         ver == PROTOCOL_VERSION_42B || ver == PROTOCOL_VERSION_42D,
         "ERR_VERSION_MISMATCH",
@@ -555,41 +591,60 @@ pub fn validate_canonical_request_bytes(
         need(ver == exp, "ERR_VERSION_MISMATCH", format!("expected {exp}, got {ver}"))?;
     }
     need(
-        obj_map["profile_id"].as_str() == Some(PROFILE_AILEE_COSE),
+        cbor_req_str(&decoded, "profile_id", "ERR_PROFILE_MISMATCH", "profile_id must be text")? == PROFILE_AILEE_COSE,
         "ERR_PROFILE_MISMATCH",
         "canonical_request profile_id mismatch",
     )?;
 
-    let timeout_ms = obj_map["execution_timeout_ms"].as_i64();
+    let timeout_ms = cbor_req_int(
+        &decoded,
+        "execution_timeout_ms",
+        "ERR_REQUEST_TIMEOUT_BOUNDS",
+        "execution_timeout_ms must be integer",
+    )?;
     need(
-        timeout_ms.is_some_and(|v| (1..=30_000).contains(&v)),
+        (1..=30_000).contains(&timeout_ms),
         "ERR_REQUEST_TIMEOUT_BOUNDS",
         "execution_timeout_ms out of bounds",
     )?;
-    let fuel = obj_map["fuel_limit"].as_i64();
+    let fuel = cbor_req_int(&decoded, "fuel_limit", "ERR_REQUEST_FUEL_BOUNDS", "fuel_limit must be integer")?;
     need(
-        fuel.is_some_and(|v| (1..=1_000_000_000).contains(&v)),
+        (1..=1_000_000_000).contains(&fuel),
         "ERR_REQUEST_FUEL_BOUNDS",
         "fuel_limit out of bounds",
     )?;
-    let mem = obj_map["memory_limit_bytes"].as_i64();
+    let mem = cbor_req_int(
+        &decoded,
+        "memory_limit_bytes",
+        "ERR_REQUEST_MEMORY_BOUNDS",
+        "memory_limit_bytes must be integer",
+    )?;
     need(
-        mem.is_some_and(|v| (4096..=16_777_216).contains(&v)),
+        (4096..=16_777_216).contains(&mem),
         "ERR_REQUEST_MEMORY_BOUNDS",
         "memory_limit_bytes out of bounds",
     )?;
-    let max_out = obj_map["max_output_bytes"].as_i64();
+    let max_out = cbor_req_int(
+        &decoded,
+        "max_output_bytes",
+        "ERR_REQUEST_OUTPUT_BOUNDS",
+        "max_output_bytes must be integer",
+    )?;
     need(
-        max_out.is_some_and(|v| (1..=4096).contains(&v)),
+        (1..=4096).contains(&max_out),
         "ERR_REQUEST_OUTPUT_BOUNDS",
         "max_output_bytes out of bounds",
     )?;
 
-    let mod_sha = obj_map["wasm_module_sha256"]
-        .as_str()
-        .ok_or_else(|| VerifyError::new("ERR_UNKNOWN_WASM_MODULE", "invalid wasm_module_sha256"))?;
-    decode_hex_exact(mod_sha, Some(32))
-        .map_err(|_| VerifyError::new("ERR_UNKNOWN_WASM_MODULE", "invalid wasm_module_sha256"))?;
+    let mod_sha = decoded
+        .map_get_str("wasm_module_sha256")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| VerifyError::new("ERR_CANONICAL_REQUEST_SHAPE", "wasm_module_sha256 must be text"))?;
+    need(
+        is_lower_hex_64(mod_sha),
+        "ERR_UNKNOWN_WASM_MODULE",
+        "wasm_module_sha256 must be 64 lowercase hex chars",
+    )?;
     if let Some(catalog) = allowed_wasm_sha256 {
         need(
             catalog.contains(mod_sha),
@@ -598,13 +653,29 @@ pub fn validate_canonical_request_bytes(
         )?;
     }
 
+    let in_dig = decoded
+        .map_get_str("input_digest")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| VerifyError::new("ERR_CANONICAL_REQUEST_SHAPE", "input_digest must be text"))?;
     need(
-        obj_map["input_digest"].as_str() == Some(sha256_hex(input_bytes).as_str()),
+        is_lower_hex_64(in_dig) && in_dig == sha256_hex(input_bytes),
         "ERR_INPUT_DIGEST_MISMATCH",
         "input_bytes SHA-256 != input_digest",
     )?;
 
+    let obj = decoded.to_json()?;
     Ok((obj, canonical_request_digest_hex(canonical_request_bytes)))
+}
+
+fn cbor_str_eq(map: &CborValue, key: &str, expected: &str) -> bool {
+    map.map_get_str(key).and_then(|v| v.as_str()) == Some(expected)
+}
+
+fn cbor_opt_str_eq(map: &CborValue, key: &str, expected: &str) -> bool {
+    match map.map_get_str(key) {
+        None => true,
+        Some(v) => v.as_str() == Some(expected),
+    }
 }
 
 /// Evaluate all 4 independent trust axes for a DispatchGrant / ExecutionReceipt pair.
@@ -623,24 +694,23 @@ pub fn evaluate_four_axes(
     expected_protocol_version: &str,
     now: Option<u64>,
 ) -> Result<Value> {
-    let iss_ed = decode_hex_exact(
-        issuer_entry["ed25519_pub_hex"].as_str().unwrap_or(""),
-        Some(ED25519_PUB_BYTES),
-    )?;
-    let iss_pq = decode_hex_exact(
-        issuer_entry["mldsa65_pub_hex"].as_str().unwrap_or(""),
-        Some(MLDSA65_PUB_BYTES),
-    )?;
-    let exe_ed = decode_hex_exact(
-        executor_entry["ed25519_pub_hex"].as_str().unwrap_or(""),
-        Some(ED25519_PUB_BYTES),
-    )?;
-    let exe_pq = decode_hex_exact(
-        executor_entry["mldsa65_pub_hex"].as_str().unwrap_or(""),
-        Some(MLDSA65_PUB_BYTES),
-    )?;
+    let iss_ed_hex = issuer_entry["ed25519_pub_hex"].as_str().unwrap_or("");
+    let iss_pq_hex = issuer_entry["mldsa65_pub_hex"].as_str().unwrap_or("");
+    let exe_ed_hex = executor_entry["ed25519_pub_hex"].as_str().unwrap_or("");
+    let exe_pq_hex = executor_entry["mldsa65_pub_hex"].as_str().unwrap_or("");
 
-    let ailee_valid = grant_pair_bytes.len() == 2
+    let iss_ed = decode_hex_exact(iss_ed_hex, Some(ED25519_PUB_BYTES))?;
+    let iss_pq = decode_hex_exact(iss_pq_hex, Some(MLDSA65_PUB_BYTES))?;
+    let exe_ed = decode_hex_exact(exe_ed_hex, Some(ED25519_PUB_BYTES))?;
+    let exe_pq = decode_hex_exact(exe_pq_hex, Some(MLDSA65_PUB_BYTES))?;
+
+    let grant_cbor = decode_cbor(grant_payload_cbor, false).ok().filter(|cv| {
+        cv.as_map().is_some()
+            && encode_cbor(cv).is_ok_and(|re| re.as_slice() == grant_payload_cbor)
+    });
+
+    let ailee_valid = grant_cbor.is_some()
+        && grant_pair_bytes.len() == 2
         && verify_ailee_cose_pair(
             grant_pair_bytes[0],
             grant_pair_bytes[1],
@@ -656,17 +726,13 @@ pub fn evaluate_four_axes(
         )
         .is_ok();
 
-    let receipt_obj = decode_cbor(receipt_payload_cbor, false)
-        .and_then(|c| c.to_json())
-        .unwrap_or(Value::Null);
-    let receipt_map: Option<&serde_json::Map<String, Value>> = receipt_obj.as_object();
+    let receipt_cbor = decode_cbor(receipt_payload_cbor, false).ok().filter(|cv| {
+        cv.as_map().is_some()
+            && encode_cbor(cv).is_ok_and(|re| re.as_slice() == receipt_payload_cbor)
+    });
 
-    let vcp_valid = receipt_map.is_some_and(|rm| {
-        let sender_ed = rm
-            .get("sender_ed25519_pub_hex")
-            .and_then(|v| v.as_str())
-            .unwrap_or(executor_entry["ed25519_pub_hex"].as_str().unwrap_or(""));
-        sender_ed == executor_entry["ed25519_pub_hex"].as_str().unwrap_or("")
+    let vcp_valid = receipt_cbor.as_ref().is_some_and(|rc| {
+        cbor_opt_str_eq(rc, "sender_ed25519_pub_hex", exe_ed_hex)
             && verify_vcp_hybrid_bundle_json(
                 receipt_bundle,
                 receipt_payload_cbor,
@@ -687,31 +753,77 @@ pub fn evaluate_four_axes(
     } else {
         String::new()
     };
-    let expected_grant_digest = expected_binding
-        .get("ailee_grant_pair_digest")
-        .and_then(|v| v.as_str())
-        .unwrap_or(pair_dig.as_str());
 
-    let terminal = ["VERIFIED_SUCCESS", "VERIFIED_EXECUTION_FAILURE", "TERMINAL_HOLD"];
-    let shared_binding = receipt_map.is_some_and(|rm: &serde_json::Map<String, Value>| {
-        let outcome = rm.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
-        rm.get("protocol_version").and_then(|v| v.as_str()) == Some(expected_protocol_version)
-            && rm.get("profile_id").and_then(|v| v.as_str()) == Some(PROFILE_VCP_NATIVE)
-            && rm.get("msg_type").and_then(|v| v.as_str()) == Some("ExecutionReceipt")
-            && rm.get("sender_node_id") == executor_entry.get("node_id")
-            && rm.get("receiver_node_id") == issuer_entry.get("node_id")
-            && rm.get("sender_tls_spki_sha256") == executor_entry.get("tls_spki_sha256")
-            && rm.get("slot_key") == expected_binding.get("slot_key")
-            && rm.get("idempotency_key") == expected_binding.get("idempotency_key")
-            && rm.get("canonical_request_digest") == expected_binding.get("canonical_request_digest")
-            && rm.get("ailee_grant_pair_digest").and_then(|v| v.as_str()) == Some(expected_grant_digest)
-            && rm.get("epoch") == expected_binding.get("epoch")
-            && rm.get("nonce") == expected_binding.get("nonce")
+    let shared_binding = (|| -> Option<bool> {
+        let rc = receipt_cbor.as_ref()?;
+        let gc = grant_cbor.as_ref()?;
+        let iss_node = json_req_nonempty_str(issuer_entry, "node_id")?;
+        let exe_node = json_req_nonempty_str(executor_entry, "node_id")?;
+        if iss_node == exe_node {
+            return Some(false);
+        }
+        let exe_spki = json_req_lower_hex_64(executor_entry, "tls_spki_sha256")?;
+        if json_req_lower_hex_64(issuer_entry, "tls_spki_sha256") == Some(exe_spki) {
+            return Some(false);
+        }
+        let exp_slot = json_req_lower_hex_64(expected_binding, "slot_key")?;
+        let exp_idem = json_req_lower_hex_64(expected_binding, "idempotency_key")?;
+        let exp_req = json_req_lower_hex_64(expected_binding, "canonical_request_digest")?;
+        let exp_nonce = json_req_nonempty_str(expected_binding, "nonce")?;
+        let exp_epoch = expected_binding.get("epoch").and_then(|v| v.as_u64()).filter(|&e| e >= 1)?;
+        let expected_grant_digest: &str = match expected_binding.get("ailee_grant_pair_digest") {
+            Some(v) => v.as_str().filter(|s| is_lower_hex_64(s))?,
+            None => {
+                if is_lower_hex_64(&pair_dig) {
+                    pair_dig.as_str()
+                } else {
+                    return Some(false);
+                }
+            }
+        };
+
+        let grant_matches = cbor_str_eq(gc, "slot_key", exp_slot)
+            && cbor_str_eq(gc, "idempotency_key", exp_idem)
+            && cbor_str_eq(gc, "canonical_request_digest", exp_req)
+            && gc.map_get_str("epoch").and_then(|v| v.as_int()) == Some(i128::from(exp_epoch))
+            && cbor_str_eq(gc, "nonce", exp_nonce)
+            && cbor_opt_str_eq(gc, "protocol_version", expected_protocol_version)
+            && cbor_opt_str_eq(gc, "profile_id", PROFILE_AILEE_COSE)
+            && cbor_opt_str_eq(gc, "sender_node_id", iss_node)
+            && cbor_opt_str_eq(gc, "receiver_node_id", exe_node);
+
+        let terminal = ["VERIFIED_SUCCESS", "VERIFIED_EXECUTION_FAILURE", "TERMINAL_HOLD"];
+        let outcome = rc.map_get_str("outcome").and_then(|v| v.as_str())?;
+        let promo_ok = outcome == "VERIFIED_SUCCESS"
+            || match rc.map_get_str("promotion_allowed") {
+                None => true,
+                Some(CborValue::Bool(false)) => true,
+                _ => false,
+            };
+
+        let receipt_matches = cbor_str_eq(rc, "protocol_version", expected_protocol_version)
+            && cbor_str_eq(rc, "profile_id", PROFILE_VCP_NATIVE)
+            && cbor_str_eq(rc, "msg_type", "ExecutionReceipt")
+            && cbor_str_eq(rc, "sender_node_id", exe_node)
+            && cbor_str_eq(rc, "receiver_node_id", iss_node)
+            && cbor_str_eq(rc, "sender_tls_spki_sha256", exe_spki)
+            && cbor_str_eq(rc, "slot_key", exp_slot)
+            && cbor_str_eq(rc, "idempotency_key", exp_idem)
+            && cbor_str_eq(rc, "canonical_request_digest", exp_req)
+            && cbor_str_eq(rc, "ailee_grant_pair_digest", expected_grant_digest)
+            && rc.map_get_str("epoch").and_then(|v| v.as_int()) == Some(i128::from(exp_epoch))
+            && cbor_str_eq(rc, "nonce", exp_nonce)
             && terminal.contains(&outcome)
-            && (outcome == "VERIFIED_SUCCESS"
-                || rm.get("promotion_allowed").and_then(|v| v.as_bool()) == Some(false)
-                || rm.get("promotion_allowed").is_none())
-    });
+            && promo_ok;
+
+        Some(
+            grant_epoch == exp_epoch
+                && receipt_epoch == exp_epoch
+                && grant_matches
+                && receipt_matches,
+        )
+    })()
+    .unwrap_or(false);
 
     let vector = [ailee_valid, vcp_valid, keys_distinct, shared_binding];
     let admitted = vector.iter().all(|&b| b);

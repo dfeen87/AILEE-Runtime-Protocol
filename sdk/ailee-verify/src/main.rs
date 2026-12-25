@@ -98,6 +98,9 @@ enum Commands {
 }
 
 fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_verify::error::Result<Value> {
+    if let Some(ep) = cli_epoch {
+        need(ep >= 1, "ERR_EPOCH_SHAPE", "--epoch must be >= 1")?;
+    }
     if paths.len() == 1 {
         let raw = read_cli_file(&paths[0])?;
         let val: Value = serde_json::from_slice(&raw)
@@ -198,14 +201,20 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
             .and_then(|vb| vb.get("signer_key_id"))
             .cloned()
             .unwrap_or(Value::Null);
-        expected_roles.entry(rid).or_insert_with(|| {
+        need(
+            !expected_roles.contains_key(&rid),
+            "ERR_SCHEMA",
+            format!("duplicate role_id {rid:?} in manifest inputs"),
+        )?;
+        expected_roles.insert(
+            rid,
             json!({
                 "ed_raw_hex": ed_hex,
                 "pq_raw_hex": pq_hex,
                 "sig_format": sig_fmt,
                 "signer_key_id": signer_key_id,
-            })
-        });
+            }),
+        );
         role_keys_list.push(json!({
             "ed25519_pub_hex": ed_hex,
             "mldsa65_pub_hex": pq_hex,
@@ -274,6 +283,27 @@ fn run_verify_wire(
     min_epoch: u64,
     now: Option<u64>,
 ) -> ailee_verify::error::Result<Value> {
+    need(min_epoch >= 1, "ERR_EPOCH_SHAPE", "--min-epoch must be >= 1")?;
+    for (flag, val) in [
+        ("--protocol-version", protocol_version),
+        ("--peer-node-id", peer_node_id),
+        ("--peer-spki-sha256", peer_spki_sha256),
+        ("--expected-receiver-id", expected_receiver_id),
+    ] {
+        if let Some(s) = val {
+            need(!s.is_empty(), "ERR_SCHEMA", format!("{flag} must not be empty"))?;
+        }
+    }
+    if let Some(spki) = peer_spki_sha256 {
+        decode_hex_exact(spki, Some(32))
+            .map_err(|_| VerifyError::new("ERR_TLS_SPKI_BINDING_MISMATCH", "invalid --peer-spki-sha256 hex"))?;
+        need(
+            spki.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "ERR_TLS_SPKI_BINDING_MISMATCH",
+            "--peer-spki-sha256 must be lowercase hex",
+        )?;
+    }
+
     let framed = if let Some(p) = frame_hex_file {
         let txt = String::from_utf8(read_cli_file(p)?)
             .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("invalid utf-8 frame hex: {e}")))?;
@@ -316,7 +346,10 @@ fn run_verify_wire(
         false,
     )?;
     let sender_node_id = payload.map_get_str("sender_node_id").and_then(|v| v.as_str()).map(|s| s.to_string());
-    let epoch = payload.map_get_str("epoch").and_then(|v| v.as_int());
+    let epoch = payload
+        .map_get_str("epoch")
+        .and_then(|v| v.as_int())
+        .and_then(|i| u64::try_from(i).ok());
     Ok(json!({
         "verified": true,
         "pre_auth_reject": false,
