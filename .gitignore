@@ -133,3 +133,7 @@ telemetry/
 *.tick.json
 
 node_modules/
+
+# Rust verifier build outputs & generated static portal site
+sdk/ailee-verify/target/
+portal/_site/

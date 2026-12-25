@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dfeen87.github.io/AILEE-Runtime-Protocol/operators/REGISTRY_SCHEMA.json",
+  "title": "AILEE Open External Operator Registry Entry v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "operator_id",
+    "display_name",
+    "role",
+    "topology_mode",
+    "spec_version",
+    "protocol_version",
+    "ed25519_pub_hex",
+    "mldsa65_pub_hex",
+    "tls_spki_sha256",
+    "dependency_manifest_file",
+    "epistemic_guarantees"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ailee-operator-entry-v1"
+    },
+    "operator_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,62}$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 120
+    },
+    "role": {
+      "type": "string",
+      "enum": ["issuer", "executor", "witness", "reference_node", "public_verifier"]
+    },
+    "topology_mode": {
+      "type": "string",
+      "enum": ["external_operator", "witness_node", "single_operator_public_heartbeat"]
+    },
+    "spec_version": {
+      "const": "v1"
+    },
+    "protocol_version": {
+      "type": "string",
+      "enum": ["ailee-vcp-wire/42a-v1", "ailee-vcp-wire/42b-v1", "ailee-vcp-wire/42d-v1"]
+    },
+    "ed25519_pub_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "mldsa65_pub_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{3904}$"
+    },
+    "tls_spki_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "dependency_manifest_file": {
+      "const": "dependency_manifest.json"
+    },
+    "bundle_url": {
+      "type": "string",
+      "pattern": "^https://[^\\s]+$"
+    },
+    "public_bundle_dir": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "epistemic_guarantees": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["independence_proven", "private_workload_verified"],
+      "properties": {
+        "independence_proven": {
+          "const": false
+        },
+        "private_workload_verified": {
+          "const": false
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,491 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rfc [
+  <!ENTITY nbsp "&#160;">
+]>
+<rfc xmlns:xi="http://www.w3.org/2001/XInclude"
+     version="3"
+     docName="draft-feeney-ailee-federated-idempotency-00"
+     ipr="trust200902"
+     category="info"
+     submissionType="independent"
+     tocInclude="true"
+     sortRefs="true"
+     symRefs="true">
+
+  <front>
+    <title abbrev="AILEE Federated Idempotency">
+      AILEE Federated Idempotency, Dual-Profile Authentication, and Transparent Public Evidence Profile (Wire Spec v1)
+    </title>
+    <seriesInfo name="Internet-Draft" value="draft-feeney-ailee-federated-idempotency-00"/>
+    <author fullname="Donald Feeney" initials="D." surname="Feeney">
+      <organization>AILEE Runtime Protocol Contributors</organization>
+      <address>
+        <uri>https://github.com/dfeen87/AILEE-Runtime-Protocol</uri>
+      </address>
+    </author>
+    <date year="2026" month="December" day="25"/>
+    <area>Security</area>
+    <workgroup>Independent Submission</workgroup>
+    <keyword>idempotency</keyword>
+    <keyword>mTLS</keyword>
+    <keyword>CBOR</keyword>
+    <keyword>ML-DSA-65</keyword>
+    <keyword>transparency</keyword>
+    <abstract>
+      <t>
+        This document specifies Wire Profile v1 of the AILEE Runtime Protocol for
+        cross-operator execution dispatch and verifiable public evidence
+        publication. The profile combines Mutual TLS (mTLS) 1.3 transport with
+        early data disabled, resource-bounded RFC 8949 deterministic CBOR
+        framing evaluated strictly prior to signature verification, conjunctive
+        Ed25519 and pure FIPS 204 ML-DSA-65 authentication, persist-before-act
+        single-executor-scoped idempotency with minimal conflict rejection
+        responses, and separated transparency, witnessing, and salted-commitment
+        public evidence auditing.
+      </t>
+      <t>
+        The specification enforces strict epistemic boundaries: lost network
+        connections never mint new execution authority, RFC 9942 transparency log
+        inclusion never proves authorization or history completeness, salted
+        SHA-256 commitments conceal private workloads without zero-knowledge
+        proofs (<tt>private_workload_verified = false</tt> in public-only
+        verification), and self-declared dependency manifests support overlap
+        warnings only (<tt>independence_proven = false</tt> unconditionally).
+      </t>
+    </abstract>
+  </front>
+
+  <middle>
+    <section anchor="sec-intro" numbered="true">
+      <name>Introduction</name>
+      <t>
+        Coordinating deterministic computation across administratively separate
+        operators introduces three coupled failure modes: ambiguous duplicate
+        dispatch after transport interruption, pre-authentication parser exhaustion,
+        and overclaiming what cryptographic or transparency artifacts actually
+        prove. When a transport connection drops after dispatch, retrying blindly
+        or failing over automatically to a standby executor creates competing
+        execution authority and double execution risk.
+      </t>
+      <t>
+        AILEE Wire Profile v1 addresses these risks by cleanly separating
+        cryptographic evidence verification from local policy authorization and
+        by refusing to conflate persistence, log inclusion, or operator
+        self-declarations with physical independence. The protocol is defined over
+        a frozen set of standardized primitives (<xref target="sec-transport"/>,
+        <xref target="sec-crypto"/>, <xref target="sec-idempotency"/>,
+        <xref target="sec-transparency"/>, <xref target="sec-public-graph"/>)
+        and exposes strict non-claims (<xref target="sec-security"/>).
+      </t>
+
+      <section anchor="sec-conventions" numbered="true">
+        <name>Conventions and Terminology</name>
+        <t>
+          The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+          "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+          "OPTIONAL" in this document are to be interpreted as described in
+          BCP 14 <xref target="RFC2119"/> <xref target="RFC8174"/> when, and only
+          when, they appear in all capitals, as shown here.
+        </t>
+        <t>
+          This specification enforces a sharp boundary between
+          <strong>Evidence</strong> (signed protocol messages, Merkle proofs,
+          cosigned checkpoints, and salted public commitments) and
+          <strong>Authority</strong> (local peer admission, local epoch fencing,
+          and bounded execution grants admitted in persistent storage prior to
+          execution). Neither valid evidence nor lost connectivity creates
+          authority.
+        </t>
+        <ul>
+          <li><strong>Issuer</strong>: Coordinator holding an isolated role keypair that emits signed execution grants within its configured ceilings.</li>
+          <li><strong>Executor</strong>: Worker runtime that enforces persist-before-act slot reservation, epoch fencing, and verbatim receipt persistence.</li>
+          <li><strong>Transparency / Receipt Service</strong>: Append-only RFC 9162 Merkle log issuing RFC 9942 inclusion receipts and C2SP checkpoints.</li>
+          <li><strong>Witness</strong>: Independent C2SP cosigner and hybrid voting node operating under CoRC structural threshold diversity.</li>
+          <li><strong>Public Graph Verifier</strong>: Offline auditor verifying public commitments, Merkle roots, and dependency warnings with zero private bundle access.</li>
+        </ul>
+      </section>
+    </section>
+
+    <section anchor="sec-transport" numbered="true">
+      <name>Federated Transport and Pre-Authentication Framing</name>
+      <t>
+        All peer-to-peer wire traffic MUST traverse Mutual TLS (mTLS) 1.3
+        <xref target="RFC8446"/> with mutually authenticated client and server
+        X.509 certificates. Implementations MUST reject TLS 1.2 and earlier
+        versions and MUST explicitly disable TLS 1.3 early data (0-RTT), enforcing
+        <tt>max_early_data_size = 0</tt>.
+      </t>
+      <t>
+        Each endpoint MUST maintain a static allowlist pinning every permitted
+        peer's exact TLS SubjectPublicKeyInfo (SPKI) SHA-256 digest and raw
+        decoded public keys (<xref target="sec-crypto"/>). If the negotiated
+        peer SPKI SHA-256 digest does not match the allowlisted entry for the
+        claimed <tt>sender_node_id</tt>, the connection or message MUST fail closed
+        prior to application dispatch.
+      </t>
+
+      <section anchor="sec-cbor-bounds" numbered="true">
+        <name>Length-Prefixed Framing and RFC 8949 Deterministic CBOR Bounds</name>
+        <t>
+          Each wire frame consists of a 4-byte unsigned big-endian payload length
+          followed immediately by the encoded CBOR payload. Prior to invoking ANY
+          Ed25519 or ML-DSA-65 signature verification routine
+          (<tt>crypto_verifications == 0</tt>), receivers MUST validate:
+        </t>
+        <ol>
+          <li><tt>MAX_FRAME_BYTES</tt> &lt;= 65,536 bytes per frame.</li>
+          <li><tt>MAX_CBOR_DEPTH</tt> &lt;= 16 nested container levels.</li>
+          <li><tt>MAX_MAP_ENTRIES</tt> &lt;= 64 entries per CBOR map.</li>
+          <li><tt>MAX_ARRAY_ITEMS</tt> &lt;= 64 items per CBOR array (256 for signed edge batches).</li>
+          <li>Strict RFC 8949 Section 4.2 deterministic CBOR <xref target="RFC8949"/>: definite lengths only, canonical integer widths, bytewise lexicographically sorted unique map keys (duplicate keys rejected), valid UTF-8 text strings, and zero trailing bytes.</li>
+          <li>Local monotonic clock deadlines (<tt>CLOCK_MONOTONIC</tt>) applied to pre-auth reads, preventing wall-clock drift tampering.</li>
+        </ol>
+        <t>
+          Violations of framing, CBOR canonicality, protocol version bounds, or
+          SPKI pinning MUST produce a minimal 7-key pre-auth <tt>WireReject</tt>
+          envelope with <tt>authority_granted = false</tt> and <tt>pre_auth = true</tt>
+          while incrementing zero cryptographic verification counters.
+        </t>
+      </section>
+    </section>
+
+    <section anchor="sec-crypto" numbered="true">
+      <name>Dual-Profile Cryptographic Authentication</name>
+      <t>
+        Wire Profile v1 mandates conjunctive verification over two algorithms:
+        Ed25519 (COSE algorithm <tt>-19</tt>) and pure ML-DSA-65 (<xref target="FIPS204"/>,
+        COSE algorithm <tt>-49</tt>). Failure of either signature MUST reject the
+        entire envelope. Alternative algorithms MUST NOT be negotiated.
+      </t>
+      <ul>
+        <li>
+          <strong>AILEE COSE Sign1 Pair</strong>: Used for wire envelopes, opt-in
+          decisions, RFC 9942 receipts, witness votes, public vertices, and window
+          batches. Uses COSE <xref target="RFC9052"/> Tag 18 arrays with RFC 9679
+          <xref target="RFC9679"/> COSE Key thumbprints binding both keys via
+          <tt>ailee-pair-id</tt>. Pure ML-DSA-65 MUST use empty FIPS 204 context
+          (<tt>ctx = ""</tt>).
+        </li>
+        <li>
+          <strong>VCP Hybrid Signature Bundle</strong>: Used for execution receipts
+          and VCP-signed manifests. Pure ML-DSA-65 MUST use explicit FIPS 204
+          domain context <tt>ctx = "ambient-vcp-v4-hybrid-auth"</tt> over a
+          length-prefixed domain-separated preimage prefixed by
+          <tt>"AMBIENT-VCP-V4-SIG-ENVELOPE-V1"</tt>.
+        </li>
+        <li>
+          <strong>HashML-DSA Rejection</strong>: Pre-hashed HashML-DSA signatures
+          MUST fail verification.
+        </li>
+        <li>
+          <strong>Raw Key Pairwise Distinctness</strong>: Allowlists and registries
+          MUST compare decoded raw public key byte strings (32-byte Ed25519 and
+          1,952-byte ML-DSA-65) across all distinct role and operator identifiers
+          to prevent key-alias role collisions.
+        </li>
+      </ul>
+    </section>
+
+    <section anchor="sec-idempotency" numbered="true">
+      <name>Persist-Before-Act Durable Idempotency State Machine</name>
+      <t>
+        Conformance under Wire Profile v1 qualifies <em>single-executor-scoped
+        durable at-most-once execution with authenticated verbatim receipt
+        retrieval</em>. Implementations MUST NOT claim universal exactly-once
+        execution across uncoordinated executors or side-effecting external systems.
+      </t>
+
+      <section anchor="sec-key-derivation" numbered="true">
+        <name>Deterministic Slot and Idempotency Key Formulas</name>
+        <t>
+          Using canonical RFC 8949 CBOR encoding <tt>cbor(...)</tt> and lowercase
+          hexadecimal SHA-256 digests:
+        </t>
+        <artwork type="ascii-art"><![CDATA[
+canonical_request_digest =
+  SHA-256("ailee-42b-req-v1\0" || cbor(workload_tuple))
+
+slot_key = SHA-256("ailee-42b-slot-v1\0" ||
+  cbor([issuer_id, executor_id, epoch, nonce]))
+
+idempotency_key = SHA-256("ailee-42b-idem-v1\0" ||
+  cbor([issuer_id, executor_id, canonical_request_digest,
+        epoch, nonce]))
+        ]]></artwork>
+      </section>
+
+      <section anchor="sec-slot-lifecycle" numbered="true">
+        <name>Slot Admission, Verbatim Retries, Conflict Leakage Prevention, and Terminal Hold</name>
+        <t>
+          Executors MUST durably persist <tt>min_accepted_epoch</tt> fencing and
+          MUST atomically write an <tt>ADMITTED_PRE_SPAWN</tt> record keyed by
+          <tt>slot_key</tt> before spawning any sandboxed workload:
+        </t>
+        <ol>
+          <li>
+            <strong>Identical Retry</strong>: Same <tt>slot_key</tt> and same
+            <tt>idempotency_key</tt> transitions zero additional spawns and
+            returns either in-progress status or the verbatim persisted terminal
+            receipt bytes.
+          </li>
+          <li>
+            <strong>Conflicting Reuse (<tt>IDEMPOTENCY_CONFLICT</tt>)</strong>:
+            Same <tt>slot_key</tt> with a differing <tt>idempotency_key</tt>
+            MUST be rejected with a strict 14-key <tt>WireReject</tt> object
+            (<tt>authority_granted = false</tt>, <tt>pre_auth = false</tt>)
+            omitting all prior execution receipts or digests.
+          </li>
+          <li>
+            <strong>Terminal State Immutability</strong>: <tt>VERIFIED_SUCCESS</tt>,
+            <tt>VERIFIED_EXECUTION_FAILURE</tt>, and <tt>TERMINAL_HOLD</tt> are
+            permanently immutable; a <tt>TERMINAL_HOLD</tt> slot MUST NEVER transition
+            to success or spawn again. Automatic failover creating competing
+            execution authority across standby nodes is FORBIDDEN.
+          </li>
+        </ol>
+      </section>
+    </section>
+
+    <section anchor="sec-transparency" numbered="true">
+      <name>Five-Axis Verification, Transparency, and Witnessing</name>
+      <t>
+        Admission of completed execution evidence requires strict conjunction across
+        five independent verification axes. Failure of any single axis MUST reject
+        qualification even if transparency inclusion receipts verify cleanly:
+      </t>
+      <ol>
+        <li><tt>grant_valid</tt>: Dual-profile Issuer signature and non-expired monotonic grant bounds.</li>
+        <li><tt>executor_receipt_valid</tt>: Dual-profile VCP receipt bundle over exact grant commitment (<tt>ailee_grant_pair_digest</tt>).</li>
+        <li><tt>single_executor_idempotency_valid</tt>: <tt>spawn_count == 1</tt> under a single fenced executor.</li>
+        <li><tt>shared_context_binding_valid</tt>: Exact equality of <tt>slot_key</tt>, <tt>idempotency_key</tt>, <tt>canonical_request_digest</tt>, and outcome across grant, receipt, and continuity records.</li>
+        <li><tt>transparency_and_witness_valid</tt>: Valid RFC 9942 inclusion receipt, RFC 9162 log consistency, restricted C2SP witnessing, and complete continuity chain walk.</li>
+      </ol>
+      <t>
+        Transparency verification follows the SCITT architecture
+        <xref target="RFC9943"/> and CBOR/COSE transparency conventions
+        <xref target="RFC9964"/>, restricting SCRAPI
+        <xref target="I-D.ietf-scitt-scrapi"/> (<tt>POST /entries</tt>,
+        <tt>GET /entries/&lt;sha256&gt;</tt>), RFC 9942 <xref target="RFC9942"/>
+        detached inclusion receipts (header <tt>394</tt> on received copies leaving
+        bare <tt>COSE_Sign1</tt> leaf bytes unchanged, header <tt>396</tt> proofs
+        over <xref target="RFC9162"/> Merkle trees), restricted C2SP
+        <xref target="C2SP-TLOG-WITNESS"/> <tt>tlog-witness v1.1.0</tt> /
+        <tt>Ed25519 cosignature v1.0.1</tt> strictly limited to 3-line checkpoint bodies
+        (rejecting validly signed 4-line extension checkpoints and equivocating same-size
+        conflicting roots), continuity chain-walk verification against
+        <tt>(head_digest, expected_count)</tt> (emitting <tt>INCOMPLETE_HISTORY_HOLD</tt>
+        on omitted <tt>TERMINAL_HOLD</tt> records, informed by
+        <xref target="I-D.nikolaichuk-scitt-continuity-receipts"/>), and structural
+        blast-radius quorum checks (<tt>HOLD_STRUCTURAL_THRESHOLD</tt> and
+        <tt>HOLD_INSUFFICIENT_DISTINCT_VOTES</tt> ignoring late votes).
+      </t>
+    </section>
+
+    <section anchor="sec-public-graph" numbered="true">
+      <name>Opt-In Salted Public Evidence Graphs and Warning-Only Manifests</name>
+      <t>
+        By default, execution history remains <tt>PRIVATE_UNPUBLISHED</tt>. Events
+        export to the public graph ONLY upon a verified Issuer-signed opt-in decision
+        (<tt>publish_opt_in = true</tt>, scope <tt>"ailee-42e-public-graph-v1"</tt>).
+      </t>
+      <t>
+        For each committed private tuple field <tt>value</tt>, the publisher draws a
+        fresh 32-byte CSPRNG salt and computes:
+      </t>
+      <artwork type="ascii-art"><![CDATA[
+commit_<field> = SHA-256("ailee-42e-commit-v1\0" ||
+  utf8(field) || salt_32b || cbor(value))
+
+public_event_id = SHA-256("ailee-42e-vertex-v1\0" ||
+  vertex_salt_32b ||
+  cbor([commit_grant_ref, commit_workload_spec, commit_io_pair]))
+      ]]></artwork>
+      <t>
+        Exported vertices strip sub-window wall-clock timestamps into coarse window
+        identifiers and aggregate into <tt>PublicWindowBatch</tt> records whose
+        <tt>vertex_ids</tt> MUST be sorted strictly lexicographically by raw 32-byte
+        digest to eliminate intra-window arrival ordering leaks. Selective and full
+        authorized openings recompute commitments against the revealed salts without
+        affecting public-only graph validity (<tt>private_workload_verified = false</tt>
+        in public-only verification).
+      </t>
+      <t>
+        Operators MAY publish signed <tt>DependencyManifest</tt> documents declaring
+        provider, ASN, region, PKI CA, trust root, and runtime lineage. Cross-operator
+        analysis emits structured overlap warnings (e.g., <tt>SHARED_DECLARED_ASN</tt>,
+        <tt>SHARED_DECLARED_PROVIDER</tt>, <tt>OBSERVED_CORRELATED_TIMEOUT_OVERLAP</tt>),
+        but <tt>independence_proven</tt> MUST ALWAYS be <tt>false</tt>.
+      </t>
+    </section>
+
+    <section anchor="sec-security" numbered="true">
+      <name>Security, Privacy, and Epistemic Considerations</name>
+      <t>
+        Conformant implementations and public verifiers MUST uphold six normative
+        security and epistemic invariants:
+      </t>
+      <ol>
+        <li><strong>Lost connection != new authority</strong>: Transport drops delay outcome observation only and MUST NEVER authorize re-execution of a committed slot.</li>
+        <li><strong>Single-executor-scoped at-most-once only</strong>: No universal exactly-once claim is made across independent coordinators or uncoordinated external side effects.</li>
+        <li><strong>Inclusion != authorization != completeness</strong>: RFC 9942 inclusion under a signed root proves inclusion only; authorization and completeness require all five axes and continuity chain-walk verification.</li>
+        <li><strong>Commitments != zero-knowledge proofs</strong>: Salted SHA-256 commitments conceal private workloads in public bundles (<tt>private_workload_verified = false</tt>), requiring explicit authorized openings to verify private execution data.</li>
+        <li><strong>Warnings != independence proofs</strong>: Signed dependency manifests are self-declared and incomplete; absence of overlap warnings NEVER proves independence (<tt>independence_proven = false</tt> always).</li>
+        <li><strong>Default-closed opt-in &amp; no automatic failover</strong>: Unopted runs stay <tt>PRIVATE_UNPUBLISHED</tt>; uncertain runs stay <tt>TERMINAL_HOLD</tt>.</li>
+      </ol>
+    </section>
+
+    <section anchor="sec-iana" numbered="true">
+      <name>IANA Considerations</name>
+      <t>
+        This document has no IANA actions. All CBOR tags, COSE algorithm numbers,
+        and SCITT header parameters (<tt>394</tt>, <tt>395</tt>, <tt>396</tt>) reuse
+        existing assignments in <xref target="RFC8949"/>, <xref target="RFC9052"/>,
+        and <xref target="RFC9942"/>.
+      </t>
+    </section>
+  </middle>
+
+  <back>
+    <references>
+      <name>References</name>
+      <references>
+        <name>Normative References</name>
+        <reference anchor="RFC2119" target="https://www.rfc-editor.org/info/rfc2119">
+          <front>
+            <title>Key words for use in RFCs to Indicate Requirement Levels</title>
+            <author fullname="S. Bradner" initials="S." surname="Bradner"/>
+            <date month="March" year="1997"/>
+          </front>
+          <seriesInfo name="BCP" value="14"/>
+          <seriesInfo name="RFC" value="2119"/>
+        </reference>
+        <reference anchor="RFC8174" target="https://www.rfc-editor.org/info/rfc8174">
+          <front>
+            <title>Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words</title>
+            <author fullname="B. Leiba" initials="B." surname="Leiba"/>
+            <date month="May" year="2017"/>
+          </front>
+          <seriesInfo name="BCP" value="14"/>
+          <seriesInfo name="RFC" value="8174"/>
+        </reference>
+        <reference anchor="RFC8446" target="https://www.rfc-editor.org/info/rfc8446">
+          <front>
+            <title>The Transport Layer Security (TLS) Protocol Version 1.3</title>
+            <author fullname="E. Rescorla" initials="E." surname="Rescorla"/>
+            <date month="August" year="2018"/>
+          </front>
+          <seriesInfo name="RFC" value="8446"/>
+        </reference>
+        <reference anchor="RFC8949" target="https://www.rfc-editor.org/info/rfc8949">
+          <front>
+            <title>Concise Binary Object Representation (CBOR)</title>
+            <author fullname="C. Bormann" initials="C." surname="Bormann"/>
+            <author fullname="P. Hoffman" initials="P." surname="Hoffman"/>
+            <date month="December" year="2020"/>
+          </front>
+          <seriesInfo name="STD" value="94"/>
+          <seriesInfo name="RFC" value="8949"/>
+        </reference>
+        <reference anchor="RFC9052" target="https://www.rfc-editor.org/info/rfc9052">
+          <front>
+            <title>CBOR Object Signing and Encryption (COSE): Structures and Process</title>
+            <author fullname="J. Schaad" initials="J." surname="Schaad"/>
+            <date month="August" year="2022"/>
+          </front>
+          <seriesInfo name="STD" value="96"/>
+          <seriesInfo name="RFC" value="9052"/>
+        </reference>
+        <reference anchor="RFC9162" target="https://www.rfc-editor.org/info/rfc9162">
+          <front>
+            <title>Certificate Transparency Version 2.0</title>
+            <author fullname="B. Laurie" initials="B." surname="Laurie"/>
+            <author fullname="E. Messeri" initials="E." surname="Messeri"/>
+            <author fullname="R. Stradling" initials="R." surname="Stradling"/>
+            <date month="December" year="2021"/>
+          </front>
+          <seriesInfo name="RFC" value="9162"/>
+        </reference>
+        <reference anchor="RFC9679" target="https://www.rfc-editor.org/info/rfc9679">
+          <front>
+            <title>CBOR Object Signing and Encryption (COSE) Key Thumbprint</title>
+            <author fullname="K. Isobe" initials="K." surname="Isobe"/>
+            <author fullname="H. Tschofenig" initials="H." surname="Tschofenig"/>
+            <author fullname="O. Steele" initials="O." surname="Steele"/>
+            <date month="December" year="2024"/>
+          </front>
+          <seriesInfo name="RFC" value="9679"/>
+        </reference>
+        <reference anchor="RFC9942" target="https://www.rfc-editor.org/info/rfc9942">
+          <front>
+            <title>SCITT Signed Statement and Receipt Profile</title>
+            <author>
+              <organization>IETF SCITT Working Group</organization>
+            </author>
+            <date year="2026"/>
+          </front>
+          <seriesInfo name="RFC" value="9942"/>
+        </reference>
+        <reference anchor="FIPS204" target="https://csrc.nist.gov/pubs/fips/204/final">
+          <front>
+            <title>Module-Lattice-Based Digital Signature Standard (ML-DSA)</title>
+            <author>
+              <organization>National Institute of Standards and Technology</organization>
+            </author>
+            <date month="August" year="2024"/>
+          </front>
+          <seriesInfo name="FIPS PUB" value="204"/>
+        </reference>
+        <reference anchor="I-D.ietf-scitt-scrapi" target="https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/">
+          <front>
+            <title>SCITT Reference APIs (draft-ietf-scitt-scrapi-11)</title>
+            <author>
+              <organization>IETF SCITT Working Group</organization>
+            </author>
+            <date year="2025"/>
+          </front>
+          <seriesInfo name="Internet-Draft" value="draft-ietf-scitt-scrapi-11"/>
+        </reference>
+        <reference anchor="C2SP-TLOG-WITNESS" target="https://c2sp.org/tlog-witness">
+          <front>
+            <title>C2SP tlog-witness v1.1.0 and Ed25519 cosignature v1.0.1</title>
+            <author>
+              <organization>C2SP</organization>
+            </author>
+            <date year="2024"/>
+          </front>
+        </reference>
+      </references>
+      <references>
+        <name>Informative References</name>
+        <reference anchor="RFC9943" target="https://www.rfc-editor.org/info/rfc9943">
+          <front>
+            <title>SCITT Architecture</title>
+            <author>
+              <organization>IETF SCITT Working Group</organization>
+            </author>
+            <date year="2026"/>
+          </front>
+          <seriesInfo name="RFC" value="9943"/>
+        </reference>
+        <reference anchor="RFC9964" target="https://www.rfc-editor.org/info/rfc9964">
+          <front>
+            <title>CBOR and COSE Transparency Extensions</title>
+            <author>
+              <organization>IETF Working Group</organization>
+            </author>
+            <date year="2026"/>
+          </front>
+          <seriesInfo name="RFC" value="9964"/>
+        </reference>
+        <reference anchor="I-D.nikolaichuk-scitt-continuity-receipts" target="https://datatracker.ietf.org/doc/draft-nikolaichuk-scitt-continuity-receipts/01/">
+          <front>
+            <title>SCITT Continuity Receipts (draft-nikolaichuk-scitt-continuity-receipts-01)</title>
+            <author fullname="A. Nikolaichuk" initials="A." surname="Nikolaichuk"/>
+            <date year="2025"/>
+          </front>
+          <seriesInfo name="Internet-Draft" value="draft-nikolaichuk-scitt-continuity-receipts-01"/>
+        </reference>
+      </references>
+    </references>
+  </back>
+</rfc>

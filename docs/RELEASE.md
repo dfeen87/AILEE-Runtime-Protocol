@@ -1,6 +1,19 @@
 # Release Process (Draft)
 
-## Release candidate: 43.0.0
+## Release candidate: 44.0.0
+
+The v44 candidate opens the frozen `spec/v1` ecosystem via OIDC Trusted
+Publishing (`ailee-interop==1.0.0` and `ailee-verify==1.0.0`, both pinned to
+`1.0.0`), static GitHub Pages portal and fail-closed dual-verified heartbeat
+(`portal/`), open external operator registry (`operators/`), independent Rust
+verifier (`sdk/ailee-verify/`), RFCXML v3 IETF Individual Internet-Draft
+(`docs/ietf-draft/`), and 12-point hardening audit (`docs/HARDENING_AUDIT_44.md`).
+Require C++/Python builds, all prior Phase 41F/42A–42F/43 gates, Phase 44 dual
+Python/Rust conformance + Docker + `xml2rfc` CI checks, and authoritative
+`44.0.0` metadata regression checks on the exact versioned head. Merge, tag,
+package publish, and live deployment remain separate author-controlled actions.
+
+## Historical release candidate: 43.0.0
 
 The v43 candidate publishes the Phase 43 External Adoption Kit (`spec/v1/`,
 `sdk/ailee-interop/` pinned at `1.0.0`, `conformance/v1/`, `docs/operator-guide/`),
