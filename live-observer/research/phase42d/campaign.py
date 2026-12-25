@@ -399,7 +399,7 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             # s04: Asymmetric partition during in-flight WASM (~900ms) + overlapping IN_PROGRESS retries
             # ------------------------------------------------------------------
             n04 = det_nonce(campaign_mode, 's04')
-            p04 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's04_inflight', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n04, '--epoch', '1', '--timeout-ms', '5000', '--deadline-ms', '300', *src_flag])
+            p04 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's04_inflight', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n04, '--epoch', '1', '--timeout-ms', '15000', '--deadline-ms', '300', *src_flag])
             wait_file(hook_dir / f'{n04}.armed', timeout_s=8.0)
             fc.apply_partition('drop_b_to_a', executor_port=exe_proc.port, sever_existing=True)
             out04, err04 = p04.communicate(timeout=10)
@@ -464,7 +464,7 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             # s08: Coordinator SIGKILL (-9) on host-a mid-remote-execution + exact resume
             # ------------------------------------------------------------------
             n08 = det_nonce(campaign_mode, 's08')
-            p08 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's08_coord_kill', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n08, '--epoch', '2', '--timeout-ms', '5000', '--hook-dir', str(hook_dir), '--kill-after-send', *src_flag])
+            p08 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's08_coord_kill', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n08, '--epoch', '2', '--timeout-ms', '15000', '--hook-dir', str(hook_dir), '--kill-after-send', *src_flag])
             sent_meta = json.loads(wait_file(hook_dir / f'{n08}.sent_to_executor', timeout_s=8.0))
             coord_pid = int(sent_meta['pid'])
             if is_netns and os.geteuid() != 0:

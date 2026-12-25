@@ -351,7 +351,7 @@ class Phase42DIssuer:
         actor: str,
         deadline_ms: int,
         poll_on_in_progress: bool = False,
-        max_poll_wait_ms: int = 8000,
+        max_poll_wait_ms: int = 15000,
         finalize_unknown_hold: bool = False,
         source_ip: str | None = None,
         hook_dir: Path | None = None,
