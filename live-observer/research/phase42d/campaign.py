@@ -396,10 +396,10 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             scenarios['s03_forward_blackhole'] = {'passed': True, 'slot_key': r03['slot_key'], 'attempts': r03['attempts']}
 
             # ------------------------------------------------------------------
-            # s04: Asymmetric partition during in-flight WASM (~900ms) + overlapping IN_PROGRESS retries
+            # s04: Asymmetric partition during in-flight WASM + overlapping IN_PROGRESS retries
             # ------------------------------------------------------------------
             n04 = det_nonce(campaign_mode, 's04')
-            p04 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's04_inflight', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n04, '--epoch', '1', '--timeout-ms', '30000', '--deadline-ms', '300', *src_flag])
+            p04 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's04_inflight', '--wasm', 'slow_add', '--input-hex', slow_in, '--nonce', n04, '--epoch', '1', '--timeout-ms', '30000', '--deadline-ms', '300', *src_flag])
             wait_file(hook_dir / f'{n04}.armed', timeout_s=30.0)
             fc.apply_partition('drop_b_to_a', executor_port=exe_proc.port, sever_existing=True)
             out04, err04 = p04.communicate(timeout=10)
@@ -408,7 +408,7 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             assert r04_try1['state'] == 'DISPATCH_PENDING_OUTCOME'
             fc.heal(sever_existing=True)
             r04_inp = run_issuer(['retry-slot', '--slot-key', r04_try1['slot_key'], '--host', eh, '--port', str(ep), '--deadline-ms', '3000', *src_flag])
-            # Either IN_PROGRESS (expected while slow_add_900 executes) or fast completion on very fast CPUs
+            # Either IN_PROGRESS (expected while slow_add executes) or fast completion on very fast CPUs
             if r04_inp['state'] == 'IN_PROGRESS':
                 assert r04_inp['spawn_count'] == 1
             r04 = r04_inp
@@ -467,7 +467,7 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             # s08: Coordinator SIGKILL (-9) on host-a mid-remote-execution + exact resume
             # ------------------------------------------------------------------
             n08 = det_nonce(campaign_mode, 's08')
-            p08 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's08_coord_kill', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n08, '--epoch', '2', '--timeout-ms', '30000', '--hook-dir', str(hook_dir), '--kill-after-send', *src_flag])
+            p08 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's08_coord_kill', '--wasm', 'slow_add', '--input-hex', slow_in, '--nonce', n08, '--epoch', '2', '--timeout-ms', '30000', '--hook-dir', str(hook_dir), '--kill-after-send', *src_flag])
             sent_meta = json.loads(wait_file(hook_dir / f'{n08}.sent_to_executor', timeout_s=30.0))
             coord_pid = int(sent_meta['pid'])
             if is_netns and os.geteuid() != 0:
@@ -475,10 +475,13 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             else:
                 os.kill(coord_pid, signal.SIGKILL)
             p08.wait(timeout=5)
-            # Wait briefly so host-b finishes executing slow_add_900 before resume polls
+            # Resume the exact request and keep polling if the workload is still executing.
             time.sleep(1.1)
             res_list = run_issuer(['resume', '--host', eh, '--port', str(ep), '--deadline-ms', '5000', *src_flag])['resumed']
             r08 = next(x for x in res_list if x['slot_key'] == sent_meta['slot_key'])
+            r08_poll_deadline = time.monotonic() + 90.0
+            while r08['state'] in ('IN_PROGRESS', 'DISPATCH_PENDING_OUTCOME') and time.monotonic() < r08_poll_deadline:
+                r08 = run_issuer(['retry-slot', '--slot-key', sent_meta['slot_key'], '--host', eh, '--port', str(ep), '--poll-in-progress', '--deadline-ms', '5000', *src_flag])
             assert r08['state'] == 'VERIFIED_SUCCESS' and r08['nonce'] == n08 and r08['promoted'] is True
             run_issuer(['append-bare', '--slot-key', r08['slot_key']])
             run_issuer(['ts-register', '--ts-host', ts_host, '--ts-port', str(ts_port)])

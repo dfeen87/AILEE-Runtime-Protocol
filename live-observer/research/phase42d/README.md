@@ -30,7 +30,7 @@ See [MULTI_HOST_LAB.md](file:///Users/donfeeney/.gemini/antigravity/scratch/AILE
 1. **s01 Clean cross-host baseline**: mTLS 1.3 (`0-RTT` disabled) -> native WasmEdge (`spawn_count == 1`) -> TS + 7 witnesses -> `QUALIFIED_TRANSPARENT_EVIDENCE`.
 2. **s02 Silent lost ACK (`host-b -> host-a` drop after commit)**: Retry exact persisted frame retrieves byte-identical original signed receipt (`spawn_count == 1`).
 3. **s03 Forward blackhole (`host-a -> host-b` drop before admission)**: Hit monotonic deadline -> heal -> retry exact grant executes once (`spawn_count == 1`).
-4. **s04 In-flight `slow_add_900` partition + retries**: Overlapping retry while executing receives signed `DispatchStatus(IN_PROGRESS, spawn_count=1)` -> zero duplicate execution.
+4. **s04 In-flight `slow_add` partition + retries**: Overlapping retry while executing receives signed `DispatchStatus(IN_PROGRESS, spawn_count=1)` -> zero duplicate execution.
 5. **s05 Unhealed partition stays `HOLD`**: Sealed `DISPATCH_UNKNOWN_HOLD`, `promoted == false`, zero automatic failover.
 6. **s06 Standby failover negative control**: Standby targets unresolved slot & fresh grant -> both rejected fail-closed (`AUTHORITY_FENCED`).
 7. **s07 Governed epoch advance (`1 -> 2`) & `STALE_EPOCH`**: Durable `min_accepted_epoch = 2`; epoch-1 replay rejected (`STALE_EPOCH`); fresh epoch-2 succeeds and witnesses.
