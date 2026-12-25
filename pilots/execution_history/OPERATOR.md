@@ -11,7 +11,7 @@ authority, independent control of the keys, historical execution or time.
 Start at the repository root on Unix with Python 3.10+, the dependencies of
 the local Python SDK (including cryptography with raw Ed25519 serialization),
 Node 20, 22, 24 or 26, and Rust 1.93.1 with the locked crates cached.
-The shell example simulates separate roles in one private scratch directory
+Use a fresh shell for the examples. They simulate separate roles in a private scratch directory
 outside the checkout. Keep secrets out of git. Provisioning generates three
 independent random Ed25519 keys in exclusive 0600 files under a new 0700
 directory. The root signs the closed policy once. Store that key offline.
@@ -24,28 +24,28 @@ umask 077
 export PYTHONPATH="$PWD/sdk/ailee-interop"
 cargo +1.93.1 build --offline --locked --manifest-path sdk/ailee-verify/Cargo.toml
 verify="$PWD/sdk/ailee-verify/target/debug/ailee-verify"
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/ailee-history.XXXXXXXX")
 keys="$work/operator"
 pilot_history_id=0123456789abcdef0123456789abcdef
-op() { python3 -B -m pilots.execution_history.operator "$@"; }
-read_field() { python3 -B -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
-op provision --directory "$keys" --history-id "$pilot_history_id" > "$work/provision.json"
-pin=$(read_field trust_sha256 < "$work/provision.json")
+pilot_operator() { python3 -B -m pilots.execution_history.operator "$@"; }
+pilot_read_field() { python3 -B -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+pilot_operator provision --directory "$keys" --history-id "$pilot_history_id" > "$work/provision.json"
+pin=$(pilot_read_field trust_sha256 < "$work/provision.json")
 trust="$keys/trust.cbor"
-op init --trust "$trust" --trust-sha256 "$pin" \
+pilot_operator init --trust "$trust" --trust-sha256 "$pin" \
   --executor-key "$keys/executor.key" --state "$work/operator.db"
-append_call() {
-  op issue --trust "$trust" --trust-sha256 "$pin" --issuer-key "$keys/issuer.key" \
+pilot_append_call() {
+  pilot_operator issue --trust "$trust" --trust-sha256 "$pin" --issuer-key "$keys/issuer.key" \
     --nonce "$1" --input-hex "$2" --out "$work/$3.grant"
-  op run --trust "$trust" --trust-sha256 "$pin" --executor-key "$keys/executor.key" \
+  pilot_operator run --trust "$trust" --trust-sha256 "$pin" --executor-key "$keys/executor.key" \
     --state "$work/operator.db" --grant "$work/$3.grant" --out "$work/$3.cbor"
 }
-append_call 11111111111111111111111111111111 1100000019000000 one
-check_prefix() {
+pilot_append_call 11111111111111111111111111111111 1100000019000000 one
+pilot_check_prefix() {
   env -i PATH='' "$verify" verify-operator-history --history-id "$pilot_history_id" \
     --trust "$trust" --trust-sha256 "$pin" "$@"
 }
-check_prefix --bundle "$work/one.cbor"
+pilot_check_prefix --bundle "$work/one.cbor"
 ```
 
 In a separate verifier installation, obtain the history ID and lowercase
@@ -91,16 +91,16 @@ Choose which head to retain after checking the report. A new checkpoint
 never overwrites an existing path.
 
 ```sh
-check_prefix --bundle "$work/one.cbor" --checkpoint-out "$work/prior.cbor" > "$work/first.json"
-prior_pin=$(read_field checkpoint_digest < "$work/first.json")
-first_event=$(read_field head < "$work/first.json")
-append_call 22222222222222222222222222222222 ffffffff01000000 two
-check_extension() {
-  check_prefix --bundle "$work/two.cbor" --previous "$work/prior.cbor" \
+pilot_check_prefix --bundle "$work/one.cbor" --checkpoint-out "$work/prior.cbor" > "$work/first.json"
+prior_pin=$(pilot_read_field checkpoint_digest < "$work/first.json")
+first_event=$(pilot_read_field head < "$work/first.json")
+pilot_append_call 22222222222222222222222222222222 ffffffff01000000 two
+pilot_check_extension() {
+  pilot_check_prefix --bundle "$work/two.cbor" --previous "$work/prior.cbor" \
     --previous-digest "$prior_pin" --event-index 1 --event-digest "$first_event" "$@"
 }
-check_extension --checkpoint-out "$work/next.cbor"
-op status --trust "$trust" --trust-sha256 "$pin" --state "$work/operator.db"
+pilot_check_extension --checkpoint-out "$work/next.cbor"
+pilot_operator status --trust "$trust" --trust-sha256 "$pin" --state "$work/operator.db"
 ```
 
 A checkpoint is deterministic CBOR (maximum 512 bytes) with exactly
@@ -141,15 +141,15 @@ with a separate directory. Preserve the witness public key from its own
 provisioning record. A key carried by the publisher has no authority.
 
 ```sh
-witness_history() {
+pilot_witness_history() {
   python3 -B -m pilots.execution_history.witness "$@" --directory "$work/witness" \
     --trust "$trust" --trust-sha256 "$pin"
 }
-witness_history init > "$work/witness-init.json"
-witness_pin=$(read_field witness_key < "$work/witness-init.json")
-witness_history sign --witness-key "$witness_pin" --bundle "$work/one.cbor" --out "$work/one.sig"
-witness_history sign --witness-key "$witness_pin" --bundle "$work/two.cbor" --out "$work/two.sig"
-check_extension --witness "$work/two.sig" --witness-key "$witness_pin"
+pilot_witness_history init > "$work/witness-init.json"
+witness_pin=$(pilot_read_field witness_key < "$work/witness-init.json")
+pilot_witness_history sign --witness-key "$witness_pin" --bundle "$work/one.cbor" --out "$work/one.sig"
+pilot_witness_history sign --witness-key "$witness_pin" --bundle "$work/two.cbor" --out "$work/two.sig"
+pilot_check_extension --witness "$work/two.sig" --witness-key "$witness_pin"
 ```
 
 The witness authenticates the entire prefix, checks its own retained

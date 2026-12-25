@@ -4,7 +4,8 @@ Phase 0 checkpoint at `65cc4a98af737a5bd1d0c0cc3e92c32fbb268552` (#274).
 This additive, offline qualification path has its own version. Wire Spec v1,
 historical evidence, v45 services, transactions, proof backends and releases
 keep their existing contracts. No network, money, settlement or deployment. The
-[Pilot guide](../pilots/execution_history/README.md) includes the local commands.
+[qualification guide](../pilots/execution_history/README.md) and
+[offline operator guide](../pilots/execution_history/OPERATOR.md) give the commands.
 
 ## Baseline and reproduction
 
@@ -105,3 +106,73 @@ Both SDKs passed 43 frozen vectors and the independent audit rejected all
 17 mutations. The regenerated positive CBOR matched SHA-256
 `af520b9aa768f28903c127604699a9db3e028508c6cf5dd62bc6bd26f01c94dd`.
 The Phase 1 assertion report was byte-identical for that vector.
+
+## Phase 3 checkpoint
+
+The [operator guide](../pilots/execution_history/OPERATOR.md) reproduces
+the local key ceremony, Node calls, offline verification, retained checkpoint
+and optional witness. Phase 3 starts at `9ce6ad2`. The review points are
+`fd1003f` (authority), `b8e44e7` (retained prefix), `90e7aa0` (witness),
+`66fcf86` (conditional Bitcoin evidence) and `e58e757` (compatibility).
+
+### What the verifier establishes
+
+* The caller supplies a history ID and a SHA-256 pin for the local trust
+  file independently of the publisher. Both implementations reconstruct
+  the closed policy. The root signs it, the issuer authorizes each input
+  and the executor signs each reported result. The separate Rust command
+  `verify-operator-history` replays the full prefix. All roles remain
+  offline, synthetic and limited to the same Wasm profile.
+* Define the signed message as ASCII `ailee-history-1/`, the ASCII kind,
+  a zero byte, then deterministic CBOR of the object. A digest is SHA-256
+  of that message. From a 32-byte zero genesis, each receipt commits to
+  the prior event digest and its own one-based position. Each `event`
+  digest covers the grant, receipt and executor signature. A `checkpoint`
+  digest binds version, history ID, policy digest, count and head.
+* Verify every link through the claimed count (at most 16). Check a
+  requested event digest at its exact position and compare the retained
+  checkpoint with the recomputed head at its count. An extension covers
+  the known prefix. A fork after the last remembered event can still
+  escape detection. A verifier that loses its retained digest must
+  reacquire a trusted pin to make continuity claims.
+* A separate witness signs the checkpoint with kind `witness` after
+  validating the assertions and comparison with its own prior. Its
+  journal commits before export. Rust verifies that signature against
+  a separately selected public key. No claim about independence of
+  custody, absence of equivocation across observers, reservation state,
+  or completeness of an unseen suffix follows.
+* Optional offline OP_RETURN evidence is bound to the same checkpoint
+  digest and requires a separately selected last header hash. The existing
+  Bitcoin verifier checks inclusion under that assumption. Even a match
+  could only bound commitment existence by a block in the pinned chain.
+  No historical host, execution timestamp, consensus, freshness or
+  zero-knowledge proof is established.
+
+### Local qualification
+
+On macOS with Rust 1.93.1, Python 3.13.13 and Node 24.3.0, 113 pilot
+tests passed with the debug verifier and again with an isolated offline
+Cargo installation. The operator guide ran end to end with both binaries.
+The installed verifier also ran from temporary directories with an empty
+PATH. A 16-event operator history passed and event 17 was refused.
+Correctly signed forks and a shorter replay failed against retained state.
+A witness rejected rollback after restart and recovered from failed export.
+A correctly witnessed false result still failed independent replay.
+
+After an unavailable Node runtime, the producer reported a local hold
+across restart. Verifying the last exported prefix continued to report
+reservation state as unknown. Synthetic Bitcoin data passed the standalone
+consistency check and failed the pinned mainnet target check. No live tip
+or positive mainnet case was tested.
+
+Both original commands matched Phase 2 exit status, stdout and stderr on
+the three original fixtures, a missing path and a combined policy and
+signature error. All 40 Rust tests passed in each of debug and release.
+The 16 Python SDK tests passed, both SDKs passed all 43 frozen vectors and
+the independent audit rejected 17 mutations. Clippy retained nine warnings
+in unchanged code. No new package dependency, version or wire change.
+
+Phase 4 should qualify portability with versioned public vectors, negative
+cases and resource measurements in a clean offline environment. Preserve
+the separation between publicly reproducible fixtures and fresh local
+operator keys. Neither test mode grants production authority.
