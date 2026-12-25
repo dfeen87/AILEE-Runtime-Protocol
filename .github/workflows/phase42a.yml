@@ -1,0 +1,54 @@
+name: Phase 42A federated node identity and wire contract
+on:
+  pull_request:
+    paths:
+      - 'live-observer/research/phase42a/**'
+      - '.github/workflows/phase42a.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'live-observer/research/phase42a/**'
+      - '.github/workflows/phase42a.yml'
+permissions:
+  contents: read
+jobs:
+  phase42a-qualification:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: dfeen87/Ambient-AI-VCP-System
+          ref: 3a194bb34ab5f3aa2e2a36e6d30b1ff919594047
+          path: vcp-42a
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Build locked Phase 40J PQ binary, native VCP auth, and Python environment
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.93.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.93.1
+          cargo build --locked --manifest-path live-observer/research/phase40j/rust/Cargo.toml --target-dir "$RUNNER_TEMP/ailee-42a-pq"
+          python3 -m venv "$RUNNER_TEMP/ailee-42a-venv"
+          "$RUNNER_TEMP/ailee-42a-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r live-observer/research/phase40j/requirements.txt
+          mkdir -p vcp-42a/crates/trust-governance/examples
+          cp live-observer/research/phase41d/vcp_native_auth.rs vcp-42a/crates/trust-governance/examples/ailee_phase41d_auth.rs
+          (
+            cd vcp-42a
+            cargo build --locked -p trust-governance --example ailee_phase41d_auth --target-dir "$RUNNER_TEMP/ailee-42a-native"
+            git diff --quiet
+            git diff --cached --quiet
+          )
+      - name: Run Phase 42A independent verifier, fixed-fixture replay, and fresh-key campaign
+        working-directory: live-observer/research/phase42a
+        run: |
+          set -euo pipefail
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-42a-pq/debug/ailee-phase40j-pq-lab"
+          export AILEE_41D_AUTH="$RUNNER_TEMP/ailee-42a-native/debug/examples/ailee_phase41d_auth"
+          export PYTHON_BIN="$RUNNER_TEMP/ailee-42a-venv/bin/python"
+          bash reproduce.sh

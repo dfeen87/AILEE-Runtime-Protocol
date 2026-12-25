@@ -45,7 +45,7 @@ int main() {
         
         ailee::NodeStatus status;
         status.running = true;
-        status.version = "41.0.0-web-enabled";
+        status.version = "42.0.0-web-enabled";
         status.uptime_seconds = uptime.count();
         status.total_transactions = 0;  // Simulated
         status.total_blocks = 0;         // Simulated

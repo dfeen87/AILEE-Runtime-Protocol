@@ -1,0 +1,58 @@
+name: Phase 42B distributed dispatch and durable idempotency
+on:
+  pull_request:
+    paths:
+      - 'live-observer/research/phase42b/**'
+      - '.github/workflows/phase42b.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'live-observer/research/phase42b/**'
+      - '.github/workflows/phase42b.yml'
+permissions:
+  contents: read
+jobs:
+  phase42b-qualification:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: dfeen87/Ambient-AI-VCP-System
+          ref: 3a194bb34ab5f3aa2e2a36e6d30b1ff919594047
+          path: vcp-42b
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Prepare verified WasmEdge 0.13.5 and locked 41D/40J toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.93.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.93.1
+          sdk="$RUNNER_TEMP/ailee-wasmedge"
+          archive="$RUNNER_TEMP/WasmEdge-0.13.5-ubuntu20.04_x86_64.tar.gz"
+          curl -fsSL https://github.com/WasmEdge/WasmEdge/releases/download/0.13.5/WasmEdge-0.13.5-ubuntu20.04_x86_64.tar.gz -o "$archive"
+          echo "0a27084e3a8d19e4075229dc6a7a389d8b1df83ac18a4156e3e45872126d350d  $archive" | sha256sum -c -
+          mkdir -p "$sdk"
+          tar -xzf "$archive" --strip-components=1 -C "$sdk"
+          export WASMEDGE_DIR="$sdk" WASMEDGE_INCLUDE_DIR="$sdk/include" WASMEDGE_LIB_DIR="$sdk/lib" LD_LIBRARY_PATH="$sdk/lib"
+          "$sdk/bin/wasmedge" --version
+          cargo build --locked --manifest-path live-observer/research/phase40j/rust/Cargo.toml --target-dir "$RUNNER_TEMP/ailee-42b-pq"
+          python3 -m venv "$RUNNER_TEMP/ailee-42b-venv"
+          "$RUNNER_TEMP/ailee-42b-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r live-observer/research/phase40j/requirements.txt
+          bash live-observer/research/phase41d/build_native.sh "$GITHUB_WORKSPACE/vcp-42b" "$RUNNER_TEMP/ailee-42b-native"
+      - name: Run Phase 42B offline auditor, fixed-fixture replay, and fresh-key campaign
+        working-directory: live-observer/research/phase42b
+        run: |
+          set -euo pipefail
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-42b-pq/debug/ailee-phase40j-pq-lab"
+          export AILEE_41D_WORKER="$RUNNER_TEMP/ailee-42b-native/debug/examples/ailee_phase41d_worker"
+          export AILEE_41D_AUTH="$RUNNER_TEMP/ailee-42b-native/debug/examples/ailee_phase41d_auth"
+          export AILEE_41D_WASMEDGE_LIB="$RUNNER_TEMP/ailee-wasmedge/lib"
+          export AILEE_VCP_UPSTREAM_DIR="$GITHUB_WORKSPACE/vcp-42b"
+          export PYTHON_BIN="$RUNNER_TEMP/ailee-42b-venv/bin/python"
+          bash reproduce.sh

@@ -25,7 +25,7 @@ RuntimeState RuntimeProtocol::evaluate_and_record(const posture::PostureEvaluati
                                                   const std::string& operator_id,
                                                   const std::string& operator_sig) {
     RuntimeState state;
-    state.version = "41.0.0";
+    state.version = "42.0.0";
     state.active_epoch_id = active_epoch_id_;
 
     // 1. Posture Evaluation
@@ -100,7 +100,7 @@ RuntimeState RuntimeProtocol::authorize_and_record(
     const std::string& transition_context
 ) {
     RuntimeState state;
-    state.version = "41.0.0";
+    state.version = "42.0.0";
     state.active_epoch_id = active_epoch_id_;
 
     // 1. Authoritative Posture & Interpretation from telemetry
