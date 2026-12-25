@@ -1,6 +1,7 @@
 //! Public qualification and separately pinned offline operator profiles.
 //! Authenticate the whole prefix before any Wasm is interpreted.
 
+mod anchor;
 mod checkpoint;
 pub use checkpoint::HistoryChecks;
 mod operator;
@@ -283,15 +284,19 @@ pub fn verify_operator_history(
     Ok(report)
 }
 
-fn read_cbor(path: &Path, limit: usize) -> Result<Cbor> {
-    let raw = crate::files::read_bounded(path, limit as u64, false).map_err(|e| {
+fn read_evidence(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    crate::files::read_bounded(path, limit as u64, false).map_err(|e| {
         let code = if e.kind() == std::io::ErrorKind::NotFound {
             MISSING
         } else {
             "ERR_HISTORY_READ"
         };
         VerifyError::new(code, format!("cannot read evidence file: {e}"))
-    })?;
+    })
+}
+
+fn read_cbor(path: &Path, limit: usize) -> Result<Cbor> {
+    let raw = read_evidence(path, limit)?;
     let bundle = decode_cbor_with_bounds(&raw, false, limit, MAX_EVENTS, 16)?;
     need(encode_cbor(&bundle)? == raw, INVALID, "noncanonical bundle")?;
     Ok(bundle)

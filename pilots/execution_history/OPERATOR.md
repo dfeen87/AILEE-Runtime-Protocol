@@ -173,3 +173,38 @@ presented if the verifier has no newer pin. Key separation alone cannot
 establish administrative independence, global non-equivocation or
 freshness. Restoring an older valid snapshot and its keys can undo local
 memory. Retain checkpoint digests beyond the operator and witness stores.
+
+## Optional conditional Bitcoin evidence
+
+The default is `bitcoin_evidence = missing`. An operator may require
+an external offline Bitcoin JSON file with `--bitcoin-bundle` and the
+last block hash in lowercase display order via `--trusted-mainnet-tip`.
+Obtain the hash independently from a trusted validating node. Never take
+a tip from the evidence publisher. `--minimum-confirmations` sets a
+local floor (default 1). The higher of the local and file minima applies.
+If a required input is unavailable, treat the check as unavailable.
+Omitting requested evidence to get a positive verdict defeats the check.
+
+The file is a strict subset of the existing Bitcoin verifier format with
+exactly seven required fields. The object is limited to 256 KiB.
+
+| Field | Expected value |
+| --- | --- |
+| `commitment_hex` | Lowercase domain-separated digest of the exact current checkpoint |
+| `anchor_tx_hex` | At most 65,536 transaction bytes with canonical OP_RETURN PUSH32 |
+| `tx_index`, `merkle_branch_hex` | Zero-based transaction index and at most 32 sibling hashes in internal byte order |
+| `headers_hex`, `anchor_header_index` | 1–256 linked 80-byte headers and the zero-based inclusion header position |
+| `required_confirmations` | Positive integer, including the inclusion block |
+
+The existing trusted-tip verifier checks txid-bound commitment, Merkle
+inclusion, headers, proof of work, confirmations and the supplied tip.
+Invalid evidence fails the entire command before checkpoint export.
+A conditional match would bound checkpoint existence by the inclusion
+block in the pinned chain. It would establish neither consensus nor
+freshness. Execution time remains unknown and `time_evidence` stays
+`missing`. No node lookup or broadcast is performed.
+
+The isolated test uses a dummy zero-value transaction and two synthetic
+low-difficulty headers. The evidence-only command validates their internal
+consistency. The operator command rejects them even with a matching hash.
+This test exercises no live chain and provides no positive mainnet result.

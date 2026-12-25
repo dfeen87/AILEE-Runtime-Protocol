@@ -36,6 +36,15 @@ pub struct HistoryChecks {
     /// Separately obtained witness Ed25519 public key in lowercase hex.
     #[arg(long)]
     pub witness_key: Option<String>,
+    /// Offline OP_RETURN evidence for this checkpoint. Requires --trusted-mainnet-tip.
+    #[arg(long)]
+    pub bitcoin_bundle: Option<PathBuf>,
+    /// Independently obtained validating-node tip in display hex. No live lookup.
+    #[arg(long)]
+    pub trusted_mainnet_tip: Option<String>,
+    /// Local minimum for --bitcoin-bundle (default 1). Cannot lower the evidence requirement.
+    #[arg(long)]
+    pub minimum_confirmations: Option<u64>,
     /// Write this verified checkpoint to a NEW local file after all checks.
     #[arg(long)]
     pub checkpoint_out: Option<PathBuf>,
@@ -214,6 +223,24 @@ impl VerifiedPrefix {
             "supply both --witness and --witness-key",
         )? {
             self.check_witness(&current, path, pin, trust)?;
+        }
+        if let Some((path, tip)) = pair(
+            checks.bitcoin_bundle.as_deref(),
+            checks.trusted_mainnet_tip.as_deref(),
+            "supply both --bitcoin-bundle and --trusted-mainnet-tip",
+        )? {
+            self.check_bitcoin(
+                &digest,
+                path,
+                tip,
+                checks.minimum_confirmations.unwrap_or(1),
+            )?;
+        } else {
+            need(
+                checks.minimum_confirmations.is_none(),
+                MISSING,
+                "--minimum-confirmations requires Bitcoin evidence and an independent tip",
+            )?;
         }
         if let Some(path) = &checks.checkpoint_out {
             save(path, &current)?;
