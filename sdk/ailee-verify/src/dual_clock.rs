@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::bitcoin::verify_bitcoin_anchor_with_trusted_tip;
 use crate::crypto::{decode_hex_exact, sha256_hex};
 use crate::error::{need, Result, VerifyError};
 
@@ -119,62 +120,83 @@ fn verify_canonical_observation_journal(entries: &[Value]) -> Result<usize> {
     Ok(entries.len())
 }
 
-fn verify_checkpoints(doc: &Value) -> Result<usize> {
-    let ckpts = doc
-        .get("checkpoints")
-        .and_then(|v| v.as_array())
+#[derive(Default)]
+struct CheckpointReport {
+    checked: usize,
+    unverified_settlement_claims: usize,
+    consistent_inclusion_proofs: usize,
+    trusted_mainnet_inclusions: usize,
+}
+
+fn checkpoint_u64(item: &Value, key: &str, default: u64) -> Result<u64> {
+    item.get(key).map_or(Ok(default), |v| {
+        v.as_u64().ok_or_else(|| VerifyError::new("ERR_CKPT_INVARIANT", format!("{key} must be an unsigned integer")))
+    })
+}
+
+fn checkpoint_bool(item: &Value, key: &str) -> Result<bool> {
+    item.get(key).map_or(Ok(false), |v| {
+        v.as_bool().ok_or_else(|| VerifyError::new("ERR_CKPT_INVARIANT", format!("{key} must be boolean")))
+    })
+}
+
+fn checkpoint_hash<'a>(item: &'a Value, key: &str, required: bool) -> Result<&'a str> {
+    let hash = item.get(key).map_or(Some(""), Value::as_str)
+        .ok_or_else(|| VerifyError::new("ERR_CKPT_INVARIANT", format!("{key} must be text")))?;
+    need(
+        (!required && hash.is_empty()) || (hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+        "ERR_CKPT_INVARIANT", format!("{key} must be 64 lowercase hex characters"),
+    )?;
+    Ok(hash)
+}
+
+fn verify_checkpoints(doc: &Value, trusted_tip: Option<&str>, minimum: u64) -> Result<CheckpointReport> {
+    let checkpoints = doc.get("checkpoints").and_then(Value::as_array)
         .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "missing checkpoints array"))?;
-    let default_req_confs = doc
-        .get("required_confirmations")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(1);
+    let mut report = CheckpointReport { checked: checkpoints.len(), ..Default::default() };
+    let default_required = checkpoint_u64(doc, "required_confirmations", 1)?;
+    need(default_required > 0, "ERR_CKPT_INVARIANT", "required_confirmations must be positive")?;
 
-    for item in ckpts {
-        let state = item.get("state").and_then(|v| v.as_str()).unwrap_or("");
-        let settled = item
-            .get("on_chain_settled")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let incl_verified = item
-            .get("anchor_inclusion_verified")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let txid = item
-            .get("settlement_txid")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let blk_hash = item
-            .get("settlement_block_hash")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let obs_confs = item
-            .get("observed_confirmations")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let req_confs = item
-            .get("required_confirmations")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(default_req_confs);
+    for item in checkpoints {
+        let state = item.get("state").and_then(Value::as_str).unwrap_or("");
+        need(matches!(state, "PROVISIONAL" | "LOCALLY_COMMITTED" | "EXTERNALLY_OBSERVED"
+            | "CONFIRMATION_QUALIFIED" | "ORPHANED" | "QUARANTINED"),
+            "ERR_CKPT_INVARIANT", "unknown checkpoint state")?;
+        let settled = checkpoint_bool(item, "on_chain_settled")?;
+        let inclusion_claimed = checkpoint_bool(item, "anchor_inclusion_verified")?;
+        let txid = checkpoint_hash(item, "settlement_txid", inclusion_claimed || settled)?;
+        let block_hash = checkpoint_hash(item, "settlement_block_hash", inclusion_claimed || settled)?;
+        let observed = checkpoint_u64(item, "observed_confirmations", 0)?;
+        let required = checkpoint_u64(item, "required_confirmations", default_required)?;
+        need(required > 0 && (settled == (state == "CONFIRMATION_QUALIFIED"))
+            && (!settled || (inclusion_claimed && observed >= required))
+            && (inclusion_claimed || (txid.is_empty() && block_hash.is_empty())),
+            "ERR_CKPT_INVARIANT", "checkpoint settlement fields disagree")?;
 
-        if settled || state == "CONFIRMATION_QUALIFIED" {
-            need(
-                state == "CONFIRMATION_QUALIFIED" && settled,
-                "ERR_CKPT_INVARIANT",
-                "on_chain_settled requires CONFIRMATION_QUALIFIED state",
-            )?;
-            need(
-                incl_verified && !txid.is_empty() && !blk_hash.is_empty(),
-                "ERR_CKPT_INVARIANT",
-                "CONFIRMATION_QUALIFIED/on_chain_settled without verified anchor inclusion evidence",
-            )?;
-            need(
-                obs_confs >= req_confs.max(1),
-                "ERR_CKPT_INVARIANT",
-                "CONFIRMATION_QUALIFIED with insufficient confirmations",
-            )?;
-        }
+        let Some(proof) = item.get("bitcoin_anchor_proof") else {
+            report.unverified_settlement_claims += usize::from(settled);
+            continue;
+        };
+        need(inclusion_claimed, "ERR_CKPT_INVARIANT", "proof requires an inclusion claim")?;
+        let commit = item.get("local_anchor_commitment").and_then(Value::as_str)
+            .ok_or_else(|| VerifyError::new("ERR_CKPT_INVARIANT", "proof requires a local anchor commitment"))?;
+        let commitment_hex = hex::encode(decode_hex_exact(commit.strip_prefix("0x").unwrap_or(commit), Some(32))?);
+        let anchor = verify_bitcoin_anchor_with_trusted_tip(
+            proof, trusted_tip, if settled { minimum.max(required) } else { 1 },
+        )?;
+        need(
+            anchor["txid"].as_str() == Some(txid)
+                && anchor["anchor_block_hash"].as_str() == Some(block_hash)
+                && anchor["commitment_hex"].as_str() == Some(commitment_hex.as_str())
+                && anchor["confirmations"].as_u64() == Some(observed),
+            "ERR_CKPT_INVARIANT", "Bitcoin proof does not match checkpoint evidence",
+        )?;
+        report.consistent_inclusion_proofs += 1;
+        report.trusted_mainnet_inclusions += usize::from(anchor["mainnet_anchored"] == true);
+        report.unverified_settlement_claims += usize::from(settled && anchor["mainnet_anchored"] != true);
     }
-    Ok(ckpts.len())
+    Ok(report)
 }
 
 fn verify_paper1_empty_model_epochs(epochs: &[Value]) -> Result<usize> {
@@ -229,8 +251,13 @@ fn verify_paper1_empty_model_epochs(epochs: &[Value]) -> Result<usize> {
 }
 
 pub fn verify_dual_clock_bundle(doc: &Value) -> Result<Value> {
+    verify_dual_clock_with_trusted_tip(doc, None, 1)
+}
+
+pub fn verify_dual_clock_with_trusted_tip(doc: &Value, trusted_tip: Option<&str>, minimum: u64) -> Result<Value> {
+    need(minimum > 0, "ERR_CKPT_INVARIANT", "minimum confirmations must be positive")?;
     let mut journal_entries_checked = 0usize;
-    let mut checkpoints_checked = 0usize;
+    let mut checkpoints = CheckpointReport::default();
     let mut paper1_epochs_checked = 0usize;
 
     if let Some(journal) = doc.get("journal_entries").and_then(|v| v.as_array()) {
@@ -242,10 +269,10 @@ pub fn verify_dual_clock_bundle(doc: &Value) -> Result<Value> {
     }
 
     if doc.get("checkpoints").is_some() {
-        checkpoints_checked = verify_checkpoints(doc)?;
+        checkpoints = verify_checkpoints(doc, trusted_tip, minimum)?;
     } else if let Some(cp_sm) = doc.get("checkpoint_state_machine") {
         if cp_sm.get("checkpoints").is_some() {
-            checkpoints_checked = verify_checkpoints(cp_sm)?;
+            checkpoints = verify_checkpoints(cp_sm, trusted_tip, minimum)?;
         }
     }
 
@@ -254,15 +281,20 @@ pub fn verify_dual_clock_bundle(doc: &Value) -> Result<Value> {
     }
 
     need(
-        journal_entries_checked > 0 || checkpoints_checked > 0 || paper1_epochs_checked > 0,
+        journal_entries_checked > 0 || checkpoints.checked > 0 || paper1_epochs_checked > 0,
         "ERR_SCHEMA",
         "dual-clock bundle must include at least one of journal_entries, checkpoints, or paper1_empty_model_epochs",
     )?;
 
     Ok(json!({
-        "verified": true,
+        "verified": checkpoints.unverified_settlement_claims == 0,
+        "bundle_consistency_verified": true,
         "journal_entries_checked": journal_entries_checked,
-        "checkpoints_checked": checkpoints_checked,
+        "checkpoints_checked": checkpoints.checked,
+        "unverified_settlement_claims": checkpoints.unverified_settlement_claims,
+        "consistent_bitcoin_inclusion_proofs": checkpoints.consistent_inclusion_proofs,
+        "trusted_mainnet_inclusions": checkpoints.trusted_mainnet_inclusions,
+        "chain_consensus_or_freshness_independently_verified": false,
         "paper1_epochs_checked": paper1_epochs_checked,
     }))
 }

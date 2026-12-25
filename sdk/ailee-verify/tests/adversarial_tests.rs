@@ -1548,6 +1548,26 @@ fn t24_bitcoin_anchor_pow_segwit_txid_and_merkle_inclusion_and_forgeries() {
     tip.reverse();
     assert!(verify_bitcoin_anchor_with_trusted_tip(&bundle, Some(&hex::encode(tip)), 1)
         .unwrap_err().to_string().contains("ERR_BTC_TRUST"));
+    use ailee_verify::dual_clock::{verify_dual_clock_bundle, verify_dual_clock_with_trusted_tip};
+    let mut clock = json!({"checkpoints": [{
+        "state": "CONFIRMATION_QUALIFIED",
+        "on_chain_settled": true,
+        "anchor_inclusion_verified": true,
+        "settlement_txid": ok["txid"],
+        "settlement_block_hash": ok["anchor_block_hash"],
+        "observed_confirmations": 2,
+        "required_confirmations": 2,
+        "local_anchor_commitment": format!("0x{}", hex::encode(comm)),
+        "bitcoin_anchor_proof": bundle,
+    }]});
+    let consistent = verify_dual_clock_bundle(&clock).unwrap();
+    assert_eq!(consistent["consistent_bitcoin_inclusion_proofs"], 1);
+    assert_eq!(consistent["trusted_mainnet_inclusions"], 0);
+    assert_eq!(consistent["verified"], false);
+    assert!(verify_dual_clock_with_trusted_tip(&clock, Some(&hex::encode(tip)), 2).is_err());
+    clock["checkpoints"][0]["settlement_block_hash"] = json!("42".repeat(32));
+    assert!(verify_dual_clock_bundle(&clock).unwrap_err().to_string().contains("ERR_CKPT_INVARIANT"));
+
     // Out-of-range Merkle index bits must not be silently ignored.
     assert!(verify_btc_merkle_inclusion(txid_le, merkle_root_le, &[sib], 2).is_err());
     assert!(compact_bits_to_target(0x01003456).is_err()); // decodes to zero
@@ -1701,9 +1721,16 @@ fn t25_dual_clock_paper1_and_journal_and_checkpoint_invariants() {
             "anchor_commitment": expected_a,
         }],
     });
-    let res = verify_dual_clock_bundle(&doc).expect("valid dual clock bundle");
-    assert_eq!(res["verified"], true);
+    let res = verify_dual_clock_bundle(&doc).expect("well-formed dual clock claims");
+    assert_eq!(res["verified"], false);
+    assert_eq!(res["bundle_consistency_verified"], true);
+    assert_eq!(res["unverified_settlement_claims"], 1);
+    assert_eq!(res["trusted_mainnet_inclusions"], 0);
     assert_eq!(res["paper1_epochs_checked"], 1);
+
+    let mut malformed = doc.clone();
+    malformed["checkpoints"][0]["settlement_txid"] = json!("not-a-txid");
+    assert!(verify_dual_clock_bundle(&malformed).is_err());
 
     // Settled checkpoint without anchor inclusion verification MUST fail
     let mut spoof_ckpt = doc.clone();

@@ -71,7 +71,8 @@ std::vector<RecoveryResponse> match_recovery_responses(
         const ClusterNodeState* best_provider = nullptr;
 
         for (const auto& node : view.nodes) {
-            if (node.node_id_hash == req.requester_node_id_hash) {
+            if (req.requester_node_id_hash == 0 || node.node_id_hash == 0 ||
+                node.node_id_hash == req.requester_node_id_hash) {
                 continue;
             }
 
@@ -123,6 +124,11 @@ std::vector<RecoveryResponse> match_recovery_responses(
             resp.epoch = best_provider->last_envelope.context.l1_height;
             std::memcpy(resp.state_root, best_provider->last_envelope.context.state_root_hash, 32);
             std::memcpy(&resp.payload, &best_provider->engine_state.recovery, sizeof(l2::RecoveryPayload));
+            // This local simulator constructs its own response from ClusterView.
+            if (resp.payload.l1_height == 0) {
+                resp.payload.l1_height = resp.epoch;
+                std::memcpy(resp.payload.target_state_root, resp.state_root, 32);
+            }
             resp.full_recovery = true;
             responses.push_back(resp);
         }
@@ -131,7 +137,7 @@ std::vector<RecoveryResponse> match_recovery_responses(
     return responses;
 }
 
-void apply_recovery(ClusterNodeState& node, const RecoveryResponse& response) {
+void apply_simulated_recovery(ClusterNodeState& node, const RecoveryResponse& response) {
     if (!response.full_recovery) {
         return;
     }
@@ -139,8 +145,8 @@ void apply_recovery(ClusterNodeState& node, const RecoveryResponse& response) {
     if (response.epoch < node.engine_state.epoch.l1_height) {
         return;
     }
-    if (node.node_id_hash != 0 && response.requester_node_id_hash != 0 &&
-        response.requester_node_id_hash != node.node_id_hash) {
+    if (node.node_id_hash == 0 || response.requester_node_id_hash != node.node_id_hash ||
+        response.provider_node_id_hash == 0 || response.provider_node_id_hash == node.node_id_hash) {
         return;
     }
     bool all_zero_root = true;
@@ -153,9 +159,8 @@ void apply_recovery(ClusterNodeState& node, const RecoveryResponse& response) {
     if (all_zero_root) {
         return;
     }
-    if (response.payload.l1_height != 0 &&
-        (response.payload.l1_height != response.epoch ||
-         std::memcmp(response.payload.target_state_root, response.state_root, 32) != 0)) {
+    if (response.payload.l1_height == 0 || response.payload.l1_height != response.epoch ||
+        std::memcmp(response.payload.target_state_root, response.state_root, 32) != 0) {
         return;
     }
 

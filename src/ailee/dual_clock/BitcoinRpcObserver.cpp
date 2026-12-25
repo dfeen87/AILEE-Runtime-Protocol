@@ -556,6 +556,7 @@ bool BitcoinCoreRpcObserver::verify_commitment_in_block(
     std::string& out_txid,
     std::string* err
 ) {
+    out_txid.clear();
     const std::string norm_hash = normalize_hex_64(block_hash);
     const std::string norm_comm = normalize_hex_64(commitment_hex);
     if (!is_hex_64(norm_hash) || !is_hex_64(norm_comm)) {
@@ -584,29 +585,19 @@ bool BitcoinCoreRpcObserver::verify_commitment_in_block(
             for (const auto& vout : tx["vout"]) {
                 if (!vout.isObject() || !vout.isMember("scriptPubKey")) continue;
                 const auto& spk = vout["scriptPubKey"];
+                if (!spk.isObject()) continue;
                 std::string hex_str = spk["hex"].isString() ? spk["hex"].asString() : "";
-                std::transform(hex_str.begin(), hex_str.end(), hex_str.begin(), ::tolower);
+                std::transform(hex_str.begin(), hex_str.end(), hex_str.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
                 if (hex_str == "6a20" + norm_comm && tx["txid"].isString()) {
                     out_txid = normalize_hex_64(tx["txid"].asString());
                     return is_hex_64(out_txid);
                 }
             }
         }
-        // 2. Canonical Taproot script-path witness reveal: OP_FALSE OP_IF PUSH32 <comm> OP_ENDIF
-        if (tx.isMember("vin") && tx["vin"].isArray()) {
-            for (const auto& vin : tx["vin"]) {
-                if (!vin.isObject() || !vin.isMember("txinwitness") || !vin["txinwitness"].isArray()) continue;
-                for (const auto& item : vin["txinwitness"]) {
-                    if (!item.isString()) continue;
-                    std::string w_hex = item.asString();
-                    std::transform(w_hex.begin(), w_hex.end(), w_hex.begin(), ::tolower);
-                    if (w_hex == "006320" + norm_comm + "68" && tx["txid"].isString()) {
-                        out_txid = normalize_hex_64(tx["txid"].asString());
-                        return is_hex_64(out_txid);
-                    }
-                }
-            }
-        }
+        // A witness-stack item alone carries no authenticated Taproot commitment.
+        // This RPC path recognizes canonical, txid-bound OP_RETURN outputs.
     }
     return false;
 }

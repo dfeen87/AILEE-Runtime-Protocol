@@ -213,7 +213,7 @@ void DeterministicScheduler::run_tick(
             for (const auto& response : responses) {
                 for (size_t i = 0; i < view.nodes.size(); ++i) {
                     if (view.nodes[i].node_id_hash == response.requester_node_id_hash) {
-                        apply_recovery(view.nodes[i], response);
+                        apply_simulated_recovery(view.nodes[i], response);
                         engines[i].set_state(view.nodes[i].engine_state);
                         break;
                     }

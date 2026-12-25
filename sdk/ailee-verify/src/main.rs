@@ -8,7 +8,7 @@ use ailee_verify::bitcoin::verify_bitcoin_anchor_with_trusted_tip;
 use ailee_verify::cbor::decode_cbor;
 use ailee_verify::conformance::run_conformance_suite;
 use ailee_verify::crypto::{assert_raw_keys_distinct, decode_hex_exact};
-use ailee_verify::dual_clock::verify_dual_clock_bundle;
+use ailee_verify::dual_clock::verify_dual_clock_with_trusted_tip;
 use ailee_verify::error::{need, VerifyError};
 use ailee_verify::federated::verify_federated_round_bundle;
 use ailee_verify::graph::{
@@ -113,6 +113,11 @@ enum Commands {
     VerifyDualClock {
         #[arg(long)]
         bundle: PathBuf,
+        /// Block hash from an independently trusted validating mainnet node.
+        #[arg(long)]
+        trusted_mainnet_tip: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        minimum_confirmations: u64,
     },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
@@ -452,11 +457,11 @@ fn main() {
                 verify_bitcoin_anchor_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
             })
         }
-        Commands::VerifyDualClock { bundle } => {
+        Commands::VerifyDualClock { bundle, trusted_mainnet_tip, minimum_confirmations } => {
             read_cli_file(&bundle).and_then(|raw| {
                 let doc: Value = serde_json::from_slice(&raw)
                     .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
-                verify_dual_clock_bundle(&doc)
+                verify_dual_clock_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
             })
         }
         Commands::VerifyFederatedRound { bundle } => {
