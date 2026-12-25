@@ -163,7 +163,7 @@ def _gen_pub_tp_bundle(campaign: str, iss_dir: Path, exe_keys: dict, exe_spki: s
     return json.loads(subprocess.check_output(['node', str(RESEARCH_DIR / 'phase42e' / 'pub_keys.mjs')], input=json.dumps(cmd_in).encode()))
 
 
-_TS_REQUEST_IN_HOST_A = r'''import http.client
+_HTTP_REQUEST_IN_NAMESPACE = r'''import http.client
 import json
 import sys
 
@@ -193,6 +193,7 @@ def _ts_http_request(
     body: bytes = b'',
     headers: dict | None = None,
     fc=None,
+    host_role: str = 'host_a',
 ) -> tuple[int, bytes]:
     request_headers = dict(headers or {})
     request_headers.setdefault('Host', f'{ts_host}:{int(ts_port)}')
@@ -206,14 +207,14 @@ def _ts_http_request(
             'headers': request_headers,
         }
         proc = subprocess.run(
-            fc.wrap_cmd('host_a', [sys.executable, '-c', _TS_REQUEST_IN_HOST_A]),
+            fc.wrap_cmd(host_role, [sys.executable, '-c', _HTTP_REQUEST_IN_NAMESPACE]),
             input=json.dumps(request),
             capture_output=True,
             text=True,
             timeout=15,
         )
         if proc.returncode != 0:
-            raise RuntimeError(f'host-a transparency request failed: {proc.stderr.strip()}')
+            raise RuntimeError(f'namespace HTTP request failed: {proc.stderr.strip()}')
         result = json.loads(proc.stdout)
         return int(result['status']), bytes.fromhex(result['body_hex'])
 
@@ -291,6 +292,7 @@ def _run_pub_witness_round(
     round_id: str,
     budget_ms: int = 1200,
     grace_s: float = 2.5,
+    fc=None,
 ) -> dict:
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -298,31 +300,30 @@ def _run_pub_witness_round(
     new_size = int(cp_info['size'])
     new_root = cp_info['root']
 
-    c_cons = http.client.HTTPConnection(ts_host, int(ts_port), timeout=5.0)
-    try:
-        c_cons.request('GET', f'/ailee/consistency/{prev_cp_size}', headers={'Host': f'{ts_host}:{int(ts_port)}'})
-        cp_cons = json.loads(c_cons.getresponse().read())
-    finally:
-        c_cons.close()
+    status, cp_cons_bytes = _ts_http_request(ts_host, ts_port, 'GET', f'/ailee/consistency/{prev_cp_size}', fc=fc)
+    assert status == 200, f'GET /ailee/consistency/{prev_cp_size} -> {status}'
+    cp_cons = json.loads(cp_cons_bytes)
 
     cosigs = {}
     def _push(wid: str):
-        ip, port = w_eps[wid]
         old_w = int(w_sizes.get(wid, 0))
-        cc = http.client.HTTPConnection(ts_host, int(ts_port), timeout=5.0)
-        try:
-            cc.request('GET', f'/ailee/consistency/{old_w}', headers={'Host': f'{ts_host}:{int(ts_port)}'})
-            pb64 = json.loads(cc.getresponse().read())
-        finally:
-            cc.close()
+        status, proof_bytes = _ts_http_request(ts_host, ts_port, 'GET', f'/ailee/consistency/{old_w}', fc=fc)
+        assert status == 200, f'GET /ailee/consistency/{old_w} -> {status}'
+        pb64 = json.loads(proof_bytes)
         req_b = ('\n'.join([f'old {old_w}'] + list(pb64)) + '\n\n').encode('utf-8') + note_bytes
-        cw = http.client.HTTPConnection(ip, int(port), timeout=8.0)
-        try:
-            cw.request('POST', '/add-checkpoint', body=req_b, headers={'Content-Type': 'text/plain; charset=utf-8', 'Host': f'{ip}:{int(port)}'})
-            r = cw.getresponse()
-            return wid, r.status, r.read().decode('utf-8')
-        finally:
-            cw.close()
+        ip, port = w_eps[wid]
+        host_role = 'host_a' if wid in protocol42d.HOST_A_WITNESSES else 'host_b'
+        status, response = _ts_http_request(
+            ip,
+            port,
+            'POST',
+            '/add-checkpoint',
+            body=req_b,
+            headers={'Content-Type': 'text/plain; charset=utf-8'},
+            fc=fc,
+            host_role=host_role,
+        )
+        return wid, status, response.decode('utf-8')
 
     with ThreadPoolExecutor(max_workers=7) as pool:
         for fut in as_completed([pool.submit(_push, w) for w in protocol42d.WITNESS_IDS]):
@@ -339,17 +340,22 @@ def _run_pub_witness_round(
 
     def _ask(wid: str):
         ip, port = w_eps[wid]
-        cw = http.client.HTTPConnection(ip, int(port), timeout=grace_s + 1.0)
         try:
-            cw.request('POST', '/ailee/round-vote', body=wire_b, headers={'Content-Type': 'application/json', 'Host': f'{ip}:{int(port)}'})
-            r = cw.getresponse()
-            raw = r.read()
+            host_role = 'host_a' if wid in protocol42d.HOST_A_WITNESSES else 'host_b'
+            status, raw = _ts_http_request(
+                ip,
+                port,
+                'POST',
+                '/ailee/round-vote',
+                body=wire_b,
+                headers={'Content-Type': 'application/json'},
+                fc=fc,
+                host_role=host_role,
+            )
             arr = time.monotonic_ns()
-            return wid, r.status, raw, arr
+            return wid, status, raw, arr
         except Exception as exc:
             return wid, 599, str(exc).encode(), time.monotonic_ns()
-        finally:
-            cw.close()
 
     arrivals = []
     with ThreadPoolExecutor(max_workers=7) as pool:
@@ -677,7 +683,7 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b1['bare_ed_hex']), bytes.fromhex(b1['bare_pq_hex']), fc=fc)
             public_ts_entries.extend([bytes.fromhex(b1['bare_ed_hex']), bytes.fromhex(b1['bare_pq_hex'])])
             cp_b1, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [], fc=fc)
-            rnd_b1 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=0, cp_info=cp_b1, tp_bundle_path=pub_tp_public, scenario='pilot_w1', round_id=det_nonce(campaign_mode, 'pub_w1'))
+            rnd_b1 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=0, cp_info=cp_b1, tp_bundle_path=pub_tp_public, scenario='pilot_w1', round_id=det_nonce(campaign_mode, 'pub_w1'), fc=fc)
             assert rnd_b1['frozen_record']['evaluation']['qualified'] is True
             batches.append(b1); pub_rounds.append(rnd_b1)
 
@@ -728,7 +734,7 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             public_ts_entries.extend([bytes.fromhex(b2['bare_ed_hex']), bytes.fromhex(b2['bare_pq_hex'])])
             cp_b2, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [], fc=fc)
             fc.delay_witnesses(host_b_ports(), delay_amt(), slot_names=list(protocol42d.HOST_B_WITNESSES))
-            rnd_b2 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b1['size'], cp_info=cp_b2, tp_bundle_path=pub_tp_public, scenario='pilot_w2_slow', round_id=det_nonce(campaign_mode, 'pub_w2'), budget_ms=1300, grace_s=4.5)
+            rnd_b2 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b1['size'], cp_info=cp_b2, tp_bundle_path=pub_tp_public, scenario='pilot_w2_slow', round_id=det_nonce(campaign_mode, 'pub_w2'), budget_ms=1300, grace_s=4.5, fc=fc)
             fc.heal()
             assert rnd_b2['frozen_record']['evaluation']['verdict'] == 'HOLD_INSUFFICIENT_DISTINCT_VOTES'
             batches.append(b2); pub_rounds.append(rnd_b2)
@@ -805,7 +811,7 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b3['bare_ed_hex']), bytes.fromhex(b3['bare_pq_hex']), fc=fc)
             public_ts_entries.extend([bytes.fromhex(b3['bare_ed_hex']), bytes.fromhex(b3['bare_pq_hex'])])
             cp_b3, pub_sidecar = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, public_ts_entries, fc=fc)
-            rnd_b3 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b2['size'], cp_info=cp_b3, tp_bundle_path=pub_tp_public, scenario='pilot_w3', round_id=det_nonce(campaign_mode, 'pub_w3'))
+            rnd_b3 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b2['size'], cp_info=cp_b3, tp_bundle_path=pub_tp_public, scenario='pilot_w3', round_id=det_nonce(campaign_mode, 'pub_w3'), fc=fc)
             assert rnd_b3['frozen_record']['evaluation']['qualified'] is True
             batches.append(b3); pub_rounds.append(rnd_b3)
 
