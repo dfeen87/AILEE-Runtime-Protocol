@@ -462,7 +462,15 @@ def _dual_verify_extracted_bundle(
         extract_root.mkdir()
         with tarfile.open(fileobj=io.BytesIO(tar_gz_bytes), mode="r:gz") as tf:
             for member in tf.getmembers():
-                if member.islnk() or member.issym() or ".." in Path(member.name).parts or Path(member.name).is_absolute():
+                if (
+                    member.islnk()
+                    or member.issym()
+                    or member.isdev()
+                    or member.isfifo()
+                    or "\\" in member.name
+                    or ".." in Path(member.name).parts
+                    or Path(member.name).is_absolute()
+                ):
                     raise RuntimeError(f"ERR_TAR_PATH_UNSAFE: {member.name}")
             tf.extractall(extract_root, filter="data")
         bundle_dir = extract_root / "public_evidence_bundle"

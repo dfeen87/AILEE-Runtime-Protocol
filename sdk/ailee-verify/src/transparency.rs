@@ -531,7 +531,11 @@ pub fn verify_bare_continuity_chain(
             .iter()
             .filter_map(|v| v.as_str().map(|s| s.to_string()))
             .collect();
-        need(exp == walked, "INCOMPLETE_HISTORY_HOLD", "entry_digests mismatch")?;
+        need(
+            exp.len() == ed_arr.len() && exp == walked,
+            "INCOMPLETE_HISTORY_HOLD",
+            "entry_digests mismatch",
+        )?;
     }
     Ok(())
 }
@@ -564,6 +568,11 @@ pub fn evaluate_corc_round(
     let q = cfg["q"].as_u64().unwrap_or(0) as usize;
     let min_ind = cfg["min_independent_votes"].as_u64().unwrap_or(0) as usize;
     let n = roster.len();
+    need(
+        timely_votes.len() <= 24,
+        "ERR_CORC_BOUNDS",
+        "timely_votes exceeds bounded MIS enumeration",
+    )?;
 
     let eligible: Vec<String> = roots
         .iter()
@@ -594,9 +603,10 @@ pub fn evaluate_corc_round(
                 let mut comp = 0isize;
                 let mut off = 0isize;
                 for w in roster {
-                    let w_roots: Vec<&str> = w["roots"]
+                    let w_roots_arr = w["roots"]
                         .as_array()
-                        .unwrap()
+                        .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "roster entry missing roots array"))?;
+                    let w_roots: Vec<&str> = w_roots_arr
                         .iter()
                         .filter_map(|x| x.as_str())
                         .collect();
@@ -746,9 +756,14 @@ pub fn evaluate_corc_round(
 
     let mut best_mis = 0usize;
     let m = voted_roster.len();
-    for mask in 0u32..(1u32 << m) {
+    need(
+        m <= 24,
+        "ERR_CORC_BOUNDS",
+        "voted_roster exceeds bounded MIS enumeration",
+    )?;
+    for mask in 0u64..(1u64 << m) {
         let chosen: Vec<&str> = (0..m)
-            .filter(|&i| (mask & (1u32 << i)) != 0)
+            .filter(|&i| (mask & (1u64 << i)) != 0)
             .map(|i| voted_roster[i].0)
             .collect();
         let mut ok = true;
@@ -778,4 +793,32 @@ pub fn evaluate_corc_round(
         "QUALIFIED_TRANSPARENT_EVIDENCE"
     };
     Ok((verdict == "QUALIFIED_TRANSPARENT_EVIDENCE", verdict.to_string()))
+}
+
+/// Fail-closed 5-axis admission gate (inclusion never overrides authorization/binding failures).
+pub fn evaluate_five_axes(
+    ailee_native_cose_valid: bool,
+    vcp_native_bundle_valid: bool,
+    raw_key_roles_distinct: bool,
+    shared_context_binding_valid: bool,
+    transparency_and_witness_valid: bool,
+) -> Value {
+    let vector = [
+        ailee_native_cose_valid,
+        vcp_native_bundle_valid,
+        raw_key_roles_distinct,
+        shared_context_binding_valid,
+        transparency_and_witness_valid,
+    ];
+    let admitted = vector.iter().all(|&b| b);
+    json!({
+        "ailee_native_cose_valid": vector[0],
+        "vcp_native_bundle_valid": vector[1],
+        "raw_key_roles_distinct": vector[2],
+        "shared_context_binding_valid": vector[3],
+        "transparency_and_witness_valid": vector[4],
+        "verdict_vector": vector,
+        "admitted": admitted,
+        "verdict": if admitted { "ADMIT_QUALIFIED" } else { "REJECT" },
+    })
 }

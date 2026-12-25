@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -10,20 +10,22 @@ use serde_json::{json, Value};
 
 use ailee_verify::cbor::{decode_cbor, encode_cbor, frame_decode_length, frame_encode, CborValue};
 use ailee_verify::crypto::{
-    assert_raw_keys_distinct, compute_field_commitment, compute_public_event_id, sha256_bytes,
-    sha256_hex, vcp_signature_preimage, verify_ed25519, verify_mldsa65,
-    verify_vcp_hybrid_bundle_json, VCP_ALG_ID, VCP_CTX,
+    assert_raw_keys_distinct, build_ailee_cose_protected_header, compute_field_commitment,
+    compute_public_event_id, cose_pair_digest_hex, sha256_bytes, sha256_hex,
+    vcp_signature_preimage, verify_ed25519, verify_mldsa65, verify_vcp_hybrid_bundle_json,
+    ED_ALG, PQ_ALG, PROFILE_AILEE_COSE, PROFILE_VCP_NATIVE, VCP_ALG_ID, VCP_CTX,
 };
 use ailee_verify::graph::{
     analyze_manifests, validate_dependency_report_epistemics, verify_manifest_payload_binding,
     verify_public_bundle, FORBIDDEN_PUBLIC_VERTEX_KEYS,
 };
 use ailee_verify::transparency::{
-    c2sp_key_id, evaluate_corc_round, merkle_root, parse_c2sp_checkpoint_note,
+    c2sp_key_id, evaluate_corc_round, evaluate_five_axes, merkle_root, parse_c2sp_checkpoint_note,
     verify_merkle_consistency, verify_merkle_inclusion, ORIGIN, WITNESS_IDS,
 };
 use ailee_verify::wire::{
-    idempotency_key_hex, slot_key_hex, validate_allowlist, validate_idempotency_conflict_reject,
+    canonical_request_digest_hex, evaluate_four_axes, idempotency_key_hex, slot_key_hex,
+    validate_allowlist, validate_canonical_request_bytes, validate_idempotency_conflict_reject,
     validate_terminal_transition, verify_wire_frame_message_with_metrics, PreAuthMetrics,
     PROTOCOL_VERSION_42B,
 };
@@ -584,4 +586,486 @@ fn t17_manifest_payload_binding_rejects_spoofed_payload_obj() {
     assert!(!out.status.success(), "CLI unexpectedly succeeded on spoofed manifest");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("ERR_MANIFEST_BINDING"), "CLI stderr: {stderr}");
+}
+
+#[test]
+fn t18_non_regular_files_missing_canaries_file_and_nested_multi_op_rejected() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let not_a_dir = tmp.path().join("plain.txt");
+    std::fs::write(&not_a_dir, b"hi").unwrap();
+    let err_nd = verify_public_bundle(&not_a_dir, None).unwrap_err().to_string();
+    assert!(err_nd.contains("ERR_PUBLIC_BUNDLE_PATH"), "got: {err_nd}");
+
+    #[cfg(unix)]
+    {
+        let fifo_dir = tempfile::tempdir().expect("fifo tempdir");
+        let fifo_path = fifo_dir.path().join("public_graph.json");
+        let st = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .expect("mkfifo");
+        assert!(st.success(), "mkfifo failed");
+        std::fs::write(fifo_dir.path().join("public_context.json"), b"{}").unwrap();
+        let err_fifo = verify_public_bundle(fifo_dir.path(), None).unwrap_err().to_string();
+        assert!(err_fifo.contains("ERR_PUBLIC_BUNDLE_PATH"), "got: {err_fifo}");
+    }
+
+    // Missing --canaries-file must fail closed instead of silently skipping canary checks
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args([
+            "verify-public-bundle",
+            "--bundle-dir",
+            tmp.path().to_str().unwrap(),
+            "--canaries-file",
+            tmp.path().join("does-not-exist.txt").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify-public-bundle");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("ERR_SCHEMA"), "CLI stderr: {stderr}");
+
+    // Nested multi_operator_bundle.json inside operator subdir must never recurse
+    let mdir = tempfile::tempdir().expect("nested multi tempdir");
+    let op1 = mdir.path().join("op1");
+    let op2 = mdir.path().join("op2");
+    std::fs::create_dir_all(&op1).unwrap();
+    std::fs::create_dir_all(&op2).unwrap();
+    std::fs::write(
+        op1.join("multi_operator_bundle.json"),
+        serde_json::to_vec(&json!({
+            "schema": "ailee-43-multi-operator-public-bundle-v1",
+            "private_workload_verified": false,
+            "independence_proven": false,
+            "operators": {},
+            "cross_operator_links": [],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        mdir.path().join("multi_operator_bundle.json"),
+        serde_json::to_vec(&json!({
+            "schema": "ailee-43-multi-operator-public-bundle-v1",
+            "private_workload_verified": false,
+            "independence_proven": false,
+            "operators": {
+                "op1": {"bundle_subdir": "op1"},
+                "op2": {"bundle_subdir": "op2"},
+            },
+            "cross_operator_links": [],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let err_nested = verify_public_bundle(mdir.path(), None).unwrap_err().to_string();
+    assert!(err_nested.contains("ERR_SCHEMA"), "got: {err_nested}");
+}
+
+#[test]
+fn t19_analyze_manifests_epoch_flag_role_binding_and_corc_bounds() {
+    let ed_sk = EdSigningKey::from_bytes(&[0x61u8; 32]);
+    let ed_pk_hex = hex::encode(ed_sk.verifying_key().to_bytes());
+    let (pq_pk, pq_sk) = ml_dsa_65::KG::keygen_from_seed(&[0x62u8; 32]);
+    let pq_pk_hex = hex::encode(pq_pk.into_bytes());
+
+    let payload_obj = json!({
+        "declared_operator_id": "op-epoch-test",
+        "ed25519_pub_hex": ed_pk_hex,
+        "epoch": 3,
+        "mldsa65_pub_hex": pq_pk_hex,
+        "role_id": "node_issuer",
+    });
+    let payload_cbor = encode_cbor(&CborValue::from_json(&payload_obj).unwrap()).unwrap();
+    let pre = vcp_signature_preimage("vcp-issuer", 3, "n-ep3", 50_000, &payload_cbor);
+    let manifest = json!({
+        "role_id": "node_issuer",
+        "sig_format": "vcp_hybrid_bundle",
+        "payload_obj": payload_obj,
+        "payload_cbor_hex": hex::encode(&payload_cbor),
+        "vcp_bundle": {
+            "algorithm": VCP_ALG_ID,
+            "signer_key_id": "vcp-issuer",
+            "epoch": 3,
+            "nonce": "n-ep3",
+            "expires_at": 50_000,
+            "ed25519_sig_hex": hex::encode(ed_sk.sign(&pre).to_bytes()),
+            "mldsa65_sig_hex": hex::encode(pq_sk.try_sign_with_seed(&[0x63u8; 32], &pre, VCP_CTX).unwrap()),
+        },
+    });
+    let tmp = tempfile::tempdir().expect("epoch tempdir");
+    let mpath = tmp.path().join("manifest.json");
+    std::fs::write(&mpath, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+    // Exact --epoch 3 verifies cleanly
+    let ok = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args(["analyze-manifests", "--epoch", "3", mpath.to_str().unwrap()])
+        .output()
+        .expect("run --epoch 3");
+    assert!(ok.status.success(), "stderr: {}", String::from_utf8_lossy(&ok.stderr));
+    let ok_json: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(ok_json["verified_manifest_count"], 1);
+
+    // Mismatched --epoch 99 must be honored (producing MISSING_OR_INVALID_MANIFEST)
+    let mismatch = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args(["analyze-manifests", "--epoch", "99", mpath.to_str().unwrap()])
+        .output()
+        .expect("run --epoch 99");
+    assert!(mismatch.status.success());
+    let mis_json: Value = serde_json::from_slice(&mismatch.stdout).unwrap();
+    assert_eq!(mis_json["verified_manifest_count"], 0);
+    assert_eq!(mis_json["warning_codes"], json!(["MISSING_OR_INVALID_MANIFEST"]));
+
+    // Outer role_id != CBOR role_id must fail closed with ERR_MANIFEST_BINDING
+    let mut role_spoof = manifest;
+    role_spoof["role_id"] = Value::String("spoofed_role".into());
+    let spath = tmp.path().join("role_spoof.json");
+    std::fs::write(&spath, serde_json::to_vec(&role_spoof).unwrap()).unwrap();
+    let bad = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args(["analyze-manifests", spath.to_str().unwrap()])
+        .output()
+        .expect("run role spoof");
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("ERR_MANIFEST_BINDING"));
+
+    // CORC round with > 24 voters rejects via ERR_CORC_BOUNDS instead of bitshift overflow
+    let wids: Vec<String> = (0..25).map(|i| format!("w{i:02}")).collect();
+    let mut wp = BTreeMap::new();
+    let mut roster = Vec::new();
+    let mut votes = Vec::new();
+    for wid in &wids {
+        wp.insert(wid.clone(), (vec![0u8; 32], vec![0u8; 1952]));
+        roster.push(json!({"id": wid, "available": true, "roots": []}));
+        votes.push(json!({"witness_id": wid, "pair": []}));
+    }
+    let cfg = json!({
+        "schema": "ailee-40k-config-v1",
+        "epoch": 1,
+        "expires_ms": 1000,
+        "budget": 0,
+        "q": 1,
+        "min_independent_votes": 1,
+        "prior_roots": [],
+        "roots": [],
+        "roster": roster,
+    });
+    let req = json!({
+        "boundary": "b",
+        "checkpoint": "cp",
+        "origin": ORIGIN,
+        "root_hash": "00",
+        "budget_ms": 100,
+        "round_id": 1,
+        "scenario": "s",
+        "tree_size": 1,
+    });
+    let err = evaluate_corc_round(&cfg, &req, &votes, &wp, None).unwrap_err().to_string();
+    assert!(err.contains("ERR_CORC_BOUNDS"), "got: {err}");
+}
+
+#[test]
+fn t20_canonical_request_bounds_and_four_five_axis_gates() {
+    let input_bytes = b"abc";
+    let wasm_sha = sha256_hex(b"wasm-v1");
+    let creq = json!({
+        "execution_timeout_ms": 5000,
+        "fuel_limit": 500_000,
+        "input_digest": sha256_hex(input_bytes),
+        "max_output_bytes": 256,
+        "memory_limit_bytes": 65_536,
+        "profile_id": PROFILE_AILEE_COSE,
+        "protocol_version": PROTOCOL_VERSION_42B,
+        "wasm_module_sha256": wasm_sha,
+    });
+    let creq_bytes = encode_cbor(&CborValue::from_json(&creq).unwrap()).unwrap();
+    let catalog = BTreeSet::from([wasm_sha.clone()]);
+    let (dec, dig) = validate_canonical_request_bytes(
+        &creq_bytes,
+        input_bytes,
+        Some(&catalog),
+        Some(PROTOCOL_VERSION_42B),
+    )
+    .expect("valid canonical request");
+    assert_eq!(dig, canonical_request_digest_hex(&creq_bytes));
+    assert_eq!(dec["fuel_limit"], 500_000);
+
+    // Bounds & mismatch checks
+    assert!(validate_canonical_request_bytes(&creq_bytes, &[0u8; 9], Some(&catalog), None)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_INPUT_TOO_LARGE"));
+    assert!(validate_canonical_request_bytes(&creq_bytes, b"xyz", Some(&catalog), None)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_INPUT_DIGEST_MISMATCH"));
+    let empty_cat: BTreeSet<String> = BTreeSet::new();
+    assert!(validate_canonical_request_bytes(&creq_bytes, input_bytes, Some(&empty_cat), None)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_UNKNOWN_WASM_MODULE"));
+
+    let mut bad_timeout = creq.clone();
+    bad_timeout["execution_timeout_ms"] = json!(30_001);
+    let bt_bytes = encode_cbor(&CborValue::from_json(&bad_timeout).unwrap()).unwrap();
+    assert!(validate_canonical_request_bytes(&bt_bytes, input_bytes, None, None)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_REQUEST_TIMEOUT_BOUNDS"));
+
+    // Five-axis gate
+    let five_ok = evaluate_five_axes(true, true, true, true, true);
+    assert_eq!(five_ok["admitted"], true);
+    assert_eq!(five_ok["verdict"], "ADMIT_QUALIFIED");
+    let five_bad = evaluate_five_axes(true, true, true, false, true);
+    assert_eq!(five_bad["admitted"], false);
+    assert_eq!(five_bad["verdict"], "REJECT");
+
+    // Four-axis gate
+    let iss_ed = EdSigningKey::from_bytes(&[0x71u8; 32]);
+    let iss_ed_pk = iss_ed.verifying_key().to_bytes();
+    let (iss_pq_pk_obj, iss_pq_sk) = ml_dsa_65::KG::keygen_from_seed(&[0x72u8; 32]);
+    let iss_pq_pk = iss_pq_pk_obj.into_bytes();
+
+    let exe_ed = EdSigningKey::from_bytes(&[0x73u8; 32]);
+    let exe_ed_pk = exe_ed.verifying_key().to_bytes();
+    let (exe_pq_pk_obj, exe_pq_sk) = ml_dsa_65::KG::keygen_from_seed(&[0x74u8; 32]);
+    let exe_pq_pk = exe_pq_pk_obj.into_bytes();
+
+    let sk = slot_key_hex("issuer-1", "exec-1", 1, "n-1").unwrap();
+    let ik = idempotency_key_hex("issuer-1", "exec-1", &dig, 1, "n-1").unwrap();
+    let g_payload = encode_cbor(&CborValue::from_json(&json!({
+        "canonical_request_digest": dig,
+        "epoch": 1,
+        "idempotency_key": ik,
+        "nonce": "n-1",
+        "slot_key": sk,
+    }))
+    .unwrap())
+    .unwrap();
+
+    let build_cose = |alg: i128| -> Vec<u8> {
+        let ph = build_ailee_cose_protected_header(
+            alg,
+            &iss_ed_pk,
+            &iss_pq_pk,
+            "issuer",
+            1,
+            "ailee-42b-dispatch-v1",
+            &g_payload,
+            Some("application/cbor"),
+            &[],
+        )
+        .unwrap();
+        let to_sign = encode_cbor(&CborValue::Array(vec![
+            CborValue::Text("Signature1".into()),
+            CborValue::Bytes(ph.clone()),
+            CborValue::Bytes(vec![]),
+            CborValue::Bytes(g_payload.clone()),
+        ]))
+        .unwrap();
+        let sig = if alg == ED_ALG {
+            iss_ed.sign(&to_sign).to_bytes().to_vec()
+        } else {
+            iss_pq_sk
+                .try_sign_with_seed(&[0x75u8; 32], &to_sign, b"")
+                .unwrap()
+                .to_vec()
+        };
+        encode_cbor(&CborValue::Tag18(Box::new(CborValue::Array(vec![
+            CborValue::Bytes(ph),
+            CborValue::Map(vec![]),
+            CborValue::Bytes(g_payload.clone()),
+            CborValue::Bytes(sig),
+        ]))))
+        .unwrap()
+    };
+    let ed_cose = build_cose(ED_ALG);
+    let pq_cose = build_cose(PQ_ALG);
+    let g_dig = cose_pair_digest_hex(&ed_cose, &pq_cose);
+
+    let exe_spki = sha256_hex(b"exec-spki");
+    let iss_spki = sha256_hex(b"iss-spki");
+    let receipt_obj = json!({
+        "ailee_grant_pair_digest": g_dig,
+        "canonical_request_digest": dig,
+        "epoch": 1,
+        "idempotency_key": ik,
+        "msg_type": "ExecutionReceipt",
+        "nonce": "n-1",
+        "outcome": "VERIFIED_SUCCESS",
+        "profile_id": PROFILE_VCP_NATIVE,
+        "protocol_version": PROTOCOL_VERSION_42B,
+        "receiver_node_id": "issuer-1",
+        "sender_ed25519_pub_hex": hex::encode(exe_ed_pk),
+        "sender_node_id": "exec-1",
+        "sender_tls_spki_sha256": exe_spki,
+        "slot_key": sk,
+    });
+    let r_cbor = encode_cbor(&CborValue::from_json(&receipt_obj).unwrap()).unwrap();
+    let r_pre = vcp_signature_preimage("vcp-executor", 1, "r-nonce-1", 50_000, &r_cbor);
+    let r_bundle = json!({
+        "algorithm": VCP_ALG_ID,
+        "signer_key_id": "vcp-executor",
+        "epoch": 1,
+        "nonce": "r-nonce-1",
+        "expires_at": 50_000,
+        "ed25519_sig_hex": hex::encode(exe_ed.sign(&r_pre).to_bytes()),
+        "mldsa65_sig_hex": hex::encode(exe_pq_sk.try_sign_with_seed(&[0x76u8; 32], &r_pre, VCP_CTX).unwrap()),
+    });
+    let iss_entry = json!({
+        "node_id": "issuer-1",
+        "tls_spki_sha256": iss_spki,
+        "ed25519_pub_hex": hex::encode(iss_ed_pk),
+        "mldsa65_pub_hex": hex::encode(iss_pq_pk),
+    });
+    let exe_entry = json!({
+        "node_id": "exec-1",
+        "tls_spki_sha256": exe_spki,
+        "ed25519_pub_hex": hex::encode(exe_ed_pk),
+        "mldsa65_pub_hex": hex::encode(exe_pq_pk),
+    });
+    let binding = json!({
+        "slot_key": sk,
+        "idempotency_key": ik,
+        "canonical_request_digest": dig,
+        "ailee_grant_pair_digest": g_dig,
+        "epoch": 1,
+        "nonce": "n-1",
+    });
+    let pair_refs = [ed_cose.as_slice(), pq_cose.as_slice()];
+    let res4 = evaluate_four_axes(
+        &pair_refs,
+        &g_payload,
+        1,
+        &r_bundle,
+        &r_cbor,
+        1,
+        &iss_entry,
+        &exe_entry,
+        &binding,
+        "ailee-42b-dispatch-v1",
+        PROTOCOL_VERSION_42B,
+        Some(100),
+    )
+    .unwrap();
+    assert_eq!(res4["admitted"], true);
+
+    let mut bad_binding = binding;
+    bad_binding["slot_key"] = json!(sha256_hex(b"wrong-slot"));
+    let res4_bad = evaluate_four_axes(
+        &pair_refs,
+        &g_payload,
+        1,
+        &r_bundle,
+        &r_cbor,
+        1,
+        &iss_entry,
+        &exe_entry,
+        &bad_binding,
+        "ailee-42b-dispatch-v1",
+        PROTOCOL_VERSION_42B,
+        Some(100),
+    )
+    .unwrap();
+    assert_eq!(res4_bad["admitted"], false);
+    assert_eq!(res4_bad["shared_context_binding_valid"], false);
+}
+
+#[test]
+fn t21_cli_verify_opening_and_verify_wire_parity() {
+    let vec_dir = Path::new("../../conformance/v1/vectors");
+    if !vec_dir.exists() {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("cli parity tempdir");
+
+    // 1. verify-wire pass (w01)
+    let w01: Value = serde_json::from_slice(
+        &std::fs::read(vec_dir.join("w01_valid_node_hello.json")).unwrap(),
+    )
+    .unwrap();
+    let f_hex_p = tmp.path().join("w01.hex");
+    let al_p = tmp.path().join("w01_allow.json");
+    std::fs::write(&f_hex_p, w01["frame_hex"].as_str().unwrap()).unwrap();
+    std::fs::write(&al_p, serde_json::to_vec(&w01["allowlist"]).unwrap()).unwrap();
+    let out_w01 = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args([
+            "verify-wire",
+            "--frame-hex-file",
+            f_hex_p.to_str().unwrap(),
+            "--allowlist",
+            al_p.to_str().unwrap(),
+            "--protocol-version",
+            w01["expected_protocol_version"].as_str().unwrap(),
+            "--peer-node-id",
+            w01["peer_node_id"].as_str().unwrap(),
+            "--expected-receiver-id",
+            w01["expected_receiver_id"].as_str().unwrap(),
+            "--min-epoch",
+            &w01["min_epoch"].as_u64().unwrap().to_string(),
+        ])
+        .output()
+        .expect("run verify-wire w01");
+    assert!(out_w01.status.success(), "stderr: {}", String::from_utf8_lossy(&out_w01.stderr));
+    let w01_rep: Value = serde_json::from_slice(&out_w01.stdout).unwrap();
+    assert_eq!(w01_rep["verified"], true);
+    assert_eq!(w01_rep["crypto_verifications"], 1);
+
+    // 2. verify-wire SPKI rejection (w11)
+    let w11: Value = serde_json::from_slice(
+        &std::fs::read(vec_dir.join("w11_spki_pin_mismatch.json")).unwrap(),
+    )
+    .unwrap();
+    let w11_hex_p = tmp.path().join("w11.hex");
+    let w11_al_p = tmp.path().join("w11_allow.json");
+    std::fs::write(&w11_hex_p, w11["frame_hex"].as_str().unwrap()).unwrap();
+    std::fs::write(&w11_al_p, serde_json::to_vec(&w11["allowlist"]).unwrap()).unwrap();
+    let out_w11 = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args([
+            "verify-wire",
+            "--frame-hex-file",
+            w11_hex_p.to_str().unwrap(),
+            "--allowlist",
+            w11_al_p.to_str().unwrap(),
+            "--peer-node-id",
+            w11["peer_node_id"].as_str().unwrap(),
+            "--peer-spki-sha256",
+            w11["peer_spki_sha256"].as_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify-wire w11");
+    assert!(!out_w11.status.success());
+    assert!(String::from_utf8_lossy(&out_w11.stderr).contains("ERR_TLS_SPKI_BINDING_MISMATCH"));
+
+    // 3. verify-opening pass (g02)
+    let g02: Value = serde_json::from_slice(
+        &std::fs::read(vec_dir.join("g02_valid_full_authorized_opening.json")).unwrap(),
+    )
+    .unwrap();
+    let pg_p = tmp.path().join("pg.json");
+    let pc_p = tmp.path().join("pc.json");
+    let op_p = tmp.path().join("op.json");
+    let pk_p = tmp.path().join("pctx.json");
+    std::fs::write(&pg_p, serde_json::to_vec(&g02["public_bundle"]).unwrap()).unwrap();
+    std::fs::write(&pc_p, serde_json::to_vec(&g02["public_context"]).unwrap()).unwrap();
+    std::fs::write(&op_p, serde_json::to_vec(&g02["opening"]).unwrap()).unwrap();
+    std::fs::write(&pk_p, serde_json::to_vec(&g02["private_keys_ctx"]).unwrap()).unwrap();
+    let out_g02 = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args([
+            "verify-opening",
+            "--public-graph",
+            pg_p.to_str().unwrap(),
+            "--public-context",
+            pc_p.to_str().unwrap(),
+            "--opening",
+            op_p.to_str().unwrap(),
+            "--private-keys-context",
+            pk_p.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify-opening g02");
+    assert!(out_g02.status.success(), "stderr: {}", String::from_utf8_lossy(&out_g02.stderr));
+    let g02_rep: Value = serde_json::from_slice(&out_g02.stdout).unwrap();
+    assert_eq!(g02_rep["private_workload_verified"], true);
+    assert_eq!(g02_rep["independence_proven"], false);
 }

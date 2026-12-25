@@ -139,10 +139,14 @@ def verify_registry(operators_dir: str | Path, *, rust_bin: str | None = None) -
     if not root.is_dir():
         raise RegistryError(f"ERR_REGISTRY_SCHEMA: operators_dir not found: {root}")
 
-    op_dirs = sorted(
-        p for p in root.iterdir()
+    raw_children = sorted(root.iterdir())
+    for p in raw_children:
+        if p.is_symlink():
+            raise RegistryError(f"ERR_REGISTRY_SCHEMA: symlink disallowed in operators_dir: {p.name}")
+    op_dirs = [
+        p for p in raw_children
         if p.is_dir() and not p.name.startswith(".") and p.name != "__pycache__"
-    )
+    ]
     if not op_dirs:
         raise RegistryError("ERR_REGISTRY_EMPTY: no operator entries found")
 
@@ -162,7 +166,8 @@ def verify_registry(operators_dir: str | Path, *, rust_bin: str | None = None) -
         spki_pins.add(spki)
 
         man_path = op_dir / entry["dependency_manifest_file"]
-        if not man_path.is_file():
+        if man_path.is_symlink() or not man_path.is_file():
+            raise RegistryError(f"ERR_MISSING_MANIFEST: {man_path}")
             raise RegistryError(f"ERR_MISSING_MANIFEST: {man_path}")
         man = json.loads(man_path.read_bytes())
         if man.get("role_id") != op_id:
@@ -192,7 +197,10 @@ def verify_registry(operators_dir: str | Path, *, rust_bin: str | None = None) -
         manifests.append(man)
 
         if "public_bundle_dir" in entry:
-            bdir = (op_dir / entry["public_bundle_dir"]).resolve()
+            bdir_raw = op_dir / entry["public_bundle_dir"]
+            if bdir_raw.is_symlink():
+                raise RegistryError(f"ERR_PUBLIC_BUNDLE: symlink disallowed in public_bundle_dir {bdir_raw}")
+            bdir = bdir_raw.resolve()
             if not bdir.is_dir() or op_dir.resolve() not in bdir.parents:
                 raise RegistryError(f"ERR_PUBLIC_BUNDLE: invalid public_bundle_dir {bdir}")
             if (bdir / "private_audit_bundle").exists() or (bdir / "private_openings.json").exists():

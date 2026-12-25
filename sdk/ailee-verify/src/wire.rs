@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::cbor::{decode_cbor, encode_cbor, frame_decode_length, CborValue};
 use crate::crypto::{
-    assert_raw_keys_distinct, decode_hex_exact, sha256_hex, verify_ailee_cose_pair,
-    verify_vcp_hybrid_bundle_cbor, ED25519_PUB_BYTES, MLDSA65_PUB_BYTES, PROFILE_AILEE_COSE,
-    PROFILE_VCP_NATIVE,
+    assert_raw_keys_distinct, cose_pair_digest_hex, decode_hex_exact, sha256_hex,
+    verify_ailee_cose_pair, verify_vcp_hybrid_bundle_cbor, verify_vcp_hybrid_bundle_json,
+    ED25519_PUB_BYTES, MLDSA65_PUB_BYTES, PROFILE_AILEE_COSE, PROFILE_VCP_NATIVE,
 };
 use crate::error::{need, Result, VerifyError};
 
@@ -14,6 +14,17 @@ pub const WIRE_SCHEMA: &str = "ailee-42a-wire-frame-v1";
 pub const PROTOCOL_VERSION_42A: &str = "ailee-vcp-wire/42a-v1";
 pub const PROTOCOL_VERSION_42B: &str = "ailee-vcp-wire/42b-v1";
 pub const PROTOCOL_VERSION_42D: &str = "ailee-vcp-wire/42d-v1";
+
+pub const CANONICAL_REQUEST_KEYS: [&str; 8] = [
+    "execution_timeout_ms",
+    "fuel_limit",
+    "input_digest",
+    "max_output_bytes",
+    "memory_limit_bytes",
+    "profile_id",
+    "protocol_version",
+    "wasm_module_sha256",
+];
 
 pub fn supported_wire_version(v: &str) -> bool {
     matches!(v, PROTOCOL_VERSION_42A | PROTOCOL_VERSION_42B | PROTOCOL_VERSION_42D)
@@ -500,4 +511,216 @@ pub fn validate_terminal_transition(
         "ERR_INVALID_STATE",
         format!("invalid state {proposed_state}"),
     )
+}
+
+/// Strictly validate canonical request CBOR, bounds, input digest, and optional module allowlist.
+pub fn validate_canonical_request_bytes(
+    canonical_request_bytes: &[u8],
+    input_bytes: &[u8],
+    allowed_wasm_sha256: Option<&BTreeSet<String>>,
+    expected_protocol_version: Option<&str>,
+) -> Result<(Value, String)> {
+    need(
+        input_bytes.len() <= 8,
+        "ERR_INPUT_TOO_LARGE",
+        "input_bytes exceeds 8 bytes",
+    )?;
+    let decoded = decode_cbor(canonical_request_bytes, false)?;
+    let obj = decoded.to_json()?;
+    let obj_map = obj
+        .as_object()
+        .ok_or_else(|| VerifyError::new("ERR_CANONICAL_REQUEST_SHAPE", "canonical_request must be map"))?;
+    let expected_keys: BTreeSet<&str> = CANONICAL_REQUEST_KEYS.iter().copied().collect();
+    let actual_keys: BTreeSet<&str> = obj_map.keys().map(|s| s.as_str()).collect();
+    need(
+        actual_keys == expected_keys,
+        "ERR_CANONICAL_REQUEST_SHAPE",
+        "canonical_request keys mismatch",
+    )?;
+    need(
+        encode_cbor(&decoded)? == canonical_request_bytes,
+        "ERR_CANONICAL_REQUEST_NONCANONICAL",
+        "canonical_request not deterministic CBOR",
+    )?;
+
+    let ver = obj_map["protocol_version"]
+        .as_str()
+        .ok_or_else(|| VerifyError::new("ERR_VERSION_MISMATCH", "protocol_version must be string"))?;
+    need(
+        ver == PROTOCOL_VERSION_42B || ver == PROTOCOL_VERSION_42D,
+        "ERR_VERSION_MISMATCH",
+        format!("unsupported canonical_request protocol_version {ver}"),
+    )?;
+    if let Some(exp) = expected_protocol_version {
+        need(ver == exp, "ERR_VERSION_MISMATCH", format!("expected {exp}, got {ver}"))?;
+    }
+    need(
+        obj_map["profile_id"].as_str() == Some(PROFILE_AILEE_COSE),
+        "ERR_PROFILE_MISMATCH",
+        "canonical_request profile_id mismatch",
+    )?;
+
+    let timeout_ms = obj_map["execution_timeout_ms"].as_i64();
+    need(
+        timeout_ms.is_some_and(|v| (1..=30_000).contains(&v)),
+        "ERR_REQUEST_TIMEOUT_BOUNDS",
+        "execution_timeout_ms out of bounds",
+    )?;
+    let fuel = obj_map["fuel_limit"].as_i64();
+    need(
+        fuel.is_some_and(|v| (1..=1_000_000_000).contains(&v)),
+        "ERR_REQUEST_FUEL_BOUNDS",
+        "fuel_limit out of bounds",
+    )?;
+    let mem = obj_map["memory_limit_bytes"].as_i64();
+    need(
+        mem.is_some_and(|v| (4096..=16_777_216).contains(&v)),
+        "ERR_REQUEST_MEMORY_BOUNDS",
+        "memory_limit_bytes out of bounds",
+    )?;
+    let max_out = obj_map["max_output_bytes"].as_i64();
+    need(
+        max_out.is_some_and(|v| (1..=4096).contains(&v)),
+        "ERR_REQUEST_OUTPUT_BOUNDS",
+        "max_output_bytes out of bounds",
+    )?;
+
+    let mod_sha = obj_map["wasm_module_sha256"]
+        .as_str()
+        .ok_or_else(|| VerifyError::new("ERR_UNKNOWN_WASM_MODULE", "invalid wasm_module_sha256"))?;
+    decode_hex_exact(mod_sha, Some(32))
+        .map_err(|_| VerifyError::new("ERR_UNKNOWN_WASM_MODULE", "invalid wasm_module_sha256"))?;
+    if let Some(catalog) = allowed_wasm_sha256 {
+        need(
+            catalog.contains(mod_sha),
+            "ERR_UNKNOWN_WASM_MODULE",
+            "wasm_module_sha256 not in pinned catalog",
+        )?;
+    }
+
+    need(
+        obj_map["input_digest"].as_str() == Some(sha256_hex(input_bytes).as_str()),
+        "ERR_INPUT_DIGEST_MISMATCH",
+        "input_bytes SHA-256 != input_digest",
+    )?;
+
+    Ok((obj, canonical_request_digest_hex(canonical_request_bytes)))
+}
+
+/// Evaluate all 4 independent trust axes for a DispatchGrant / ExecutionReceipt pair.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_four_axes(
+    grant_pair_bytes: &[&[u8]],
+    grant_payload_cbor: &[u8],
+    grant_epoch: u64,
+    receipt_bundle: &Value,
+    receipt_payload_cbor: &[u8],
+    receipt_epoch: u64,
+    issuer_entry: &Value,
+    executor_entry: &Value,
+    expected_binding: &Value,
+    dispatch_kind: &str,
+    expected_protocol_version: &str,
+    now: Option<u64>,
+) -> Result<Value> {
+    let iss_ed = decode_hex_exact(
+        issuer_entry["ed25519_pub_hex"].as_str().unwrap_or(""),
+        Some(ED25519_PUB_BYTES),
+    )?;
+    let iss_pq = decode_hex_exact(
+        issuer_entry["mldsa65_pub_hex"].as_str().unwrap_or(""),
+        Some(MLDSA65_PUB_BYTES),
+    )?;
+    let exe_ed = decode_hex_exact(
+        executor_entry["ed25519_pub_hex"].as_str().unwrap_or(""),
+        Some(ED25519_PUB_BYTES),
+    )?;
+    let exe_pq = decode_hex_exact(
+        executor_entry["mldsa65_pub_hex"].as_str().unwrap_or(""),
+        Some(MLDSA65_PUB_BYTES),
+    )?;
+
+    let ailee_valid = grant_pair_bytes.len() == 2
+        && verify_ailee_cose_pair(
+            grant_pair_bytes[0],
+            grant_pair_bytes[1],
+            &iss_ed,
+            &iss_pq,
+            grant_payload_cbor,
+            "issuer",
+            grant_epoch,
+            dispatch_kind,
+            Some("application/cbor"),
+            true,
+            b"",
+        )
+        .is_ok();
+
+    let receipt_obj = decode_cbor(receipt_payload_cbor, false)
+        .and_then(|c| c.to_json())
+        .unwrap_or(Value::Null);
+    let receipt_map: Option<&serde_json::Map<String, Value>> = receipt_obj.as_object();
+
+    let vcp_valid = receipt_map.is_some_and(|rm| {
+        let sender_ed = rm
+            .get("sender_ed25519_pub_hex")
+            .and_then(|v| v.as_str())
+            .unwrap_or(executor_entry["ed25519_pub_hex"].as_str().unwrap_or(""));
+        sender_ed == executor_entry["ed25519_pub_hex"].as_str().unwrap_or("")
+            && verify_vcp_hybrid_bundle_json(
+                receipt_bundle,
+                receipt_payload_cbor,
+                &exe_ed,
+                &exe_pq,
+                receipt_epoch,
+                Some("vcp-executor"),
+                now,
+                crate::crypto::VCP_CTX,
+            )
+            .is_ok()
+    });
+
+    let keys_distinct = assert_raw_keys_distinct(&[issuer_entry.clone(), executor_entry.clone()]).is_ok();
+
+    let pair_dig = if grant_pair_bytes.len() == 2 {
+        cose_pair_digest_hex(grant_pair_bytes[0], grant_pair_bytes[1])
+    } else {
+        String::new()
+    };
+    let expected_grant_digest = expected_binding
+        .get("ailee_grant_pair_digest")
+        .and_then(|v| v.as_str())
+        .unwrap_or(pair_dig.as_str());
+
+    let terminal = ["VERIFIED_SUCCESS", "VERIFIED_EXECUTION_FAILURE", "TERMINAL_HOLD"];
+    let shared_binding = receipt_map.is_some_and(|rm: &serde_json::Map<String, Value>| {
+        let outcome = rm.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+        rm.get("protocol_version").and_then(|v| v.as_str()) == Some(expected_protocol_version)
+            && rm.get("profile_id").and_then(|v| v.as_str()) == Some(PROFILE_VCP_NATIVE)
+            && rm.get("msg_type").and_then(|v| v.as_str()) == Some("ExecutionReceipt")
+            && rm.get("sender_node_id") == executor_entry.get("node_id")
+            && rm.get("receiver_node_id") == issuer_entry.get("node_id")
+            && rm.get("sender_tls_spki_sha256") == executor_entry.get("tls_spki_sha256")
+            && rm.get("slot_key") == expected_binding.get("slot_key")
+            && rm.get("idempotency_key") == expected_binding.get("idempotency_key")
+            && rm.get("canonical_request_digest") == expected_binding.get("canonical_request_digest")
+            && rm.get("ailee_grant_pair_digest").and_then(|v| v.as_str()) == Some(expected_grant_digest)
+            && rm.get("epoch") == expected_binding.get("epoch")
+            && rm.get("nonce") == expected_binding.get("nonce")
+            && terminal.contains(&outcome)
+            && (outcome == "VERIFIED_SUCCESS"
+                || rm.get("promotion_allowed").and_then(|v| v.as_bool()) == Some(false)
+                || rm.get("promotion_allowed").is_none())
+    });
+
+    let vector = [ailee_valid, vcp_valid, keys_distinct, shared_binding];
+    let admitted = vector.iter().all(|&b| b);
+    Ok(json!({
+        "ailee_native_cose_valid": ailee_valid,
+        "vcp_native_bundle_valid": vcp_valid,
+        "raw_key_roles_distinct": keys_distinct,
+        "shared_context_binding_valid": shared_binding,
+        "verdict_vector": vector,
+        "admitted": admitted,
+    }))
 }

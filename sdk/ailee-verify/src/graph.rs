@@ -73,6 +73,11 @@ pub fn verify_manifest_payload_binding(manifest: &Value) -> Result<Value> {
     let cbor_obj = cbor_val
         .to_json()
         .map_err(|e| VerifyError::new("ERR_MANIFEST_BINDING", format!("manifest CBOR not JSON-representable: {e}")))?;
+    need(
+        cbor_obj.is_object(),
+        "ERR_MANIFEST_BINDING",
+        "decoded manifest CBOR must be object",
+    )?;
     if let Some(pobj) = manifest.get("payload_obj") {
         need(
             raw_json(pobj)? == raw_json(&cbor_obj)?,
@@ -483,7 +488,10 @@ pub fn verify_public_graph_data(
         }
         need(bobj.get("schema").and_then(|s| s.as_str()) == Some("ailee-42e-window-batch-v1"), "ERR_BATCH_SCHEMA", "bad batch schema")?;
         need(raw_json(&b["payload_obj"])? == raw_json(&bobj)?, "ERR_BATCH_MISMATCH", "batch payload_obj != CBOR")?;
-        let ep = bobj["epoch"].as_u64().unwrap_or(0);
+        let ep = bobj["epoch"]
+            .as_u64()
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "batch missing valid epoch"))?;
         verify_ailee_cose_pair(
             &decode_hex_exact(b["bare_ed_hex"].as_str().unwrap_or(""), None)?,
             &decode_hex_exact(b["bare_pq_hex"].as_str().unwrap_or(""), None)?,
@@ -514,7 +522,7 @@ pub fn verify_public_graph_data(
             let s = vid_v.as_str().unwrap_or("");
             let raw = decode_hex_exact(s, Some(32))?;
             if let Some(pr) = &prev_raw {
-                need(raw >= *pr, "ERR_NON_LEXICOGRAPHIC_BATCH", "vertex_ids not lexicographically sorted")?;
+                need(raw > *pr, "ERR_NON_LEXICOGRAPHIC_BATCH", "vertex_ids not strictly lexicographically sorted")?;
             }
             prev_raw = Some(raw.clone());
             vid_bytes.push(raw);
@@ -767,6 +775,31 @@ pub fn verify_public_graph_data(
     }))
 }
 
+const MAX_PUBLIC_BUNDLE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_MULTI_OP_JSON_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_BUNDLE_SCAN_DEPTH: usize = 16;
+
+fn read_bounded_regular_file(path: &Path, err_code: &str, max_bytes: u64) -> Result<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| VerifyError::new(err_code, format!("stat {}: {e}", path.display())))?;
+    need(
+        !meta.file_type().is_symlink(),
+        "ERR_PUBLIC_BUNDLE_PATH",
+        format!("symlink disallowed in public bundle: {}", path.display()),
+    )?;
+    need(
+        meta.file_type().is_file(),
+        "ERR_PUBLIC_BUNDLE_PATH",
+        format!("not a regular file in public bundle: {}", path.display()),
+    )?;
+    need(
+        meta.len() <= max_bytes,
+        "ERR_SCHEMA",
+        format!("public bundle file exceeds {max_bytes}B limit: {}", path.display()),
+    )?;
+    std::fs::read(path).map_err(|e| VerifyError::new(err_code, format!("read {}: {e}", path.display())))
+}
+
 fn reject_symlink_rel_components(root: &Path, rel: &Path) -> Result<()> {
     let mut cur = root.to_path_buf();
     for comp in rel.components() {
@@ -827,13 +860,39 @@ fn safe_bundle_path(root: &Path, rel: &str, expect_dir: bool) -> Result<PathBuf>
     Ok(resolved)
 }
 
-pub fn verify_public_bundle(
-    bundle_dir: &Path,
+fn resolve_single_operator_paths(root: &Path) -> Result<(PathBuf, PathBuf, Option<PathBuf>, bool)> {
+    reject_symlink_rel_components(root, Path::new("public_evidence_bundle/public_graph.json"))?;
+    reject_symlink_rel_components(root, Path::new("public_evidence_bundle/public_context.json"))?;
+    let nested_graph = root.join("public_evidence_bundle").join("public_graph.json");
+    let (graph_path, ctx_path, is_nested) = if std::fs::symlink_metadata(&nested_graph).is_ok() {
+        (
+            safe_bundle_path(root, "public_evidence_bundle/public_graph.json", false)?,
+            safe_bundle_path(root, "public_evidence_bundle/public_context.json", false)?,
+            true,
+        )
+    } else {
+        (
+            safe_bundle_path(root, "public_graph.json", false)?,
+            safe_bundle_path(root, "public_context.json", false)?,
+            false,
+        )
+    };
+    let mut manifest_path: Option<PathBuf> = None;
+    for manifest_name in ["PILOT_MANIFEST.json", "public_manifest.json"] {
+        reject_symlink_rel_components(root, Path::new(manifest_name))?;
+        let candidate = root.join(manifest_name);
+        if std::fs::symlink_metadata(&candidate).is_ok() {
+            manifest_path = Some(safe_bundle_path(root, manifest_name, false)?);
+            break;
+        }
+    }
+    Ok((graph_path, ctx_path, manifest_path, is_nested))
+}
+
+fn verify_single_operator_bundle(
+    root: &Path,
     forbidden_canaries: Option<&[String]>,
-) -> Result<Value> {
-    let root = bundle_dir
-        .canonicalize()
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("bad bundle_dir: {e}")))?;
+) -> Result<(Value, Value, Value)> {
     if std::fs::symlink_metadata(root.join("private_audit_bundle")).is_ok()
         || std::fs::symlink_metadata(root.join("private_openings.json")).is_ok()
     {
@@ -842,41 +901,38 @@ pub fn verify_public_bundle(
             "private files present inside public bundle dir",
         ));
     }
-    let multi_path = root.join("multi_operator_bundle.json");
-    reject_symlink_rel_components(&root, Path::new("multi_operator_bundle.json"))?;
-    if multi_path.exists() {
-        return verify_multi_operator_bundle(&root, &multi_path, forbidden_canaries);
-    }
+    need(
+        std::fs::symlink_metadata(root.join("multi_operator_bundle.json")).is_err(),
+        "ERR_SCHEMA",
+        "unexpected nested multi_operator_bundle.json inside operator subdir",
+    )?;
 
-    reject_symlink_rel_components(&root, Path::new("public_evidence_bundle/public_graph.json"))?;
-    reject_symlink_rel_components(&root, Path::new("public_evidence_bundle/public_context.json"))?;
-    let mut graph_path = root.join("public_evidence_bundle").join("public_graph.json");
-    let mut ctx_path = root.join("public_evidence_bundle").join("public_context.json");
-    if !graph_path.exists() {
-        reject_symlink_rel_components(&root, Path::new("public_graph.json"))?;
-        reject_symlink_rel_components(&root, Path::new("public_context.json"))?;
-        graph_path = root.join("public_graph.json");
-        ctx_path = root.join("public_context.json");
-    }
-    let graph_bytes = std::fs::read(&graph_path)
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read public_graph: {e}")))?;
-    let ctx_bytes = std::fs::read(&ctx_path)
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read public_context: {e}")))?;
+    let (graph_path, ctx_path, _manifest_path, is_nested) = resolve_single_operator_paths(root)?;
+    let graph_bytes = read_bounded_regular_file(&graph_path, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
+    let ctx_bytes = read_bounded_regular_file(&ctx_path, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
 
     for manifest_name in ["PILOT_MANIFEST.json", "public_manifest.json"] {
-        reject_symlink_rel_components(&root, Path::new(manifest_name))?;
+        reject_symlink_rel_components(root, Path::new(manifest_name))?;
         let mp = root.join(manifest_name);
-        if mp.is_file() {
-            let mbytes = std::fs::read(&mp)
-                .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read {manifest_name}: {e}")))?;
+        if std::fs::symlink_metadata(&mp).is_ok() {
+            let safe_mp = safe_bundle_path(root, manifest_name, false)?;
+            let mbytes = read_bounded_regular_file(&safe_mp, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
             let mobj: Value = serde_json::from_slice(&mbytes)
                 .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
             if let Some(fsha) = mobj.get("file_sha256").and_then(|v| v.as_object()) {
-                if let Some(g_exp) = fsha.get("public_evidence_bundle/public_graph.json").and_then(|v| v.as_str()) {
-                    need(sha256_hex(&graph_bytes) == g_exp, "ERR_FIXTURE_SHA256", "public_graph sha256 mismatch")?;
+                let g_exp = fsha
+                    .get("public_evidence_bundle/public_graph.json")
+                    .or_else(|| if !is_nested { fsha.get("public_graph.json") } else { None })
+                    .and_then(|v| v.as_str());
+                if let Some(expected) = g_exp {
+                    need(sha256_hex(&graph_bytes) == expected, "ERR_FIXTURE_SHA256", "public_graph sha256 mismatch")?;
                 }
-                if let Some(c_exp) = fsha.get("public_evidence_bundle/public_context.json").and_then(|v| v.as_str()) {
-                    need(sha256_hex(&ctx_bytes) == c_exp, "ERR_FIXTURE_SHA256", "public_context sha256 mismatch")?;
+                let c_exp = fsha
+                    .get("public_evidence_bundle/public_context.json")
+                    .or_else(|| if !is_nested { fsha.get("public_context.json") } else { None })
+                    .and_then(|v| v.as_str());
+                if let Some(expected) = c_exp {
+                    need(sha256_hex(&ctx_bytes) == expected, "ERR_FIXTURE_SHA256", "public_context sha256 mismatch")?;
                 }
             }
         }
@@ -886,7 +942,34 @@ pub fn verify_public_bundle(
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
     let pc: Value = serde_json::from_slice(&ctx_bytes)
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
-    verify_public_graph_data(&pg, &pc, forbidden_canaries)
+    let verdict = verify_public_graph_data(&pg, &pc, forbidden_canaries)?;
+    Ok((verdict, pg, pc))
+}
+
+pub fn verify_public_bundle(
+    bundle_dir: &Path,
+    forbidden_canaries: Option<&[String]>,
+) -> Result<Value> {
+    let root = bundle_dir
+        .canonicalize()
+        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("bad bundle_dir: {e}")))?;
+    need(root.is_dir(), "ERR_PUBLIC_BUNDLE_PATH", "bundle_dir is not a directory")?;
+    if std::fs::symlink_metadata(root.join("private_audit_bundle")).is_ok()
+        || std::fs::symlink_metadata(root.join("private_openings.json")).is_ok()
+    {
+        return Err(VerifyError::new(
+            "ERR_PUBLIC_LEAKAGE_DETECTED",
+            "private files present inside public bundle dir",
+        ));
+    }
+    let multi_cand = root.join("multi_operator_bundle.json");
+    reject_symlink_rel_components(&root, Path::new("multi_operator_bundle.json"))?;
+    if std::fs::symlink_metadata(&multi_cand).is_ok() {
+        let multi_path = safe_bundle_path(&root, "multi_operator_bundle.json", false)?;
+        return verify_multi_operator_bundle(&root, &multi_path, forbidden_canaries);
+    }
+    let (verdict, _pg, _pc) = verify_single_operator_bundle(&root, forbidden_canaries)?;
+    Ok(verdict)
 }
 
 fn verify_multi_operator_bundle(
@@ -894,8 +977,7 @@ fn verify_multi_operator_bundle(
     multi_path: &Path,
     forbidden_canaries: Option<&[String]>,
 ) -> Result<Value> {
-    let mbytes = std::fs::read(multi_path)
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+    let mbytes = read_bounded_regular_file(multi_path, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
     let multi: Value = serde_json::from_slice(&mbytes)
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
     need(
@@ -912,7 +994,18 @@ fn verify_multi_operator_bundle(
 
     if let Some(canaries) = forbidden_canaries {
         let mut combined_lower = String::new();
-        fn collect_json_bytes(dir: &Path, out: &mut String) -> Result<()> {
+        let mut total_bytes: u64 = 0;
+        fn collect_json_bytes(
+            dir: &Path,
+            depth: usize,
+            total_bytes: &mut u64,
+            out: &mut String,
+        ) -> Result<()> {
+            need(
+                depth <= MAX_BUNDLE_SCAN_DEPTH,
+                "ERR_PUBLIC_BUNDLE_PATH",
+                "multi-operator bundle directory nesting limit exceeded",
+            )?;
             let mut entries: Vec<_> = std::fs::read_dir(dir)
                 .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?
                 .collect::<std::result::Result<Vec<_>, _>>()
@@ -929,15 +1022,21 @@ fn verify_multi_operator_bundle(
                 )?;
                 let p = ent.path();
                 if ft.is_dir() {
-                    collect_json_bytes(&p, out)?;
+                    collect_json_bytes(&p, depth + 1, total_bytes, out)?;
                 } else if ft.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json") {
-                    let b = std::fs::read(&p).map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                    let b = read_bounded_regular_file(&p, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
+                    *total_bytes = total_bytes.saturating_add(b.len() as u64);
+                    need(
+                        *total_bytes <= MAX_MULTI_OP_JSON_BYTES,
+                        "ERR_SCHEMA",
+                        "multi-operator bundle total JSON scan budget exceeded",
+                    )?;
                     out.push_str(&String::from_utf8_lossy(&b).to_ascii_lowercase());
                 }
             }
             Ok(())
         }
-        collect_json_bytes(root, &mut combined_lower)?;
+        collect_json_bytes(root, 0, &mut total_bytes, &mut combined_lower)?;
         for tok in canaries {
             need(
                 !combined_lower.contains(&tok.to_ascii_lowercase()),
@@ -966,24 +1065,12 @@ fn verify_multi_operator_bundle(
             .and_then(|v| v.as_str())
             .ok_or_else(|| VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", format!("operator {op_id} missing bundle_subdir")))?;
         let sub = safe_bundle_path(root, sub_rel, true)?;
-        let res = verify_public_bundle(&sub, forbidden_canaries)?;
+        let (res, pg, pc) = verify_single_operator_bundle(&sub, forbidden_canaries)?;
         need(
             res["public_relationships_valid"] == Value::Bool(true),
             "ERR_SCHEMA",
             format!("operator {op_id} failed"),
         )?;
-        let pg_path = safe_bundle_path(&sub, "public_graph.json", false)?;
-        let pc_path = safe_bundle_path(&sub, "public_context.json", false)?;
-        let pg: Value = serde_json::from_slice(
-            &std::fs::read(&pg_path)
-                .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?,
-        )
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
-        let pc: Value = serde_json::from_slice(
-            &std::fs::read(&pc_path)
-                .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?,
-        )
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
 
         let pub_ed = decode_hex_exact(pc["graph_publisher"]["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
         let pub_pq = decode_hex_exact(pc["graph_publisher"]["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
@@ -997,8 +1084,18 @@ fn verify_multi_operator_bundle(
                 "operators share raw keys",
             )?;
         }
-        for v in pg["vertices"].as_array().unwrap() {
-            vertex_owners.insert(v["public_event_id"].as_str().unwrap_or("").to_string(), op_id.clone());
+        let verts = pg["vertices"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_VERTEX_SCHEMA", format!("operator {op_id} missing vertices array")))?;
+        for v in verts {
+            let vid = v["public_event_id"]
+                .as_str()
+                .ok_or_else(|| VerifyError::new("ERR_VERTEX_SCHEMA", "vertex missing public_event_id"))?;
+            need(
+                vertex_owners.insert(vid.to_string(), op_id.clone()).is_none(),
+                "ERR_VERTEX_ID_DUP",
+                format!("duplicate public_event_id {vid} across operators"),
+            )?;
         }
         total_vertices += res["public_vertex_count"].as_u64().unwrap_or(0);
         total_batches += res["window_batch_count"].as_u64().unwrap_or(0);
@@ -1033,8 +1130,14 @@ fn verify_multi_operator_bundle(
             "cross link CBOR mismatch",
         )?;
         let (src_ed, src_pq) = &op_pub_keys[src_op];
-        let ep = obj["epoch"].as_u64().unwrap_or(1);
-        let p_arr = link["pair_hex"].as_array().unwrap();
+        let ep = obj["epoch"]
+            .as_u64()
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "missing or invalid cross-link epoch"))?;
+        let p_arr = link["pair_hex"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_PAIR", "cross-link pair_hex must be array"))?;
+        need(p_arr.len() == 2, "ERR_PAIR", "cross-link pair_hex != 2")?;
         verify_ailee_cose_pair(
             &decode_hex_exact(p_arr[0].as_str().unwrap_or(""), None)?,
             &decode_hex_exact(p_arr[1].as_str().unwrap_or(""), None)?,
@@ -1057,13 +1160,16 @@ fn verify_multi_operator_bundle(
         .unwrap_or(&[]);
     for d in dep_reports {
         validate_dependency_report_epistemics(&d["report"])?;
-        let exp_roles: BTreeMap<String, Value> = d["expected_roles"]
+        let exp_roles_obj = d["expected_roles"]
             .as_object()
-            .unwrap()
+            .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "combined expected_roles must be object"))?;
+        let exp_roles: BTreeMap<String, Value> = exp_roles_obj
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let mans = d["manifests"].as_array().unwrap();
+        let mans = d["manifests"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "combined manifests must be array"))?;
         let ep = d["epoch"].as_u64().unwrap_or(1);
         let obs_r = d.get("observed_rounds").and_then(|v| v.as_array()).map(|v| v.as_slice());
         let prefixes: Option<BTreeMap<String, String>> = d
@@ -1226,6 +1332,13 @@ pub fn verify_opening(
     let dec = &opening["opt_in_decision"];
     let dec_cbor = decode_hex_exact(dec["payload_cbor_hex"].as_str().unwrap_or(""), None)?;
     let dec_obj = decode_cbor(&dec_cbor, false)?.to_json()?;
+    if let Some(dec_pobj) = dec.get("payload_obj") {
+        need(
+            raw_json(dec_pobj)? == raw_json(&dec_obj)?,
+            "ERR_MANIFEST_BINDING",
+            "opt_in_decision payload_obj != decoded payload_cbor_hex",
+        )?;
+    }
     need(
         dec_obj["publish_opt_in"] == Value::Bool(true)
             && dec_obj["public_graph_scope"].as_str() == Some(PUBLIC_GRAPH_SCOPE)
@@ -1240,8 +1353,14 @@ pub fn verify_opening(
         let exe_ed = decode_hex_exact(pctx["executor"]["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
         let exe_pq = decode_hex_exact(pctx["executor"]["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
         need(iss_ed != exe_ed && iss_pq != exe_pq, "ERR_RAW_KEY_ROLE_COLLISION", "private keys collided")?;
-        let ep = prec["epoch"].as_u64().unwrap_or(1);
-        let d_pair = dec["pair_hex"].as_array().unwrap();
+        let ep = prec["epoch"]
+            .as_u64()
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "missing or invalid opening epoch"))?;
+        let d_pair = dec["pair_hex"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_PAIR", "opt_in_decision pair_hex must be array"))?;
+        need(d_pair.len() == 2, "ERR_PAIR", "opt_in_decision pair_hex != 2")?;
         verify_ailee_cose_pair(
             &decode_hex_exact(d_pair[0].as_str().unwrap_or(""), None)?,
             &decode_hex_exact(d_pair[1].as_str().unwrap_or(""), None)?,

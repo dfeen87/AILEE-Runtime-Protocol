@@ -165,3 +165,21 @@ def test_payload_obj_cbor_mismatch_rejected(tmp_path: Path) -> None:
     mpath.write_bytes(raw_json(man))
     with pytest.raises(vr.RegistryError, match="ERR_MANIFEST_BINDING"):
         vr.verify_registry(tmp_path)
+
+
+def test_symlink_operator_and_bundle_rejected(tmp_path: Path) -> None:
+    op_dir, _ = _write_operator(tmp_path, "operator-alpha")
+    outside = tmp_path.parent / "outside-op"
+    outside.mkdir(exist_ok=True)
+    (tmp_path / "operator-link").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(vr.RegistryError, match="symlink disallowed"):
+        vr.verify_registry(tmp_path)
+    (tmp_path / "operator-link").unlink()
+
+    op_file = op_dir / "operator.json"
+    entry = json.loads(op_file.read_bytes())
+    entry["public_bundle_dir"] = "public_bundle_link"
+    op_file.write_bytes(raw_json(entry))
+    (op_dir / "public_bundle_link").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(vr.RegistryError, match="symlink disallowed"):
+        vr.verify_registry(tmp_path)
