@@ -77,7 +77,12 @@ def test_signed_transaction_through_api_and_block_producer(tmp_path, auth_header
                 ))
         state_url = f"{node_url}/api/l2/state"
         before = _wait_for_json(state_url, processes[0], node_log)["total_transactions"]
-        _wait_for_json(f"{api_url}/openapi.json", processes[1], api_log)
+        node_status = _wait_for_json(f"{node_url}/api/status", processes[0], node_log)
+        assert node_status["version"] == "45.0.0"
+        fallback_info = _wait_for_json(f"{node_url}/", processes[0], node_log)
+        assert fallback_info["version"] == "45.0.0"
+        api_info = _wait_for_json(f"{api_url}/openapi.json", processes[1], api_log)["info"]
+        assert api_info["version"] == "45.0.0"
 
         payload, digest = _signed_payload("sender", "recipient", 1000, "memo 🚀\u0000")
         node_submit = f"{node_url}/api/transactions/submit"

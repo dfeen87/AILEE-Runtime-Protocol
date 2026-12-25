@@ -25,7 +25,7 @@ RuntimeState RuntimeProtocol::evaluate_and_record(const posture::PostureEvaluati
                                                   const std::string& operator_id,
                                                   const std::string& operator_sig) {
     RuntimeState state;
-    state.version = "44.0.0";
+    state.version = "45.0.0";
     state.active_epoch_id = active_epoch_id_;
 
     // 1. Operational compartment gate: fail closed if core/governance/ledger is quarantined or isolated
@@ -114,7 +114,7 @@ RuntimeState RuntimeProtocol::authorize_and_record(
     const std::string& transition_context
 ) {
     RuntimeState state;
-    state.version = "44.0.0";
+    state.version = "45.0.0";
     state.active_epoch_id = active_epoch_id_;
 
     // 0. Compartment state machine gate: refuse governed transitions if required compartments are isolated/quarantined

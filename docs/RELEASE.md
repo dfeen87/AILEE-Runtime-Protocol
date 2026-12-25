@@ -1,6 +1,21 @@
 # Release Process (Draft)
 
-## Release candidate: 44.0.0
+## Release candidate: 45.0.0
+
+The v45 candidate hardens the runtime and offline verifier and makes the
+signed L2 transaction envelope mandatory. See the
+[release notes](../CHANGELOG.md#v4500--runtime-and-evidence-hardening) and
+[transaction migration](MEMPOOL_INTEGRATION.md). Runtime 45.0.0, frozen
+Python interop 1.0.0, and Rust verifier source 1.0.1 are versioned separately.
+
+Require the current C++ and Python builds, metadata checks, locked Rust tests,
+frozen conformance, registry and portal checks, RFCXML checks, and isolated
+regtest and signed-submission checks on the candidate. Hosted checks must pass
+on the exact release head. Merge, tag, package publication, and deployment
+are separate author-controlled steps. The verifiable-execution-history
+demonstration is a separate future milestone.
+
+## Historical release candidate: 44.0.0
 
 The v44 candidate opens the frozen `spec/v1` ecosystem via OIDC Trusted
 Publishing (`ailee-interop==1.0.0` and `ailee-verify==1.0.0`, both pinned to

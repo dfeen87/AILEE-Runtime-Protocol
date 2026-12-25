@@ -137,7 +137,7 @@ jobs:
           docker run --rm --user 10001:10001 -v "$RUNNER_TEMP/docker-hb:/work/hb:ro" \
             ailee-interop:phase44-test verify-public-bundle --bundle-dir /work/hb/public_evidence_bundle
 
-      - name: Verify 44.0.0 metadata locks & strict immutability guardrails
+      - name: Verify runtime release metadata and historical immutability
         run: |
           set -euo pipefail
           bash scripts/check-metadata.sh

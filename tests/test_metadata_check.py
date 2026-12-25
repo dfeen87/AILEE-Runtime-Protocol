@@ -12,7 +12,8 @@ FILES = (
     "CMakeLists.txt", "pyproject.toml", "CITATION.cff", "api/config.py",
     "examples/WebServerDemo.cpp", "package.json", "package-lock.json",
     "include/ailee/protocol/RuntimeProtocol.hpp", "api/routers/v37.py",
-    "src/ailee/protocol/RuntimeProtocol.cpp", "README.md", "requirements.txt", "LICENSE"
+    "src/ailee/protocol/RuntimeProtocol.cpp", "src/build/BuildInfo.cpp", "README.md",
+    "requirements.txt", "LICENSE"
 )
 RUNTIME = "src/ailee/protocol/RuntimeProtocol.cpp"
 
@@ -28,7 +29,7 @@ class MetadataCheckTests(unittest.TestCase):
                 for name in FILES:
                     path = root / name
                     text = path.read_text(encoding="utf-8")
-                    path.write_text(text.replace("44.0.0", consistent_version), encoding="utf-8")
+                    path.write_text(text.replace("45.0.0", consistent_version), encoding="utf-8")
             if replacement is not None:
                 (root / RUNTIME).write_text(replacement, encoding="utf-8")
             if other is not None:
@@ -43,10 +44,10 @@ class MetadataCheckTests(unittest.TestCase):
     def test_real_repository_with_duplicate_matching_versions(self):
         result = self.check_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("All version numbers match: 44.0.0", result.stdout)
+        self.assertIn("All version numbers match: 45.0.0", result.stdout)
 
     def test_consistent_but_historical_version_rejected(self):
-        for hist in ("42.0.0", "43.0.0"):
+        for hist in ("42.0.0", "43.0.0", "44.0.0"):
             result = self.check_script(consistent_version=hist)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Version mismatch detected", result.stdout)
@@ -62,10 +63,12 @@ class MetadataCheckTests(unittest.TestCase):
         phase42a = (ROOT / "live-observer/research/phase42a/transport.py").read_text(encoding="utf-8")
 
         for text in (changelog, readme):
+            self.assertIn("v44.0.0", text)
             self.assertIn("v43.0.0", text)
             self.assertIn("v42.0.0", text)
             self.assertIn("v41.0.0", text)
             self.assertIn("v40.0.0", text)
+        self.assertIn("Historical release candidate: 44.0.0", release)
         self.assertIn("Historical release candidate: 43.0.0", release)
         self.assertIn("Historical release candidate: 42.0.0", release)
         self.assertIn("Historical release candidate: 41.0.0", release)
@@ -113,7 +116,7 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertEqual(stack, [], f"Unclosed CDDL delimiter: {stack}")
 
     def test_conflicting_runtime_versions_rejected(self):
-        result = self.check_script('state.version = "38.0.0";\nstate.version = "44.0.0";\n')
+        result = self.check_script('state.version = "38.0.0";\nstate.version = "45.0.0";\n')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CONFLICTING", result.stdout)
 
@@ -128,18 +131,26 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertIn("NOT_FOUND_OR_INVALID", result.stdout)
 
     def test_lockfile_root_package_drift_rejected(self):
-        result = self.check_script(other=("package-lock.json", '"version": "44.0.0"', '"version": "38.0.0"'))
+        result = self.check_script(other=("package-lock.json", '"version": "45.0.0"', '"version": "38.0.0"'))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CONFLICTING", result.stdout)
 
     def test_cmake_fallback_drift_rejected(self):
-        result = self.check_script(other=("CMakeLists.txt", 'set(AILEE_PROTOCOL_VERSION "44.0.0")', 'set(AILEE_PROTOCOL_VERSION "38.0.0")'))
+        result = self.check_script(other=("CMakeLists.txt", 'set(AILEE_PROTOCOL_VERSION "45.0.0")', 'set(AILEE_PROTOCOL_VERSION "38.0.0")'))
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_build_info_fallback_drift_rejected(self):
+        result = self.check_script(other=(
+            "src/build/BuildInfo.cpp",
+            '#define AILEE_PROTOCOL_VERSION "45.0.0"',
+            '#define AILEE_PROTOCOL_VERSION "44.0.0"',
+        ))
         self.assertNotEqual(result.returncode, 0)
 
     def test_runtime_header_drift_rejected(self):
-        result = self.check_script(other=("include/ailee/protocol/RuntimeProtocol.hpp", 'version{"44.0.0"}', 'version{"38.0.0"}'))
+        result = self.check_script(other=("include/ailee/protocol/RuntimeProtocol.hpp", 'version{"45.0.0"}', 'version{"38.0.0"}'))
         self.assertNotEqual(result.returncode, 0)
 
     def test_legacy_status_drift_rejected(self):
-        result = self.check_script(other=("api/routers/v37.py", '"version": "44.0.0"', '"version": "38.0.0"'))
+        result = self.check_script(other=("api/routers/v37.py", '"version": "45.0.0"', '"version": "38.0.0"'))
         self.assertNotEqual(result.returncode, 0)

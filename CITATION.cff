@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
-version: 44.0.0
+version: 45.0.0
 doi: "10.5281/zenodo.25637669"
 identifiers:
   - type: doi
@@ -23,13 +23,9 @@ license: MIT
 abstract: >
   AILEE-Core is a Bitcoin-anchored research runtime separating deterministic
   execution, asynchronous observation, context-bound authority, and governed
-  recovery. Version 44.0.0 builds on the frozen v1 wire contract (`spec/v1/`)
-  with OIDC Trusted Publishing for PyPI (`ailee-interop==1.0.0`), crates.io
-  (`ailee-verify==1.0.0`), and `ghcr.io`, a fail-closed GitHub Pages protocol
-  portal and verifiable public heartbeat, a PR-driven external operator
-  registry, an independent Rust verifier passing all 43 conformance fixtures,
-  and an RFCXML v3 IETF Individual Internet-Draft while retaining all
-  historical epistemic boundaries.
+  recovery. Version 45.0.0 hardens transaction authorization, audit continuity,
+  and offline verification of evidence while retaining the frozen v1 wire
+  contract and its historical verification boundaries.
 keywords:
   - Bitcoin
   - Layer-2

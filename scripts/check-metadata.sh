@@ -4,7 +4,7 @@
 
 set -e
 
-EXPECTED_VERSION="44.0.0"
+EXPECTED_VERSION="45.0.0"
 
 echo "🔍 AILEE-Core Metadata Consistency Check"
 echo "========================================"
@@ -13,6 +13,7 @@ echo ""
 # Extract versions from different files
 CMAKE_VERSION=$(grep "project(AILEE_Core VERSION" CMakeLists.txt | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' || echo "NOT_FOUND")
 CMAKE_FALLBACK_VERSION=$(grep 'set(AILEE_PROTOCOL_VERSION "' CMakeLists.txt | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' || echo "NOT_FOUND")
+BUILD_INFO_FALLBACK_VERSION=$(grep '^#define AILEE_PROTOCOL_VERSION "' src/build/BuildInfo.cpp | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' || echo "NOT_FOUND")
 PYPROJECT_VERSION=$(grep "^version = " pyproject.toml | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' || echo "NOT_FOUND")
 CITATION_VERSION=$(grep "^version: " CITATION.cff | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' || echo "NOT_FOUND")
 API_VERSION=$(grep -A 1 "app_version" api/config.py | grep "default=" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' || echo "NOT_FOUND")
@@ -52,6 +53,7 @@ README_VERSION=$(grep 'Current Version number:' README.md | grep -Eo '[0-9]+\.[0
 echo "📌 Version Numbers:"
 echo "  CMakeLists.txt:                $CMAKE_VERSION"
 echo "  CMake protocol default:        $CMAKE_FALLBACK_VERSION"
+echo "  BuildInfo protocol fallback:   $BUILD_INFO_FALLBACK_VERSION"
 echo "  pyproject.toml:                $PYPROJECT_VERSION"
 echo "  CITATION.cff:                  $CITATION_VERSION"
 echo "  api/config.py:                 $API_VERSION"
@@ -66,7 +68,7 @@ echo ""
 
 # Check version consistency
 VERSION_MATCH=true
-for version in "$CMAKE_VERSION" "$CMAKE_FALLBACK_VERSION" "$PYPROJECT_VERSION" "$CITATION_VERSION" "$API_VERSION" "$WEBDEMO_VERSION" "$PACKAGE_VERSION" "$LOCK_VERSION" "$HEADER_VERSION" "$LEGACY_STATUS_VERSION" "$RUNTIME_VERSION" "$README_VERSION"; do
+for version in "$CMAKE_VERSION" "$CMAKE_FALLBACK_VERSION" "$BUILD_INFO_FALLBACK_VERSION" "$PYPROJECT_VERSION" "$CITATION_VERSION" "$API_VERSION" "$WEBDEMO_VERSION" "$PACKAGE_VERSION" "$LOCK_VERSION" "$HEADER_VERSION" "$LEGACY_STATUS_VERSION" "$RUNTIME_VERSION" "$README_VERSION"; do
     if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$version" != "$EXPECTED_VERSION" ]] || [[ "$version" != "$CMAKE_VERSION" ]]; then
         VERSION_MATCH=false
     fi

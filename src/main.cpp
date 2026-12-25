@@ -1,6 +1,6 @@
 // Licensed under the MIT License
 // Copyright (c) 2026 Don Michael Feeney Jr.
-// AILEE-Core Node [v2.0.0-Production-Ready]
+// AILEE-Core runtime node
 // Enhanced with distributed task orchestration, advanced monitoring, and unified architecture
 
 #include <iostream>
@@ -891,7 +891,7 @@ private:
                 
                 ailee::NodeStatus status;
                 status.running = true;
-                status.version = "2.0.0";
+                status.version = ailee::build::BuildInfo::getProtocolVersion();
                 status.uptime_seconds = uptime;
                 status.network = cfg_.network;
                 status.total_transactions = 0;
@@ -1129,7 +1129,7 @@ int main(int argc, char* argv[]) {
     installSignalHandlers();
     
     log(LogLevel::INFO, "╔═══════════════════════════════════════════════════╗");
-    log(LogLevel::INFO, "║   AILEE-Core Node [v2.0.0-Production-Ready]      ║");
+    log(LogLevel::INFO, "║   AILEE-Core Node v" + ailee::build::BuildInfo::getProtocolVersion() + "                         ║");
     log(LogLevel::INFO, "║   Enhanced Distributed Orchestration System       ║");
     log(LogLevel::INFO, "╚═══════════════════════════════════════════════════╝");
     std::cout << "AILEE build id: " << AILEE_BUILD_ID << "\n";

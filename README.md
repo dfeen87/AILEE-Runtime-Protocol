@@ -14,7 +14,21 @@
 
 ---
 
-Current Version number: 44.0.0
+Current Version number: 45.0.0
+
+## v45.0.0 — Runtime and Evidence Hardening
+
+AILEE-Core 45 hardens signed L2 transaction admission, runtime authorization,
+audit continuity, and offline evidence verification. Python and C++ now share
+one signed transaction envelope. Clients using the legacy submission format
+must migrate. [Signed transaction format](docs/MEMPOOL_INTEGRATION.md)
+
+The standalone verifier distinguishes disclosed commitments, signed consent,
+and private evidence. Bitcoin inclusion is conditional on an independently
+trusted tip, and FL round replay is separate from real training-proof
+verification. The frozen Wire Spec v1 adoption kit has its own versioning and
+qualification scope. The verifiable-execution-history demonstration is a
+separate future milestone. [v45 release notes](CHANGELOG.md#v4500--runtime-and-evidence-hardening)
 
 ## v44.0.0 — Zero-Cost Public Protocol Distribution, Verifiable Portal, Operator Registry, Rust Verifier & IETF Draft
 

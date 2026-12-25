@@ -8,6 +8,7 @@
 #include "L2State.h"
 #include "BlockProducer.h"
 #include "Mempool.h"
+#include "build/BuildInfo.hpp"
 #include "third_party/httplib.h"
 #include "nlohmann/json.hpp"
 #include "webserver/RouteRegistry.h"
@@ -199,7 +200,7 @@ private:
                 json response;
                 response = {
                     {"name", "AILEE Protocol Core API"},
-                    {"version", "1.0.0"},
+                    {"version", build::BuildInfo::getProtocolVersion()},
                     {"description", "REST API for AILEE Bitcoin Layer-2 Protocol"},
                     {"endpoints", {
                         {"/api/status", "Get node status and health"},
