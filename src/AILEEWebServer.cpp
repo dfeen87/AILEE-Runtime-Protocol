@@ -22,10 +22,20 @@
 #include <sstream>
 #include <chrono>
 #include <atomic>
+#include <openssl/crypto.h>
 
 using json = nlohmann::json;
 
 namespace ailee {
+
+namespace {
+bool constant_time_equals(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    return a.empty() || CRYPTO_memcmp(a.data(), b.data(), a.size()) == 0;
+}
+} // namespace
 
 // Implementation class using PIMPL idiom
 class AILEEWebServer::Impl {
@@ -141,15 +151,30 @@ private:
     }
 
     void setupRoutes() {
-        // 1. Pre-routing handler (CORS + API key)
+        // 1. Pre-routing handler (CORS + path traversal guard + constant-time API key)
         server_->set_pre_routing_handler([this](const httplib::Request& req, httplib::Response& res) {
+            if (req.path.find("..") != std::string::npos) {
+                res.status = 400;
+                json error_response = {
+                    {"error", "Bad Request"},
+                    {"message", "Invalid request path"}
+                };
+                res.set_content(error_response.dump(), "application/json");
+                return httplib::Server::HandlerResponse::Handled;
+            }
+
             // Enforce API key on /api/* routes when a key is configured.
-            if (!config_.api_key.empty() && req.path.find("/api/") == 0) {
-                auto api_key = req.get_header_value("X-API-Key");
-                if (api_key != config_.api_key) {
+            if (!config_.api_key.empty() && req.path.rfind("/api/", 0) == 0) {
+                std::string provided = req.get_header_value("X-API-Key");
+                if (provided.empty()) {
+                    const std::string auth_hdr = req.get_header_value("Authorization");
+                    if (auth_hdr.rfind("Bearer ", 0) == 0) {
+                        provided = auth_hdr.substr(7);
+                    }
+                }
+                if (!constant_time_equals(provided, config_.api_key)) {
                     res.status = 401;
-                    json error_response;
-                    error_response = {
+                    json error_response = {
                         {"error", "Unauthorized"},
                         {"message", "Invalid or missing API key"}
                     };
@@ -638,6 +663,16 @@ private:
                 tx.data = request_body.value("data", "");
                 tx.signature = request_body.value("signature", "");
                 tx.publicKey = request_body.value("public_key", tx.fromAddress);
+                if (tx.fromAddress.empty() || tx.toAddress.empty() || tx.fromAddress == tx.toAddress ||
+                    tx.amount == 0 || tx.txHash.empty()) {
+                    res.status = 400;
+                    json error = {
+                        {"error", "Invalid request"},
+                        {"message", "Invalid sender, recipient, amount, or tx_hash"}
+                    };
+                    res.set_content(error.dump(), "application/json");
+                    return;
+                }
                 tx.status = "pending";
                 tx.blockHeight = 0;
 

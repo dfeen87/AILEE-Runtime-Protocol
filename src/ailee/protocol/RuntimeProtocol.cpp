@@ -28,7 +28,21 @@ RuntimeState RuntimeProtocol::evaluate_and_record(const posture::PostureEvaluati
     state.version = "44.0.0";
     state.active_epoch_id = active_epoch_id_;
 
-    // 1. Posture Evaluation
+    // 1. Operational compartment gate: fail closed if core/governance/ledger is quarantined or isolated
+    for (const char* comp_id : {"core-execution", "alcoa-ledger"}) {
+        const auto comp = compartment_sm_.get_compartment(comp_id);
+        if (comp.state != compartments::CompartmentState::ACTIVE) {
+            state.last_gate_decision.approved = false;
+            state.last_gate_decision.qualified_authorization = false;
+            state.last_gate_decision.rejection_reason =
+                std::string("Compartment not ACTIVE: ") + comp_id + " (" +
+                compartments::CompartmentStateMachine::state_to_string(comp.state) + ")";
+            state.healthy = false;
+            return state;
+        }
+    }
+
+    // 2. Posture Evaluation
     state.posture = posture_engine_.evaluate(posture_input);
 
     // 2. Interpretation
@@ -102,6 +116,20 @@ RuntimeState RuntimeProtocol::authorize_and_record(
     RuntimeState state;
     state.version = "44.0.0";
     state.active_epoch_id = active_epoch_id_;
+
+    // 0. Compartment state machine gate: refuse governed transitions if required compartments are isolated/quarantined
+    for (const char* comp_id : {"core-execution", "governance-gate", "alcoa-ledger"}) {
+        const auto comp = compartment_sm_.get_compartment(comp_id);
+        if (comp.state != compartments::CompartmentState::ACTIVE) {
+            state.last_gate_decision.approved = false;
+            state.last_gate_decision.qualified_authorization = false;
+            state.last_gate_decision.rejection_reason =
+                std::string("Compartment not ACTIVE: ") + comp_id + " (" +
+                compartments::CompartmentStateMachine::state_to_string(comp.state) + ")";
+            state.healthy = false;
+            return state;
+        }
+    }
 
     // 1. Authoritative Posture & Interpretation from telemetry
     state.posture = posture_engine_.evaluate(posture_input);

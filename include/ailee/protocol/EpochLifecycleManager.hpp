@@ -187,7 +187,7 @@ public:
     RecoveryLoadReport recover_from_persistence(
         auth::TrustedKeyRegistry* registry_to_sync = nullptr,
         auth::ReplayNonceRegistry* replay_to_sync = nullptr,
-        bool reject_corrupt_snapshot_fallback = false
+        bool reject_corrupt_snapshot_fallback = true
     );
 
     const std::map<uint64_t, EpochStateRecord>& epochs() const { return epochs_; }

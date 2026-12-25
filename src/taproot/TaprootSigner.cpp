@@ -405,8 +405,15 @@ std::vector<uint8_t> sign_anchor_commit_tx(
         return {};
     }
 
-    uint64_t out_val = 0;
-    std::memcpy(&out_val, &unsigned_tx[offset], 8);
+    uint64_t out_val =
+        static_cast<uint64_t>(unsigned_tx[offset]) |
+        (static_cast<uint64_t>(unsigned_tx[offset + 1]) << 8) |
+        (static_cast<uint64_t>(unsigned_tx[offset + 2]) << 16) |
+        (static_cast<uint64_t>(unsigned_tx[offset + 3]) << 24) |
+        (static_cast<uint64_t>(unsigned_tx[offset + 4]) << 32) |
+        (static_cast<uint64_t>(unsigned_tx[offset + 5]) << 40) |
+        (static_cast<uint64_t>(unsigned_tx[offset + 6]) << 48) |
+        (static_cast<uint64_t>(unsigned_tx[offset + 7]) << 56);
     offset += 8;
 
     if (offset + 1 > unsigned_tx.size()) {
@@ -416,13 +423,19 @@ std::vector<uint8_t> sign_anchor_commit_tx(
     uint8_t spk_len = unsigned_tx[offset];
     offset += 1;
 
-    if (offset + spk_len + 4 > unsigned_tx.size()) {
+    if (offset + spk_len + 5 != unsigned_tx.size()) {
         return {};
     }
 
     std::vector<uint8_t> out_spk;
     out_spk.insert(out_spk.end(), &unsigned_tx[offset], &unsigned_tx[offset + spk_len]);
     offset += spk_len;
+
+    // Unsigned witness stack item count for the single input must be 0x00.
+    if (unsigned_tx[offset] != 0x00) {
+        return {};
+    }
+    offset += 1;
 
     uint32_t locktime =
         static_cast<uint32_t>(unsigned_tx[offset]) |

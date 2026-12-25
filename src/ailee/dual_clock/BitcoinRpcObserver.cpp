@@ -25,9 +25,39 @@ const std::set<std::string>& allowed_read_only_methods() {
 }
 
 size_t write_callback(void* contents, size_t size, size_t nmemb, std::string* out) {
+    constexpr size_t kMaxRpcResponseBytes = 64ULL * 1024ULL * 1024ULL;
     const size_t total = size * nmemb;
+    if (out->size() + total > kMaxRpcResponseBytes) {
+        return 0; // Abort transfer cleanly on oversized response
+    }
     out->append(static_cast<const char*>(contents), total);
     return total;
+}
+
+std::string trim_right_ws(std::string s) {
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+bool is_loopback_rpc_url(const std::string& url) {
+    auto scheme_pos = url.find("://");
+    if (scheme_pos == std::string::npos) return false;
+    std::string rest = url.substr(scheme_pos + 3);
+    auto at_pos = rest.find('@');
+    if (at_pos != std::string::npos) rest = rest.substr(at_pos + 1);
+    auto slash_pos = rest.find('/');
+    if (slash_pos != std::string::npos) rest = rest.substr(0, slash_pos);
+    if (!rest.empty() && rest.front() == '[') {
+        auto close = rest.find(']');
+        std::string host = (close != std::string::npos) ? rest.substr(1, close - 1) : rest;
+        return host == "::1";
+    }
+    auto colon_pos = rest.find(':');
+    std::string host = (colon_pos != std::string::npos) ? rest.substr(0, colon_pos) : rest;
+    std::transform(host.begin(), host.end(), host.begin(), ::tolower);
+    return host == "localhost" || host == "127.0.0.1";
 }
 
 bool ensure_curl_initialized() {
@@ -283,6 +313,12 @@ bool BitcoinCoreRpcObserver::validate_config(std::string* err) const {
         if (err) *err = "Bitcoin RPC URL must be explicitly configured";
         return false;
     }
+    if (config_.mode == OperatingMode::MAINNET_READ_ONLY &&
+        config_.rpc_url.rfind("https://", 0) != 0 &&
+        !is_loopback_rpc_url(config_.rpc_url)) {
+        if (err) *err = "MAINNET_READ_ONLY remote RPC requires https:// TLS transport";
+        return false;
+    }
     return true;
 }
 
@@ -304,13 +340,14 @@ bool BitcoinCoreRpcObserver::resolve_credentials(
         }
         std::string line;
         std::getline(in, line);
+        line = trim_right_ws(std::move(line));
         const size_t colon = line.find(':');
         if (colon == std::string::npos) {
             if (err) *err = "Malformed Bitcoin cookie file format";
             return false;
         }
         out_user = line.substr(0, colon);
-        out_pass = line.substr(colon + 1);
+        out_pass = trim_right_ws(line.substr(colon + 1));
         return true;
     }
     if (err) *err = "External Bitcoin RPC credentials or cookie_file_path required";
@@ -371,6 +408,12 @@ bool BitcoinCoreRpcObserver::call_read_only_rpc(
     headers = curl_slist_append(headers, "content-type: text/plain;");
 
     curl_easy_setopt(curl, CURLOPT_URL, config_.rpc_url.c_str());
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+#ifdef CURLOPT_PROTOCOLS_STR
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+#endif
     curl_easy_setopt(curl, CURLOPT_POST, 1L);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
     curl_easy_setopt(curl, CURLOPT_USERPWD, (user + ":" + pass).c_str());
@@ -535,16 +578,33 @@ bool BitcoinCoreRpcObserver::verify_commitment_in_block(
         return false;
     }
     for (const auto& tx : blk["tx"]) {
-        if (!tx.isObject() || !tx.isMember("vout") || !tx["vout"].isArray()) continue;
-        for (const auto& vout : tx["vout"]) {
-            if (!vout.isObject() || !vout.isMember("scriptPubKey")) continue;
-            const auto& spk = vout["scriptPubKey"];
-            std::string hex_str = spk["hex"].isString() ? spk["hex"].asString() : "";
-            std::transform(hex_str.begin(), hex_str.end(), hex_str.begin(), ::tolower);
-            // Exact canonical OP_RETURN PUSH32 commitment, not a text/substring match.
-            if (hex_str == "6a20" + norm_comm && tx["txid"].isString()) {
-                out_txid = normalize_hex_64(tx["txid"].asString());
-                return is_hex_64(out_txid);
+        if (!tx.isObject()) continue;
+        // 1. Canonical OP_RETURN PUSH32 <32-byte commitment>
+        if (tx.isMember("vout") && tx["vout"].isArray()) {
+            for (const auto& vout : tx["vout"]) {
+                if (!vout.isObject() || !vout.isMember("scriptPubKey")) continue;
+                const auto& spk = vout["scriptPubKey"];
+                std::string hex_str = spk["hex"].isString() ? spk["hex"].asString() : "";
+                std::transform(hex_str.begin(), hex_str.end(), hex_str.begin(), ::tolower);
+                if (hex_str == "6a20" + norm_comm && tx["txid"].isString()) {
+                    out_txid = normalize_hex_64(tx["txid"].asString());
+                    return is_hex_64(out_txid);
+                }
+            }
+        }
+        // 2. Canonical Taproot script-path witness reveal: OP_FALSE OP_IF PUSH32 <comm> OP_ENDIF
+        if (tx.isMember("vin") && tx["vin"].isArray()) {
+            for (const auto& vin : tx["vin"]) {
+                if (!vin.isObject() || !vin.isMember("txinwitness") || !vin["txinwitness"].isArray()) continue;
+                for (const auto& item : vin["txinwitness"]) {
+                    if (!item.isString()) continue;
+                    std::string w_hex = item.asString();
+                    std::transform(w_hex.begin(), w_hex.end(), w_hex.begin(), ::tolower);
+                    if (w_hex == "006320" + norm_comm + "68" && tx["txid"].isString()) {
+                        out_txid = normalize_hex_64(tx["txid"].asString());
+                        return is_hex_64(out_txid);
+                    }
+                }
             }
         }
     }

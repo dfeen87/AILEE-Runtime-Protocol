@@ -19,7 +19,7 @@ namespace {
         bundle.anchor_input.internal_key.fill(0);
         bundle.anchor_input.prev_txid.fill(0);
         bundle.anchor_input.prev_vout = 0;
-        bundle.anchor_input.value_sats = 0;
+        bundle.anchor_input.value_sats = 10000;  // Funded fixture; fee is 1000 satoshis.
 
         bundle.epoch_id = ctx.epoch_id;
         bundle.state_root_hash = state_root;

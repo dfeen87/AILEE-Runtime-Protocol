@@ -123,16 +123,18 @@ void TapLeaf::build_script() {
 std::array<uint8_t, 32> compute_tapleaf_hash(const TapLeaf& leaf) {
     std::array<uint8_t, 32> hash_out;
 
-    // BIP342-style tagged hashing: SHA256(SHA256("TapLeaf") || SHA256("TapLeaf") || leaf_script)
+    // BIP342 tagged hashing: SHA256(SHA256("TapLeaf") || SHA256("TapLeaf") || leaf_version || compact_size(script) || leaf_script)
     const char* tag = "TapLeaf";
     std::array<uint8_t, 32> tag_hash;
     SHA256(reinterpret_cast<const unsigned char*>(tag), std::strlen(tag), tag_hash.data());
 
-    // Prepare buffer: tag_hash || tag_hash || leaf_script
+    // Prepare buffer: tag_hash || tag_hash || 0xC0 || compact_size(script) || leaf_script
     std::vector<uint8_t> buffer;
-    buffer.reserve(32 + 32 + leaf.script.size());
+    buffer.reserve(32 + 32 + 1 + 9 + leaf.script.size());
     buffer.insert(buffer.end(), tag_hash.begin(), tag_hash.end());
     buffer.insert(buffer.end(), tag_hash.begin(), tag_hash.end());
+    buffer.push_back(0xC0);
+    write_compact_size(buffer, leaf.script.size());
     buffer.insert(buffer.end(), leaf.script.begin(), leaf.script.end());
 
     // Compute final hash

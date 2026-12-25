@@ -4,10 +4,13 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
+use ailee_verify::bitcoin::verify_bitcoin_anchor_with_trusted_tip;
 use ailee_verify::cbor::decode_cbor;
 use ailee_verify::conformance::run_conformance_suite;
 use ailee_verify::crypto::{assert_raw_keys_distinct, decode_hex_exact};
+use ailee_verify::dual_clock::verify_dual_clock_bundle;
 use ailee_verify::error::{need, VerifyError};
+use ailee_verify::federated::verify_federated_round_bundle;
 use ailee_verify::graph::{
     analyze_manifests, validate_dependency_report_epistemics, verify_manifest_payload_binding,
     verify_opening, verify_public_bundle,
@@ -94,6 +97,27 @@ enum Commands {
         min_epoch: u64,
         #[arg(long)]
         now: Option<u64>,
+    },
+    /// Verify offline Bitcoin evidence; optionally bind to an independently obtained mainnet tip.
+    VerifyBitcoinAnchor {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Block hash in display order from an independently trusted validating mainnet node.
+        #[arg(long)]
+        trusted_mainnet_tip: Option<String>,
+        /// Verifier-controlled minimum confirmation policy.
+        #[arg(long, default_value_t = 1)]
+        minimum_confirmations: u64,
+    },
+    /// Verify Paper 1 dual-clock epochs, ObservationJournal hash chain, and CheckpointStateMachine invariants
+    VerifyDualClock {
+        #[arg(long)]
+        bundle: PathBuf,
+    },
+    /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
+    VerifyFederatedRound {
+        #[arg(long)]
+        bundle: PathBuf,
     },
 }
 
@@ -421,6 +445,27 @@ fn main() {
             min_epoch,
             now,
         ),
+        Commands::VerifyBitcoinAnchor { bundle, trusted_mainnet_tip, minimum_confirmations } => {
+            read_cli_file(&bundle).and_then(|raw| {
+                let doc: Value = serde_json::from_slice(&raw)
+                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                verify_bitcoin_anchor_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
+            })
+        }
+        Commands::VerifyDualClock { bundle } => {
+            read_cli_file(&bundle).and_then(|raw| {
+                let doc: Value = serde_json::from_slice(&raw)
+                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                verify_dual_clock_bundle(&doc)
+            })
+        }
+        Commands::VerifyFederatedRound { bundle } => {
+            read_cli_file(&bundle).and_then(|raw| {
+                let doc: Value = serde_json::from_slice(&raw)
+                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                verify_federated_round_bundle(&doc)
+            })
+        }
     };
 
     match res {

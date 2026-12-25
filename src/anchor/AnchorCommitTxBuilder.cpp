@@ -2,6 +2,7 @@
 #include "taproot/TaprootScript.h"
 #include "taproot/TaprootTxBuilder.h"
 #include "taproot/TaprootUtils.h"
+#include <stdexcept>
 
 namespace ailee {
 namespace anchor {
@@ -12,6 +13,9 @@ AnchorCommitTx AnchorCommitTxBuilder::build_anchor_commit_tx(
     const AnchorCommitInput& input,
     uint64_t fee_sats
 ) {
+    if (fee_sats > input.value_sats) {
+        throw std::invalid_argument("AnchorCommitTxBuilder: fee_sats exceeds input value_sats");
+    }
     // 1. Calculate the leaf hash from anchor_root and metadata_hash
     taproot::AnchorCommitTapLeaf tapleaf = taproot::TaprootScript::build_anchor_commit_tapleaf(
         anchor_root, metadata_hash);

@@ -169,6 +169,10 @@ def validate_public_key_hex(alg: SignatureAlgorithmEnum, public_key_hex: str) ->
             ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256K1(), pub)
         except ValueError:
             return "Invalid secp256k1 encoded public key point"
+    elif alg in (SignatureAlgorithmEnum.ML_DSA_65, SignatureAlgorithmEnum.UNSUPPORTED_PQ):
+        return f"UNSUPPORTED_CAPABILITY: No validated Python PQ backend for {alg.value}"
+    else:
+        return f"Unsupported signature algorithm: {alg}"
     return None
 
 
@@ -354,6 +358,12 @@ async def register_key(req: RegisterKeyRequest):
     pk_err = validate_public_key_hex(req.algorithm, req.public_key_hex)
     if pk_err:
         raise HTTPException(status_code=422, detail=pk_err)
+    norm_pub = bytes.fromhex(req.public_key_hex.removeprefix("0x")).hex()
+    if any(
+        bytes.fromhex(existing.public_key_hex.removeprefix("0x")).hex() == norm_pub
+        for existing in st.keys.values()
+    ):
+        raise HTTPException(status_code=409, detail="Duplicate raw public key already registered")
 
     st.keys[req.key_id] = RegistryKey(
         key_id=req.key_id,
@@ -377,6 +387,12 @@ async def enroll_key_governed(req: GovernedKeyEnrollRequest):
     pk_err = validate_public_key_hex(req.new_key.algorithm, req.new_key.public_key_hex)
     if pk_err:
         raise HTTPException(status_code=422, detail=pk_err)
+    norm_pub = bytes.fromhex(req.new_key.public_key_hex.removeprefix("0x")).hex()
+    if any(
+        bytes.fromhex(existing.public_key_hex.removeprefix("0x")).hex() == norm_pub
+        for existing in st.keys.values()
+    ):
+        raise HTTPException(status_code=409, detail="Duplicate raw public key already registered")
     if req.envelope.operation != "ENROLL_TRUSTED_KEY":
         raise HTTPException(status_code=422, detail="Envelope operation must be ENROLL_TRUSTED_KEY")
     expected_key_digest = canonical_key_enrollment_digest(req.new_key)

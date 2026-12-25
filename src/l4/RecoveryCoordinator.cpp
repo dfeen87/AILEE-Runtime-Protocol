@@ -135,6 +135,29 @@ void apply_recovery(ClusterNodeState& node, const RecoveryResponse& response) {
     if (!response.full_recovery) {
         return;
     }
+    // Anti-rollback & identity binding guards
+    if (response.epoch < node.engine_state.epoch.l1_height) {
+        return;
+    }
+    if (node.node_id_hash != 0 && response.requester_node_id_hash != 0 &&
+        response.requester_node_id_hash != node.node_id_hash) {
+        return;
+    }
+    bool all_zero_root = true;
+    for (uint8_t b : response.state_root) {
+        if (b != 0) {
+            all_zero_root = false;
+            break;
+        }
+    }
+    if (all_zero_root) {
+        return;
+    }
+    if (response.payload.l1_height != 0 &&
+        (response.payload.l1_height != response.epoch ||
+         std::memcmp(response.payload.target_state_root, response.state_root, 32) != 0)) {
+        return;
+    }
 
     // Overwrite engine_state recovery fields
     node.engine_state.epoch.l1_height = response.epoch;

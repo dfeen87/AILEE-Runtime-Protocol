@@ -102,19 +102,12 @@ async def get_l2_state():
             "health": health_status
         }
     
-    # C++ node not available - return fallback data
+    # C++ node not available - fail closed
     logger.warning("C++ AILEE-Core node unavailable for L2 state")
-    
-    return {
-        "state": {
-            "state_root": "0" * 64,
-            "block_height": 0,
-            "total_transactions": 0,
-            "last_anchor_height": 0,
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        },
-        "health": "cpp_node_unavailable"
-    }
+    raise HTTPException(
+        status_code=503,
+        detail="C++ AILEE-Core node unavailable; L2 state cannot be served",
+    )
 
 
 @router.get("/anchors", response_model=AnchorsResponse)

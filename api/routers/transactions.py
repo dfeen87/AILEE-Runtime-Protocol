@@ -4,9 +4,14 @@ Transaction submission and query endpoints for L2 blockchain
 """
 
 import hashlib
+import json
 import logging
+import os
 from datetime import datetime, timezone
 from typing import List, Optional
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from fastapi import APIRouter, HTTPException, Query, Depends
 from pydantic import BaseModel, Field
 
@@ -41,6 +46,21 @@ class TransactionInput(BaseModel):
         None,
         description="Optional transaction data/memo",
         max_length=1000
+    )
+    timestamp: Optional[str] = Field(
+        None,
+        description="Optional client ISO-8601 UTC timestamp signed into tx_hash",
+        max_length=64,
+    )
+    public_key: Optional[str] = Field(
+        None,
+        description="Hex-encoded secp256k1 or Ed25519 public key authorizing the transaction",
+        max_length=512,
+    )
+    signature: Optional[str] = Field(
+        None,
+        description="Hex-encoded signature over tx_hash UTF-8 bytes",
+        max_length=512,
     )
 
 
@@ -77,17 +97,43 @@ class TransactionListResponse(BaseModel):
 
 def compute_transaction_hash(tx_data: dict) -> str:
     """
-    Compute a deterministic hash for a transaction
-    
-    Args:
-        tx_data: Transaction data dictionary
-        
-    Returns:
-        Hexadecimal hash string
+    Compute a canonical collision-free SHA-256 hash for a transaction.
     """
-    # Create deterministic string from transaction data
-    tx_string = f"{tx_data['from_address']}:{tx_data['to_address']}:{tx_data['amount']}:{tx_data.get('data', '')}:{tx_data['timestamp']}"
-    return hashlib.sha256(tx_string.encode('utf-8')).hexdigest()
+    canonical = json.dumps(
+        {
+            "from_address": tx_data["from_address"],
+            "to_address": tx_data["to_address"],
+            "amount": tx_data["amount"],
+            "data": tx_data.get("data") or "",
+            "timestamp": tx_data["timestamp"],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _verify_tx_signature(tx_hash: str, public_key_hex: str, signature_hex: str) -> None:
+    try:
+        pub_bytes = bytes.fromhex(public_key_hex.removeprefix("0x"))
+        sig_bytes = bytes.fromhex(signature_hex.removeprefix("0x"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Malformed public_key or signature hex") from exc
+
+    msg = tx_hash.encode("utf-8")
+    if len(pub_bytes) == 32:
+        try:
+            pub = ed25519.Ed25519PublicKey.from_public_bytes(pub_bytes)
+            pub.verify(sig_bytes, msg)
+            return
+        except (ValueError, InvalidSignature) as exc:
+            raise HTTPException(status_code=401, detail="Invalid Ed25519 transaction signature") from exc
+
+    try:
+        pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256K1(), pub_bytes)
+        pub.verify(sig_bytes, msg, ec.ECDSA(hashes.SHA256()))
+    except (ValueError, InvalidSignature) as exc:
+        raise HTTPException(status_code=401, detail="Invalid secp256k1 transaction signature") from exc
 
 
 @router.post("/submit", response_model=TransactionResponse)
@@ -124,7 +170,7 @@ async def submit_transaction(
             )
         
         # Create transaction data
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = tx.timestamp or datetime.now(timezone.utc).isoformat()
         tx_data = {
             "from_address": tx.from_address,
             "to_address": tx.to_address,
@@ -134,27 +180,41 @@ async def submit_transaction(
             "status": "pending"
         }
         
-        # Compute transaction hash
+        # Compute canonical transaction hash
         tx_hash = compute_transaction_hash(tx_data)
         tx_data["tx_hash"] = tx_hash
+
+        # Fail closed unless valid cryptographic signature is supplied (or explicit opt-out)
+        allow_unsigned = os.getenv("AILEE_ALLOW_UNSIGNED_TX", "0") == "1"
+        if not tx.public_key or not tx.signature:
+            if not allow_unsigned:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Transaction signature and public_key are required",
+                )
+        else:
+            _verify_tx_signature(tx_hash, tx.public_key, tx.signature)
         
-        # Submit transaction to C++ node's mempool via the shared client so
-        # that SSL verification settings and availability tracking are applied.
+        # Submit transaction to C++ node's mempool via the shared client; fail closed if unavailable.
         client = get_ailee_client()
-        try:
-            cpp_response = await client.submit_transaction({
-                "from_address": tx.from_address,
-                "to_address": tx.to_address,
-                "amount": tx.amount,
-                "data": tx.data or "",
-                "tx_hash": tx_hash,
-            })
-            if cpp_response is not None:
-                logger.info(f"Transaction submitted to C++ mempool: {tx_hash[:16]}...")
-            else:
-                logger.warning(f"C++ mempool unavailable; transaction stored locally only")
-        except Exception as e:
-            logger.warning(f"Failed to submit to C++ mempool (will retry): {e}")
+        cpp_payload = {
+            "from_address": tx.from_address,
+            "to_address": tx.to_address,
+            "amount": tx.amount,
+            "data": tx.data or "",
+            "tx_hash": tx_hash,
+        }
+        if tx.public_key and tx.signature:
+            cpp_payload["public_key"] = tx.public_key
+            cpp_payload["signature"] = tx.signature
+
+        cpp_response = await client.submit_transaction(cpp_payload)
+        if cpp_response is None:
+            raise HTTPException(
+                status_code=503,
+                detail="C++ AILEE-Core mempool unavailable or rejected transaction",
+            )
+        logger.info(f"Transaction submitted to C++ mempool: {tx_hash[:16]}...")
         
         # Persist transaction to database (critical for production)
         # Database failure must NOT break mempool acceptance

@@ -5,7 +5,7 @@ Exposes structured snapshots of deterministic key runtime state
 
 import logging
 from typing import List
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from api.l2_client import get_ailee_client
 
@@ -37,27 +37,15 @@ class StateSnapshotResponse(BaseModel):
 async def get_state_snapshot():
     """
     Get Deterministic State Projection Snapshot
-    Proxies to C++ node to query the state-projection module
+    Proxies to C++ node to query the state-projection module.
+    Fails closed (503) when the C++ core node is offline.
     """
     client = get_ailee_client()
     cpp_snapshot = await client.get_state_snapshot()
 
-    if cpp_snapshot:
-        return cpp_snapshot
-
-    # Standalone mock fallback
-    return {
-        "active_sessions": [
-            {"session_id": "session_1", "status": "idle"},
-            {"session_id": "session_2", "status": "active"}
-        ],
-        "broadcast_queues": [
-            {"pending_count": 5, "queue_id": "mempool_queue"},
-            {"pending_count": 1, "queue_id": "anchor_queue"}
-        ],
-        "current_tick_index": 0,
-        "global_tick_count": 0,
-        "replay_active": False,
-        "subsystem_tick_count": 0,
-        "total_ticks": 100
-    }
+    if cpp_snapshot is None:
+        raise HTTPException(
+            status_code=503,
+            detail="C++ AILEE-Core node unavailable; refusing synthetic state snapshot",
+        )
+    return cpp_snapshot

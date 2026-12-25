@@ -5,6 +5,7 @@ Logs all security-sensitive operations for compliance and forensics
 
 import logging
 import json
+import os
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from enum import Enum
@@ -97,7 +98,8 @@ class SecurityAuditLogger:
         self,
         log_file: str = "/var/log/ailee/security-audit.log",
         enable_console: bool = False,
-        enable_hash_chain: bool = True
+        enable_hash_chain: bool = True,
+        allow_tmp_fallback: Optional[bool] = None,
     ):
         """
         Initialize security audit logger
@@ -106,33 +108,43 @@ class SecurityAuditLogger:
             log_file: Path to audit log file
             enable_console: Also log to console
             enable_hash_chain: Enable tamper-evident hash chain
+            allow_tmp_fallback: Allow fallback to tmp dir ONLY when explicitly opted in
         """
         self.log_file = Path(log_file)
         self.enable_console = enable_console
         self.enable_hash_chain = enable_hash_chain
+        if allow_tmp_fallback is None:
+            allow_tmp_fallback = os.getenv("AILEE_ALLOW_AUDIT_TMP_FALLBACK", "0") == "1"
         
-        # Create log directory if it doesn't exist; fall back to /tmp on permission errors
+        # Fail closed if configured audit directory cannot be created unless fallback explicitly opted in
         try:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
+        except OSError as exc:
+            if not allow_tmp_fallback:
+                raise PermissionError(
+                    f"Refusing to start without writable audit log directory {self.log_file.parent}"
+                ) from exc
             fallback = Path("/tmp/ailee-security-audit.log")
             logging.getLogger(__name__).warning(
-                "Cannot create audit log directory %s — falling back to %s",
+                "Cannot create audit log directory %s — falling back to %s (explicit opt-in)",
                 self.log_file.parent,
                 fallback,
             )
             self.log_file = fallback
         
-        # Set up file logger
+        # Set up file logger (clear duplicate handlers on re-init)
         self.logger = logging.getLogger("ailee.security.audit")
         self.logger.setLevel(logging.DEBUG)
         self.logger.propagate = False  # Don't propagate to root logger
+        for existing_handler in list(self.logger.handlers):
+            self.logger.removeHandler(existing_handler)
+            existing_handler.close()
         
         # File handler (append mode)
-        file_handler = logging.FileHandler(self.log_file, mode='a')
-        file_handler.setLevel(logging.DEBUG)
-        file_handler.setFormatter(logging.Formatter('%(message)s'))
-        self.logger.addHandler(file_handler)
+        self._file_handler = logging.FileHandler(self.log_file, mode='a', encoding='utf-8')
+        self._file_handler.setLevel(logging.DEBUG)
+        self._file_handler.setFormatter(logging.Formatter('%(message)s'))
+        self.logger.addHandler(self._file_handler)
         
         # Console handler (optional)
         if enable_console:
@@ -145,8 +157,8 @@ class SecurityAuditLogger:
             )
             self.logger.addHandler(console_handler)
         
-        # Hash chain for tamper evidence
-        self._last_hash = "0" * 64  # Initial hash
+        # Resume hash chain from existing file tail so restarts preserve verify_integrity()
+        self._last_hash = self._load_tail_hash()
         
         # Log that audit logging started
         self.log_event(
@@ -155,6 +167,23 @@ class SecurityAuditLogger:
             message="Security audit logging initialized",
             metadata={"log_file": str(self.log_file)}
         )
+
+    def _load_tail_hash(self) -> str:
+        """Load the hash of the final audit record if log_file already has entries."""
+        if not self.enable_hash_chain or not self.log_file.exists():
+            return "0" * 64
+        last_hash = "0" * 64
+        with open(self.log_file, "r", encoding="utf-8") as fh:
+            for line in fh:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                entry = json.loads(stripped)
+                h = entry.get("hash")
+                if not isinstance(h, str) or len(h) != 64:
+                    raise ValueError("Existing security audit log contains corrupted entry hash")
+                last_hash = h
+        return last_hash
     
     def log_event(
         self,
@@ -194,8 +223,8 @@ class SecurityAuditLogger:
             audit_entry["hash"] = current_hash
             self._last_hash = current_hash
         
-        # Log as JSON
-        log_line = json.dumps(audit_entry, default=str)
+        # Log as canonical JSON and fsync to durable storage
+        log_line = json.dumps(audit_entry, sort_keys=True, separators=(",", ":"), default=str)
         
         # Map severity to logging level
         level_map = {
@@ -207,6 +236,11 @@ class SecurityAuditLogger:
         }
         
         self.logger.log(level_map[severity], log_line)
+        self._file_handler.flush()
+        try:
+            os.fsync(self._file_handler.stream.fileno())
+        except OSError:
+            pass
     
     def _compute_hash(self, entry: Dict[str, Any]) -> str:
         """Compute SHA-256 hash of audit entry for tamper evidence"""
@@ -214,8 +248,8 @@ class SecurityAuditLogger:
         entry_copy = entry.copy()
         entry_copy.pop("hash", None)
         
-        # Convert to deterministic JSON string
-        json_str = json.dumps(entry_copy, sort_keys=True, default=str)
+        # Convert to deterministic canonical JSON string
+        json_str = json.dumps(entry_copy, sort_keys=True, separators=(",", ":"), default=str)
         
         # Compute SHA-256
         return hashlib.sha256(json_str.encode()).hexdigest()

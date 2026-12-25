@@ -101,30 +101,30 @@ public:
     SPVProof(const ProofData& data) : data_(data) {}
 
     /**
-     * Verify the SPV proof against a block header
+     * Verify the SPV proof against an 80-byte Bitcoin block header using
+     * positional Merkle indexing (blockIndex bit determines left vs right child).
      */
     static bool verify(
         const ProofData& proof,
         const std::vector<uint8_t>& blockHeader
     ) {
         // Extract merkle root from block header (bytes 36-68)
-        if (blockHeader.size() < 80) return false;
+        if (blockHeader.size() != 80 || proof.transaction.empty()) return false;
         
         std::vector<uint8_t> merkleRoot(blockHeader.begin() + 36, 
                                        blockHeader.begin() + 68);
         
-        // Calculate tx hash
-        auto txHash = doubleSHA256(proof.transaction);
-        
-        // Verify merkle proof
-        std::vector<uint8_t> currentHash = txHash;
+        // Calculate txid (double-SHA256 of serialized legacy tx without witness)
+        std::vector<uint8_t> currentHash = doubleSHA256(proof.transaction);
+        uint32_t index = proof.blockIndex;
         
         for (const auto& sibling : proof.merkleProof) {
-            // Concatenate and hash
+            if (sibling.size() != 32) return false;
             std::vector<uint8_t> combined;
+            combined.reserve(64);
             
-            // Determine order based on sibling position
-            if (currentHash < sibling) {
+            // Even index => currentHash is left child; odd index => right child.
+            if ((index & 1U) == 0U) {
                 combined.insert(combined.end(), currentHash.begin(), currentHash.end());
                 combined.insert(combined.end(), sibling.begin(), sibling.end());
             } else {
@@ -133,6 +133,7 @@ public:
             }
             
             currentHash = doubleSHA256(combined);
+            index >>= 1U;
         }
         
         return currentHash == merkleRoot;

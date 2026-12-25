@@ -110,6 +110,16 @@ class BitcoinRPCFailoverManager:
                 raise PermissionError("MAINNET_READ_ONLY mode forbids write authority")
             if not opt_in_mainnet_read_only:
                 raise PermissionError("MAINNET_READ_ONLY requires explicit opt_in_mainnet_read_only=True")
+            from urllib.parse import urlparse
+            for ep in endpoints:
+                parsed = urlparse(ep.url)
+                host = (parsed.hostname or "").lower()
+                is_loopback = host in {"localhost", "127.0.0.1", "::1"}
+                if not is_loopback:
+                    if parsed.scheme.lower() != "https" or not ep.use_tls or not ep.verify_tls:
+                        raise PermissionError(
+                            "MAINNET_READ_ONLY remote RPC endpoints require https:// with TLS certificate verification"
+                        )
 
         self.endpoints = sorted(endpoints, key=lambda x: x.priority)
         self.health_check_interval = health_check_interval
@@ -219,15 +229,16 @@ class BitcoinRPCFailoverManager:
     
     def _is_circuit_open(self, endpoint: BitcoinRPCEndpoint) -> bool:
         """Check if circuit breaker is open for endpoint"""
-        if endpoint.url not in self._circuit_open_until:
+        with self._lock:
+            if endpoint.url not in self._circuit_open_until:
+                return False
+
+            if datetime.now() < self._circuit_open_until[endpoint.url]:
+                return True
+
+            # Circuit breaker timeout expired, remove from dict
+            del self._circuit_open_until[endpoint.url]
             return False
-        
-        if datetime.now() < self._circuit_open_until[endpoint.url]:
-            return True
-        
-        # Circuit breaker timeout expired, remove from dict
-        del self._circuit_open_until[endpoint.url]
-        return False
     
     def rpc_call(self, method: str, params: List[Any] = None) -> Any:
         """
@@ -345,7 +356,8 @@ class BitcoinRPCFailoverManager:
                     json=payload,
                     auth=auth,
                     timeout=endpoint.timeout,
-                    verify=endpoint.verify_tls if endpoint.use_tls else False
+                    verify=endpoint.verify_tls if endpoint.use_tls else False,
+                    allow_redirects=False,
                 )
                 
                 response.raise_for_status()

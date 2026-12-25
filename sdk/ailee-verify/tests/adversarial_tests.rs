@@ -1401,3 +1401,326 @@ fn t23_four_axis_opening_and_cli_edge_cases_hardened() {
     .to_string()
     .contains("ERR_ALLOWLIST_SCHEMA"));
 }
+
+#[test]
+fn t24_bitcoin_anchor_pow_segwit_txid_and_merkle_inclusion_and_forgeries() {
+    use ailee_verify::bitcoin::{double_sha256, verify_bitcoin_anchor_bundle, verify_bitcoin_anchor_with_trusted_tip, verify_btc_merkle_inclusion, compact_bits_to_target};
+
+    let comm = [0x42u8; 32];
+    // Build a SegWit transaction with 1 dummy input, 1 OP_RETURN PUSH32 output, and witness data
+    let mut raw_tx = Vec::new();
+    raw_tx.extend_from_slice(&2u32.to_le_bytes()); // version
+    raw_tx.extend_from_slice(&[0x00, 0x01]); // SegWit marker+flag
+    raw_tx.push(1); // vin count
+    raw_tx.extend_from_slice(&[0x11u8; 32]); // prev txid
+    raw_tx.extend_from_slice(&0u32.to_le_bytes()); // vout
+    raw_tx.push(0); // scriptSig len
+    raw_tx.extend_from_slice(&0xffff_ffffu32.to_le_bytes()); // sequence
+    raw_tx.push(1); // vout count
+    raw_tx.extend_from_slice(&0u64.to_le_bytes()); // value
+    raw_tx.push(34); // scriptPubKey len
+    raw_tx.push(0x6a); // OP_RETURN
+    raw_tx.push(0x20); // PUSH32
+    raw_tx.extend_from_slice(&comm);
+    raw_tx.push(1); // 1 witness item
+    raw_tx.push(2); // len 2
+    raw_tx.extend_from_slice(&[0xaa, 0xbb]);
+    raw_tx.extend_from_slice(&0u32.to_le_bytes()); // locktime
+
+    // Legacy txid excludes marker/flag/witness
+    let mut legacy = Vec::new();
+    legacy.extend_from_slice(&2u32.to_le_bytes());
+    legacy.push(1);
+    legacy.extend_from_slice(&[0x11u8; 32]);
+    legacy.extend_from_slice(&0u32.to_le_bytes());
+    legacy.push(0);
+    legacy.extend_from_slice(&0xffff_ffffu32.to_le_bytes());
+    legacy.push(1);
+    legacy.extend_from_slice(&0u64.to_le_bytes());
+    legacy.push(34);
+    legacy.push(0x6a);
+    legacy.push(0x20);
+    legacy.extend_from_slice(&comm);
+    legacy.extend_from_slice(&0u32.to_le_bytes());
+    let txid_le = double_sha256(&legacy);
+    let sib = [0x99u8; 32];
+    let mut pair = [0u8; 64];
+    pair[..32].copy_from_slice(&txid_le);
+    pair[32..].copy_from_slice(&sib);
+    let merkle_root_le = double_sha256(&pair);
+
+    // Easy regtest target bits = 0x207fffff
+    let bits: u32 = 0x207f_ffff;
+    let target = ailee_verify::bitcoin::compact_bits_to_target(bits).unwrap();
+    let mine_header = |prev_le: [u8; 32], mroot: [u8; 32], time: u32| -> (Vec<u8>, [u8; 32]) {
+        for nonce in 0u32..100_000u32 {
+            let mut hdr = Vec::with_capacity(80);
+            hdr.extend_from_slice(&1i32.to_le_bytes());
+            hdr.extend_from_slice(&prev_le);
+            hdr.extend_from_slice(&mroot);
+            hdr.extend_from_slice(&time.to_le_bytes());
+            hdr.extend_from_slice(&bits.to_le_bytes());
+            hdr.extend_from_slice(&nonce.to_le_bytes());
+            let h_le = double_sha256(&hdr);
+            let mut h_be = h_le;
+            h_be.reverse();
+            if h_be <= target {
+                return (hdr, h_le);
+            }
+        }
+        panic!("failed mining regtest header");
+    };
+
+    let (h0, h0_hash) = mine_header([0x01u8; 32], merkle_root_le, 1_700_000_000);
+    let (h1, h1_hash) = mine_header(h0_hash, [0x22u8; 32], 1_700_000_600);
+
+    let bundle = json!({
+        "headers_hex": [hex::encode(&h0), hex::encode(&h1)],
+        "anchor_header_index": 0,
+        "required_confirmations": 2,
+        "anchor_tx_hex": hex::encode(&raw_tx),
+        "tx_index": 0,
+        "merkle_branch_hex": [hex::encode(sib)],
+        "commitment_hex": hex::encode(comm),
+    });
+    let ok = verify_bitcoin_anchor_bundle(&bundle).expect("valid bitcoin anchor");
+    assert_eq!(ok["verified"], true);
+    assert_eq!(ok["confirmations"], 2);
+    assert_eq!(ok["commitment_kind"], "OP_RETURN_PUSH32");
+    assert_eq!(ok["mainnet_anchored"], false);
+    assert_eq!(ok["consensus_or_freshness_independently_verified"], false);
+    assert!(verify_bitcoin_anchor_with_trusted_tip(&bundle, None, 3).is_err());
+    // Even a matching caller-provided pin cannot convert regtest work into mainnet evidence.
+    let mut tip = h1_hash;
+    tip.reverse();
+    assert!(verify_bitcoin_anchor_with_trusted_tip(&bundle, Some(&hex::encode(tip)), 1)
+        .unwrap_err().to_string().contains("ERR_BTC_TRUST"));
+    // Out-of-range Merkle index bits must not be silently ignored.
+    assert!(verify_btc_merkle_inclusion(txid_le, merkle_root_le, &[sib], 2).is_err());
+    assert!(compact_bits_to_target(0x01003456).is_err()); // decodes to zero
+    assert!(compact_bits_to_target(0x23010000).is_err()); // overflow
+
+    // 1. Insufficient confirmations fails closed
+    let mut short_b = bundle.clone();
+    short_b["required_confirmations"] = json!(3);
+    assert!(verify_bitcoin_anchor_bundle(&short_b)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_BTC_CONFIRMATIONS"));
+
+    // The evidence cannot supply its own trust root or select lower confirmation policy.
+    let mut self_pinned = bundle.clone();
+    self_pinned["trusted_mainnet_tip"] = json!(hex::encode(tip));
+    assert_eq!(verify_bitcoin_anchor_bundle(&self_pinned).unwrap()["mainnet_anchored"], false);
+    let mut zero_confs = bundle.clone();
+    zero_confs["required_confirmations"] = json!(0);
+    assert!(verify_bitcoin_anchor_bundle(&zero_confs).is_err());
+    let mut wrong_index = bundle.clone();
+    wrong_index["tx_index"] = json!(u64::MAX);
+    assert!(verify_bitcoin_anchor_bundle(&wrong_index).is_err());
+
+    // Rebuild a self-consistent fixture whose output is not OP_RETURN; proof must
+    // reject witness-only and claimed-key-only commitments even with valid txid inclusion.
+    let make_bundle = |script: &[u8], witness: &[u8]| {
+        // Preserve the fixture through the output value (57 bytes).
+        let mut tx = raw_tx[..57].to_vec();
+        tx.push(script.len() as u8);
+        tx.extend_from_slice(script);
+        tx.push(1);
+        tx.push(witness.len() as u8);
+        tx.extend_from_slice(witness);
+        tx.extend_from_slice(&0u32.to_le_bytes());
+        let id = ailee_verify::bitcoin::parse_transaction_for_anchor(&tx).unwrap().txid_le;
+        let (header, _) = mine_header([0x01u8; 32], id, 1_700_000_000);
+        json!({"headers_hex":[hex::encode(header)], "anchor_tx_hex":hex::encode(tx),
+            "tx_index":0, "merkle_branch_hex":[], "commitment_hex":hex::encode(comm)})
+    };
+    let mut fake_witness = vec![0x00, 0x63, 0x20];
+    fake_witness.extend_from_slice(&comm);
+    fake_witness.push(0x68);
+    let witness_only = make_bundle(&[0x51], &fake_witness);
+    assert!(verify_bitcoin_anchor_bundle(&witness_only).unwrap_err().to_string().contains("ERR_BTC_COMMITMENT"));
+    let mut unrelated_p2tr = vec![0x51, 0x20];
+    unrelated_p2tr.extend_from_slice(&[0x99; 32]);
+    let mut claimed = make_bundle(&unrelated_p2tr, &[0xaa]);
+    claimed["expected_taproot_output_pubkey_hex"] = json!(hex::encode([0x99; 32]));
+    assert!(verify_bitcoin_anchor_bundle(&claimed).is_err());
+
+    // Two independently computed fixed output-key vectors using the secp256k1
+    // generator's x-coordinate as the public internal key (no signing needed).
+    let internal = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    for (key, metadata) in [
+        ("f9be374f4ca133d44ac4c21d5212ed74c95e5192d080422bd7ec66dab57e5ede", None),
+        ("1894a37e30d88710a2f6cfdd9ffa2bd8d404051957666372bbbc478c4e0b6c90", Some("24".repeat(32))),
+    ] {
+        let mut script = vec![0x51, 0x20];
+        script.extend_from_slice(&hex::decode(key).unwrap());
+        let mut valid = make_bundle(&script, &[0xaa]);
+        valid["taproot_internal_key_hex"] = json!(internal);
+        if let Some(metadata) = metadata {
+            valid["taproot_metadata_hash_hex"] = json!(metadata);
+        }
+        let result = verify_bitcoin_anchor_bundle(&valid).expect("recomputed Taproot output");
+        assert_eq!(result["commitment_kind"], "TAPROOT_P2TR_RECOMPUTED");
+        assert_eq!(result["mainnet_anchored"], false);
+        let mut wrong_tap = valid.clone();
+        wrong_tap["commitment_hex"] = json!("43".repeat(32));
+        assert!(verify_bitcoin_anchor_bundle(&wrong_tap).is_err());
+        let mut wrong_claim = valid.clone();
+        wrong_claim["expected_taproot_output_pubkey_hex"] = json!("99".repeat(32));
+        assert!(verify_bitcoin_anchor_bundle(&wrong_claim).is_err());
+    }
+
+    // 2. Wrong commitment fails closed
+    let mut bad_comm = bundle.clone();
+    bad_comm["commitment_hex"] = json!(hex::encode([0x43u8; 32]));
+    assert!(verify_bitcoin_anchor_bundle(&bad_comm)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_BTC_COMMITMENT"));
+}
+
+#[test]
+fn t25_dual_clock_paper1_and_journal_and_checkpoint_invariants() {
+    use ailee_verify::dual_clock::verify_dual_clock_bundle;
+
+    let step_root = format!("0x{}", "11".repeat(32));
+    let zero_root = format!("0x{}", "0".repeat(64));
+    let e: u64 = 1;
+    let tick: u64 = 144;
+    let mut pre = Vec::new();
+    pre.extend_from_slice(&e.to_be_bytes());
+    pre.extend_from_slice(&tick.to_be_bytes());
+    pre.extend_from_slice(zero_root.as_bytes());
+    pre.extend_from_slice(step_root.as_bytes());
+    let expected_e = format!("0x{}", sha256_hex(&pre));
+
+    let mut abuf = Vec::new();
+    abuf.extend_from_slice(b"AILEE_ANCHOR_COMMIT_V2|");
+    abuf.extend_from_slice(&e.to_be_bytes());
+    abuf.extend_from_slice(&tick.to_be_bytes());
+    abuf.extend_from_slice(expected_e.as_bytes());
+    let expected_a = format!("0x{}", sha256_hex(&abuf));
+
+    let prev_genesis = sha256_hex(b"AILEE_DUAL_CLOCK_JOURNAL_GENESIS_V39B");
+    let bhash = "aa".repeat(32);
+    let phash = "00".repeat(32);
+    let cw = format!("{:0>64}", "2");
+    let entry_pre = format!(
+        "AILEE_OBS_V1|{prev_genesis}|1|RPC_RECONCILE|1|10|1|{bhash}|{phash}|{cw}|1|regtest|1|VALIDATED|FRESH|ok"
+    );
+    let entry_hash = sha256_hex(entry_pre.as_bytes());
+
+    let doc = json!({
+        "journal_entries": [{
+            "journal_seq": 1,
+            "prev_entry_hash": prev_genesis,
+            "entry_hash": entry_hash,
+            "source": "RPC_RECONCILE",
+            "source_seq": 1,
+            "observed_at_fast_tick": 10,
+            "validation_status": "VALIDATED",
+            "freshness": "FRESH",
+            "detail": "ok",
+            "block": {
+                "height": 1,
+                "block_hash": bhash,
+                "prev_block_hash": phash,
+                "chainwork": cw,
+                "confirmations": 1,
+                "chain_name": "regtest",
+                "connected": true,
+            }
+        }],
+        "checkpoints": [{
+            "state": "CONFIRMATION_QUALIFIED",
+            "on_chain_settled": true,
+            "anchor_inclusion_verified": true,
+            "settlement_txid": "bb".repeat(32),
+            "settlement_block_hash": bhash,
+            "observed_confirmations": 3,
+            "required_confirmations": 3,
+        }],
+        "paper1_empty_model_epochs": [{
+            "epoch_index": 1,
+            "step_root": step_root,
+            "epoch_commitment": expected_e,
+            "anchor_commitment": expected_a,
+        }],
+    });
+    let res = verify_dual_clock_bundle(&doc).expect("valid dual clock bundle");
+    assert_eq!(res["verified"], true);
+    assert_eq!(res["paper1_epochs_checked"], 1);
+
+    // Settled checkpoint without anchor inclusion verification MUST fail
+    let mut spoof_ckpt = doc.clone();
+    spoof_ckpt["checkpoints"][0]["anchor_inclusion_verified"] = json!(false);
+    assert!(verify_dual_clock_bundle(&spoof_ckpt)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_CKPT_INVARIANT"));
+}
+
+#[test]
+fn t26_federated_learning_replay_byzantine_and_cli_smoke() {
+    use ailee_verify::federated::verify_federated_round_bundle;
+
+    let doc = json!({
+        "task": {
+            "task_id": "fl-1",
+            "current_round": 0,
+            "global_model_hash_before": "0x".to_string() + &"aa".repeat(32),
+            "clip_norm": 100.0,
+            "aggregation_strategy": "KRUM",
+            "min_participants": 4,
+            "num_byzantine": 1,
+            "require_zk_proof": false
+        },
+        "deltas": [
+            {"worker_id": "w1", "num_samples_trained": 10, "weights": [1.0, 1.0]},
+            {"worker_id": "w2", "num_samples_trained": 10, "weights": [1.05, 0.95]},
+            {"worker_id": "w3", "num_samples_trained": 10, "weights": [0.98, 1.02]},
+            {"worker_id": "w_byz", "num_samples_trained": 10, "weights": [90.0, -90.0]}
+        ]
+    });
+    let ok = verify_federated_round_bundle(&doc).expect("krum FL round verifies");
+    assert_eq!(ok["verified"], true);
+    assert_eq!(ok["excluded_byzantine_workers"][0], "w_byz");
+    assert_eq!(ok["zk_proof_verified"], false);
+    assert_eq!(ok["worker_identity_authorized"], false);
+    let mut zk_required = doc.clone();
+    zk_required["task"]["require_zk_proof"] = json!(true);
+    assert!(verify_federated_round_bundle(&zk_required).unwrap_err().to_string().contains("ERR_FL_PROOF"));
+    let mut wrong_type = doc.clone();
+    wrong_type["task"]["require_zk_proof"] = json!("false");
+    assert!(verify_federated_round_bundle(&wrong_type).is_err());
+    let mut partial_signature = doc.clone();
+    partial_signature["deltas"][0]["worker_ed25519_pub_hex"] = json!("00".repeat(32));
+    assert!(verify_federated_round_bundle(&partial_signature).is_err());
+
+    // NaN / Inf weight forgery fails closed
+    let mut nan_doc = doc.clone();
+    nan_doc["deltas"][0]["weights"] = json!(["NaN", 1.0]);
+    assert!(verify_federated_round_bundle(&nan_doc)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_FL_NONFINITE"));
+
+    // Model hash mismatch fails closed
+    let mut bad_hash = doc.clone();
+    bad_hash["claimed_model_hash_after"] = json!("ff".repeat(32));
+    assert!(verify_federated_round_bundle(&bad_hash)
+        .unwrap_err()
+        .to_string()
+        .contains("ERR_FL_REPLAY_MISMATCH"));
+
+    // End-to-end CLI smoke on verify-federated-round & verify-dual-clock
+    let tmp = tempfile::tempdir().expect("fl cli tmp");
+    let fl_p = tmp.path().join("fl.json");
+    std::fs::write(&fl_p, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .args(["verify-federated-round", "--bundle", fl_p.to_str().unwrap()])
+        .output()
+        .expect("run verify-federated-round CLI");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+}

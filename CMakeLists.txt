@@ -358,9 +358,10 @@ set(ADAPTER_SOURCES
     src/l1/PolkadotAdapter.cpp
 )
 
-# AmbientAI Sources (new mesh intelligence layer)
+# AmbientAI & Federated Learning Sources (mesh intelligence + FL coordination)
 set(AMBIENT_SOURCES
     src/AmbientAI.cpp
+    src/fl/FederatedLearning.cpp
 )
 
 # WNN Sources (Wave Native Network V11)
@@ -1273,6 +1274,11 @@ if(BUILD_TESTS)
     target_include_directories(v39_laboratory_tests PRIVATE include src)
     target_link_libraries(v39_laboratory_tests PRIVATE ailee_adapters GTest::gtest GTest::gtest_main)
     add_test(NAME V39LaboratoryTests COMMAND v39_laboratory_tests)
+
+    add_executable(fl_coordination_tests tests/test_fl_coordination.cpp)
+    target_include_directories(fl_coordination_tests PRIVATE include src)
+    target_link_libraries(fl_coordination_tests PRIVATE ailee_adapters OpenSSL::Crypto GTest::gtest GTest::gtest_main)
+    add_test(NAME FLCoordinationTests COMMAND fl_coordination_tests)
 
     if(AILEE_ENABLE_ENERGY)
         add_executable(ailee_energy_tests

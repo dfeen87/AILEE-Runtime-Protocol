@@ -55,53 +55,35 @@ class ReplayTickResponse(BaseModel):
 async def get_replay_tick(index: int):
     """
     Get Deterministic Replay Tick by Index
-    Proxies to C++ node to query tick-level introspection
+    Proxies to C++ node to query tick-level introspection.
+    Fails closed (503) when the C++ core node is offline.
     """
+    if index < 0:
+        raise HTTPException(status_code=422, detail="tick index must be non-negative")
     client = get_ailee_client()
     cpp_tick = await client.get_replay_tick_by_index(index)
 
-    if cpp_tick:
-        return cpp_tick
-
-    # Standalone mock fallback
-    return {
-        "cluster_view": {
-            "clock": {
-                "consensus_time": 1000.0,
-                "height": 10,
-                "interval_seconds": 600.0
-            },
-            "coherence": 100.00,
-            "envelopes": [
-                {
-                    "id": 1,
-                    "payload_hash": "mock_hash",
-                    "status": "delivered",
-                    "timestamp": 1005,
-                    "type": "gossip"
-                }
-            ],
-            "node_count": 4,
-            "replay_events": []
-        },
-        "replay_mode_state": "active",
-        "replay_phase": "execution",
-        "scheduler_state_hash": "mock_scheduler_state",
-        "telemetry_json": "{}",
-        "tick_index": index
-    }
+    if cpp_tick is None:
+        raise HTTPException(
+            status_code=503,
+            detail="C++ AILEE-Core node unavailable; refusing synthetic replay tick",
+        )
+    return cpp_tick
 
 
 @router.get("/replay/audit", response_model=List[ReplayTickResponse])
 async def get_replay_audit():
     """
     Get Structured Replay Audit Trail
-    Proxies to C++ node to query file-based audit trail
+    Proxies to C++ node to query file-based audit trail.
+    Fails closed (503) when the C++ core node is offline.
     """
     client = get_ailee_client()
     cpp_audit = await client.get_replay_audit()
 
-    if cpp_audit is not None:
-        return cpp_audit
-
-    return []
+    if cpp_audit is None:
+        raise HTTPException(
+            status_code=503,
+            detail="C++ AILEE-Core node unavailable; replay audit trail unavailable",
+        )
+    return cpp_audit

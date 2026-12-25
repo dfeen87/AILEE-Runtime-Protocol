@@ -328,6 +328,10 @@ bool CheckpointStateMachine::save_to_file(const std::string& path, std::string* 
     }
     root["rollbacks"] = rbs;
 
+    Json::StreamWriterBuilder digest_writer;
+    digest_writer["indentation"] = "";
+    root["state_digest"] = sha256_hex("AILEE_CKPT_SM_V1|" + Json::writeString(digest_writer, root));
+
     const std::filesystem::path target(path);
     if (target.has_parent_path()) {
         std::error_code ec;
@@ -374,6 +378,18 @@ bool CheckpointStateMachine::load_from_file(const std::string& path, CheckpointS
     if (!root.isObject() || root["format"].asString() != "AILEE_CKPT_SM_V1") {
         if (err) *err = "Invalid checkpoint state machine format";
         return false;
+    }
+    if (root.isMember("state_digest")) {
+        const std::string claimed = root["state_digest"].asString();
+        Json::Value check = root;
+        check.removeMember("state_digest");
+        Json::StreamWriterBuilder digest_writer;
+        digest_writer["indentation"] = "";
+        const std::string expected = sha256_hex("AILEE_CKPT_SM_V1|" + Json::writeString(digest_writer, check));
+        if (claimed != expected) {
+            if (err) *err = "Checkpoint state machine state_digest verification failed";
+            return false;
+        }
     }
 
     CheckpointStateMachine parsed(root["required_confirmations"].asUInt64());
