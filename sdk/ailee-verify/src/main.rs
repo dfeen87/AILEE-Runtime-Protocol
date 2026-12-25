@@ -129,6 +129,19 @@ enum Commands {
         #[arg(long)]
         qualification: bool,
     },
+    /// Replay a local operator's synthetic history against independently selected trust pins.
+    VerifyOperatorHistory {
+        #[arg(long)]
+        bundle: PathBuf,
+        #[arg(long)]
+        history_id: String,
+        /// Local public key pins and signed policy digest. Never part of the evidence.
+        #[arg(long)]
+        trust: PathBuf,
+        /// Lowercase SHA-256 of trust.cbor obtained independently of the publisher.
+        #[arg(long)]
+        trust_sha256: String,
+    },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
         #[arg(long)]
@@ -479,6 +492,9 @@ fn main() {
         }
         Commands::VerifyExecutionReplay { bundle, history_id, qualification } => {
             ailee_verify::history::verify_execution_replay(&bundle, &history_id, qualification)
+        }
+        Commands::VerifyOperatorHistory { bundle, history_id, trust, trust_sha256 } => {
+            ailee_verify::history::verify_operator_history(&bundle, &history_id, &trust, &trust_sha256)
         }
         Commands::VerifyFederatedRound { bundle } => {
             read_cli_file(&bundle).and_then(|raw| {

@@ -10,6 +10,9 @@ cannot establish where, when or whether a past run occurred. Both commands
 leave operational authority, ZK proof and history completeness unverified.
 See the [design and threat model](../../docs/EXECUTION_HISTORY.md).
 
+For a separate local trust configuration and fresh signing keys, see the
+[offline operator pilot](OPERATOR.md).
+
 ## Verify a portable prefix
 
 Use this checkout's unreleased commands. The crate version is unchanged.

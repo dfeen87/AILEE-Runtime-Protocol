@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from ailee_interop.cbor import decode_cbor, encode_cbor
 from ailee_interop.crypto import ED_ALG, cose_key_thumbprint, sha256_bytes
@@ -32,17 +33,38 @@ def require(condition: bool, code: str) -> None:
         raise PilotError(code)
 
 
-def policy() -> dict:
-    return {
+@dataclass(frozen=True)
+class Scope:
+    root: bytes
+    issuer: bytes
+    executor: bytes
+    history_id: str | None = None
+
+    def __post_init__(self):
+        keys = (self.root, self.issuer, self.executor)
+        fixtures = (ROOT, ISSUER, EXECUTOR)
+        if self.history_id is None:
+            require(keys == fixtures, "UNTRUSTED_POLICY")
+        else:
+            identifier(self.history_id)
+            require(all(type(k) is bytes and len(k) == 32 for k in keys), "INVALID_KEY")
+            require(len(set(keys)) == 3 and set(keys).isdisjoint(fixtures), "INVALID_KEY_ROLES")
+
+
+QUALIFICATION = Scope(ROOT, ISSUER, EXECUTOR)
+
+
+def policy(scope: Scope = QUALIFICATION) -> dict:
+    body = {
         "profile": "ailee-execution-history/1",
         "mode": "qualification",
         "network": "synthetic-offline",
         "epoch": 1,
         "max_events": MAX_EVENTS,
         "algorithm": "Ed25519",
-        "root": ROOT,
-        "issuer": ISSUER,
-        "executor": EXECUTOR,
+        "root": scope.root,
+        "issuer": scope.issuer,
+        "executor": scope.executor,
         "artifact_sha256": sha256_bytes(ARTIFACT),
         "operation": "add",
         "abi": "i32le,i32le->i32le",
@@ -57,6 +79,10 @@ def policy() -> dict:
             "timeout_ms": TIMEOUT_MS,
         },
     }
+
+    if scope.history_id is not None:
+        body.update(profile="ailee-execution-history/operator-v1", mode="offline_operator", history_id=scope.history_id)
+    return body
 
 
 def message(kind: str, obj: dict) -> bytes:
@@ -90,27 +116,30 @@ def identifier(value: str) -> str:
     return value
 
 
-def request(history_id: str, nonce: str, data: bytes) -> dict:
+def request(history_id: str, nonce: str, data: bytes, scope: Scope = QUALIFICATION) -> dict:
+    require(scope.history_id in (None, history_id), "HISTORY_MISMATCH")
     require(type(data) is bytes and len(data) == 8, "INVALID_INPUT")
     return {
         "history_id": identifier(history_id),
         "nonce": identifier(nonce),
-        "policy_digest": digest("policy", policy()),
+        "policy_digest": digest("policy", policy(scope)),
         "input": data,
         "input_sha256": sha256_bytes(data),
     }
 
 
-def check_grant(grant: dict, history_id: str) -> None:
+def check_grant(grant: dict, history_id: str, scope: Scope = QUALIFICATION) -> None:
     fields(grant, "request", "signature")
     req = grant["request"]
     require(type(req) is dict, "INVALID_REQUEST")
-    expected = request(history_id, req.get("nonce"), req.get("input"))
+    expected = request(history_id, req.get("nonce"), req.get("input"), scope)
     require(encode_cbor(req) == encode_cbor(expected), "INVALID_REQUEST")
-    verify(ISSUER, "request", req, grant["signature"])
+    verify(scope.issuer, "request", req, grant["signature"])
 
 
-def receipt(grant: dict, sequence: int, previous: bytes, version: str, output: bytes) -> dict:
+def receipt(
+    grant: dict, sequence: int, previous: bytes, version: str, output: bytes, scope: Scope = QUALIFICATION
+) -> dict:
     require(type(output) is bytes and len(output) == 4, "INVALID_OUTPUT")
     require(
         type(version) is str
@@ -118,8 +147,8 @@ def receipt(grant: dict, sequence: int, previous: bytes, version: str, output: b
         "UNSUPPORTED_ENGINE",
     )
     req = grant["request"]
-    issuer = cose_key_thumbprint(ED_ALG, ISSUER).hex()
-    executor = cose_key_thumbprint(ED_ALG, EXECUTOR).hex()
+    issuer = cose_key_thumbprint(ED_ALG, scope.issuer).hex()
+    executor = cose_key_thumbprint(ED_ALG, scope.executor).hex()
     nonce = req["history_id"] + "/" + req["nonce"]
     return {
         "sequence": sequence,
@@ -134,11 +163,12 @@ def receipt(grant: dict, sequence: int, previous: bytes, version: str, output: b
     }
 
 
-def check_history(history: dict, history_id: str, *, allow_empty: bool = False) -> None:
+def check_history(history: dict, history_id: str, *, allow_empty: bool = False, scope: Scope = QUALIFICATION) -> None:
+    require(scope.history_id in (None, history_id), "HISTORY_MISMATCH")
     fields(history, "history_id", "policy", "policy_signature", "artifact", "events", "head")
     require(history["history_id"] == identifier(history_id), "HISTORY_MISMATCH")
-    require(encode_cbor(history["policy"]) == encode_cbor(policy()), "UNTRUSTED_POLICY")
-    verify(ROOT, "policy", history["policy"], history["policy_signature"])
+    require(encode_cbor(history["policy"]) == encode_cbor(policy(scope)), "UNTRUSTED_POLICY")
+    verify(scope.root, "policy", history["policy"], history["policy_signature"])
     require(history["artifact"] == ARTIFACT, "INVALID_ARTIFACT")
     events = history["events"]
     require(type(events) is list and len(events) <= MAX_EVENTS, "INVALID_COUNT")
@@ -148,12 +178,12 @@ def check_history(history: dict, history_id: str, *, allow_empty: bool = False) 
     for sequence, event in enumerate(events, 1):
         fields(event, "grant", "receipt", "signature")
         grant, body = event["grant"], event["receipt"]
-        check_grant(grant, history_id)
+        check_grant(grant, history_id, scope)
         require(type(body) is dict, "INVALID_RECEIPT")
-        expected = receipt(grant, sequence, head, body.get("node_version"), body.get("output"))
+        expected = receipt(grant, sequence, head, body.get("node_version"), body.get("output"), scope)
         # Byte equality also rejects CBOR true masquerading as integer 1.
         require(encode_cbor(body) == encode_cbor(expected), "INVALID_RECEIPT")
-        verify(EXECUTOR, "receipt", body, event["signature"])
+        verify(scope.executor, "receipt", body, event["signature"])
         require(body["slot_key"] not in seen, "DUPLICATE_SLOT")
         seen.add(body["slot_key"])
         head = digest("event", event)

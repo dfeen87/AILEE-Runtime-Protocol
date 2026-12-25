@@ -1,0 +1,83 @@
+# Offline operator pilot
+
+This opt-in command has a different trust source from the public
+[qualification fixture](README.md). Use only synthetic data. A successful
+report means that a policy selected locally authorized these signatures and
+the Rust interpreter reproduced every result. It cannot establish production
+authority, independent control of the keys, historical execution or time.
+
+## Select local trust
+
+Start at the repository root on Unix with Python 3.10+, the dependencies of
+the local Python SDK (including cryptography with raw Ed25519 serialization),
+Node 20, 22, 24 or 26, and Rust 1.93.1 with the locked crates cached.
+The shell example simulates separate roles in one private scratch directory
+outside the checkout. Keep secrets out of git. Provisioning generates three
+independent random Ed25519 keys in exclusive 0600 files under a new 0700
+directory. The root signs the closed policy once. Store that key offline.
+Give the issuer and executor only their respective key. The verifier needs
+only public material.
+
+```sh
+set -e
+umask 077
+export PYTHONPATH="$PWD/sdk/ailee-interop"
+cargo +1.93.1 build --offline --locked --manifest-path sdk/ailee-verify/Cargo.toml
+verify="$PWD/sdk/ailee-verify/target/debug/ailee-verify"
+work=$(mktemp -d)
+keys="$work/operator"
+pilot_history_id=0123456789abcdef0123456789abcdef
+op() { python3 -B -m pilots.execution_history.operator "$@"; }
+read_field() { python3 -B -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+op provision --directory "$keys" --history-id "$pilot_history_id" > "$work/provision.json"
+pin=$(read_field trust_sha256 < "$work/provision.json")
+trust="$keys/trust.cbor"
+op init --trust "$trust" --trust-sha256 "$pin" \
+  --executor-key "$keys/executor.key" --state "$work/operator.db"
+append_call() {
+  op issue --trust "$trust" --trust-sha256 "$pin" --issuer-key "$keys/issuer.key" \
+    --nonce "$1" --input-hex "$2" --out "$work/$3.grant"
+  op run --trust "$trust" --trust-sha256 "$pin" --executor-key "$keys/executor.key" \
+    --state "$work/operator.db" --grant "$work/$3.grant" --out "$work/$3.cbor"
+}
+append_call 11111111111111111111111111111111 1100000019000000 one
+check_prefix() {
+  env -i PATH='' "$verify" verify-operator-history --history-id "$pilot_history_id" \
+    --trust "$trust" --trust-sha256 "$pin" "$@"
+}
+check_prefix --bundle "$work/one.cbor"
+```
+
+In a separate verifier installation, obtain the history ID and lowercase
+SHA-256 of the public trust file from your own provisioning records over
+a trusted channel. Do not copy pins from the publisher or compute them
+from delivered evidence. Changing all pins selects a different authority.
+File contents alone cannot tell the verifier who controls that authority.
+Private keys are unencrypted local test material. Discard the scratch
+directory after the experiment. Do not reset a continuing history by
+reprovisioning or reinitializing a missing database.
+
+## Policy and command boundary
+
+The public deterministic CBOR file (at most 1024 bytes) has exactly
+`version = ailee-operator-trust/1`, `history_id`, `root`, `issuer`,
+`executor`, `policy_digest` and `policy_signature`. Keys and the digest
+are 32-byte strings. The 64-byte signature covers the policy message.
+The Python and Rust implementations separately reconstruct the only
+permitted policy. It uses the qualification workload and limits with
+`profile = ailee-execution-history/operator-v1`, `mode = offline_operator`,
+these three distinct role keys and a signed history ID. No public fixture
+identity is allowed in any role. The artifact, ABI, engine, epoch, maximum
+16 events, offline network and resource limits are fixed even for an
+otherwise correctly signed policy.
+
+The grant, journal seal, receipt, domain separation, 32 KiB bound and
+idempotent retry rules follow the [pilot design](../../docs/EXECUTION_HISTORY.md).
+An ambiguous dispatch holds the nonce and prevents further dispatch.
+Run with a new output path on exact retry to recover the original prefix.
+Operator verification always replays. There is no qualification fallback.
+The initial report should show `matched_offline_operator_replay`,
+`replay_verified = true` and output `2a000000`.
+Missing files yield `ERR_HISTORY_MISSING` in Rust. Wrong trust pins or
+scope yield `ERR_OPERATOR_TRUST`. Invalid signatures, malformed data and
+mismatched outputs are fatal. A nonzero exit never carries a success report.

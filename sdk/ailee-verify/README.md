@@ -42,6 +42,9 @@ The supported round strategies are sample-weighted FedAvg, single-winner Krum, c
 
 ### Execution history pilot in this source tree
 
+For locally selected keys, see the [offline operator guide](../../pilots/execution_history/OPERATOR.md)
+and `verify-operator-history --help`. This mode requires an external trust file and pin.
+
 The two unreleased commands below use a separate qualification format.
 From the crate directory after building this checkout, run
 

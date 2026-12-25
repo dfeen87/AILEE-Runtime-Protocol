@@ -1,6 +1,7 @@
-//! Offline authentication and optional deterministic replay of a public qualification profile.
-//! Both commands authenticate the whole prefix before any Wasm is interpreted.
+//! Public qualification and separately pinned offline operator profiles.
+//! Authenticate the whole prefix before any Wasm is interpreted.
 
+mod operator;
 mod wasm;
 
 use std::collections::BTreeSet;
@@ -97,17 +98,22 @@ struct Authority<'a> {
 }
 
 impl<'a> Authority<'a> {
-    fn from_bundle(bundle: &'a Cbor) -> Result<Self> {
+    fn from_bundle(bundle: &'a Cbor, trust: Option<&operator::Trust>) -> Result<Self> {
         let policy = field(bundle, "policy")?;
         let signed = message("policy", policy)?;
         let policy_digest = sha256_bytes(&signed);
         let root = bytes(policy, "root", 32)?;
-        need(
-            hex::encode(root) == ROOT && hex::encode(policy_digest) == POLICY,
-            "ERR_HISTORY_POLICY",
-            "unrecognized qualification key or policy",
-        )?;
-        verify_ed25519(root, &signed, bytes(bundle, "policy_signature", 64)?)?;
+        let signature = bytes(bundle, "policy_signature", 64)?;
+        if let Some(pins) = trust {
+            pins.check(&signed, signature)?;
+        } else {
+            need(
+                hex::encode(root) == ROOT && hex::encode(policy_digest) == POLICY,
+                "ERR_HISTORY_POLICY",
+                "unrecognized qualification key or policy",
+            )?;
+        }
+        verify_ed25519(root, &signed, signature)?;
         let issuer = bytes(policy, "issuer", 32)?;
         let executor = bytes(policy, "executor", 32)?;
         need(
@@ -237,7 +243,7 @@ pub fn verify_execution_assertions(
     expected_id: &str,
     qualification: bool,
 ) -> Result<Value> {
-    verify_prefix(path, expected_id, qualification, Check::Assertions)
+    verify_prefix(path, expected_id, qualification, Check::Assertions, None)
 }
 
 /// Authenticate all supplied assertions and independently evaluate each call.
@@ -247,7 +253,36 @@ pub fn verify_execution_replay(
     expected_id: &str,
     qualification: bool,
 ) -> Result<Value> {
-    verify_prefix(path, expected_id, qualification, Check::Replay)
+    verify_prefix(path, expected_id, qualification, Check::Replay, None)
+}
+
+/// Replay under a locally selected operator policy. No fixture fallback.
+pub fn verify_operator_history(
+    path: &Path,
+    expected_id: &str,
+    trust: &Path,
+    trust_sha256: &str,
+) -> Result<Value> {
+    let pins = operator::Trust::read(trust, trust_sha256, expected_id)?;
+    let mut report = verify_prefix(path, expected_id, false, Check::Replay, Some(&pins))?;
+    report["trust_sha256"] = json!(trust_sha256);
+    report["locally_pinned_policy"] = json!(true);
+    report["independence_proven"] = json!(false);
+    Ok(report)
+}
+
+fn read_cbor(path: &Path, limit: usize) -> Result<Cbor> {
+    let raw = crate::files::read_bounded(path, limit as u64, false).map_err(|e| {
+        let code = if e.kind() == std::io::ErrorKind::NotFound {
+            MISSING
+        } else {
+            "ERR_HISTORY_READ"
+        };
+        VerifyError::new(code, format!("cannot read evidence file: {e}"))
+    })?;
+    let bundle = decode_cbor_with_bounds(&raw, false, limit, MAX_EVENTS, 16)?;
+    need(encode_cbor(&bundle)? == raw, INVALID, "noncanonical bundle")?;
+    Ok(bundle)
 }
 
 fn verify_prefix(
@@ -255,9 +290,10 @@ fn verify_prefix(
     expected_id: &str,
     qualification: bool,
     check: Check,
+    trust: Option<&operator::Trust>,
 ) -> Result<Value> {
     need(
-        qualification,
+        qualification != trust.is_some(),
         "ERR_HISTORY_QUALIFICATION_REQUIRED",
         "public test identities require explicit --qualification",
     )?;
@@ -266,16 +302,7 @@ fn verify_prefix(
         INVALID,
         "expected 32 lowercase hex digits for history ID",
     )?;
-    let raw = crate::files::read_bounded(path, MAX_BYTES as u64, false).map_err(|e| {
-        let code = if e.kind() == std::io::ErrorKind::NotFound {
-            MISSING
-        } else {
-            "ERR_HISTORY_READ"
-        };
-        VerifyError::new(code, format!("cannot read evidence file: {e}"))
-    })?;
-    let bundle = decode_cbor_with_bounds(&raw, false, MAX_BYTES, MAX_EVENTS, 16)?;
-    need(encode_cbor(&bundle)? == raw, INVALID, "noncanonical bundle")?;
+    let bundle = read_cbor(path, MAX_BYTES)?;
     fields(
         &bundle,
         &[
@@ -296,7 +323,7 @@ fn verify_prefix(
         .as_array()
         .ok_or_else(|| VerifyError::new(INVALID, "expected an array of events"))?;
     need(!events.is_empty(), MISSING, "no signed receipts")?;
-    let authority = Authority::from_bundle(&bundle)?;
+    let authority = Authority::from_bundle(&bundle, trust)?;
     let mut seen = BTreeSet::new();
     let mut head = [0u8; 32];
     let mut checked = Vec::with_capacity(events.len());
@@ -333,7 +360,7 @@ fn verify_prefix(
     let policy = field(&bundle, "policy")?;
     let root_id = cose_key_thumbprint(ED_ALG, bytes(policy, "root", 32)?)?;
     let mut report = json!({
-        "mode": "qualification",
+        "mode": text(policy, "mode")?,
         "profile": text(policy, "profile")?,
         "operation": text(policy, "operation")?,
         "engine": text(policy, "engine")?,
@@ -343,9 +370,9 @@ fn verify_prefix(
         "root_kid": hex::encode(root_id),
         "prefix_linked": true,
         "assessment": "authenticated_fixture_assertions",
-        "public_test_keys": true,
+        "public_test_keys": qualification,
         "history_id": expected_id,
-        "policy_digest": POLICY,
+        "policy_digest": hex::encode(authority.policy_digest),
         "issuer_kid": authority.issuer_id,
         "executor_kid": authority.executor_id,
         "count": events.len(),
@@ -361,7 +388,11 @@ fn verify_prefix(
         "time_evidence": "missing"
     });
     if matches!(check, Check::Replay) {
-        report["assessment"] = json!("matched_fixture_replay");
+        report["assessment"] = json!(if qualification {
+            "matched_fixture_replay"
+        } else {
+            "matched_offline_operator_replay"
+        });
         report["replay"] = json!("matched");
         report["replay_engine"] = json!("ailee-wasm-i32/1");
         report["replay_verified"] = json!(true);

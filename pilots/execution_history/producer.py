@@ -1,4 +1,4 @@
-"""Qualification-only issuer and single-store executor. Public test keys only."""
+"""Public fixture helpers and a shared, scope-bound offline execution journal."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import sqlite3
 import stat
 import subprocess
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from ailee_interop.cbor import encode_cbor
@@ -16,12 +17,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .profile import (
     ARTIFACT,
-    EXECUTOR,
     GENESIS,
     MAX_BYTES,
     MAX_EVENTS,
+    QUALIFICATION,
     TIMEOUT_MS,
     PilotError,
+    Scope,
     canonical,
     check_grant,
     check_history,
@@ -43,6 +45,30 @@ _SCHEMA = "CREATE TABLE journal (id INTEGER PRIMARY KEY CHECK (id=1), snapshot B
 def _sign(role: str, kind: str, obj: dict) -> bytes:
     seed = sha256_bytes(b"ailee-history-1-public-test-only/" + role.encode("ascii"))
     return Ed25519PrivateKey.from_private_bytes(seed).sign(message(kind, obj))
+
+
+@dataclass(frozen=True)
+class Executor:
+    scope: Scope
+    key: Ed25519PrivateKey | None = None
+
+    def __post_init__(self):
+        if self.scope == QUALIFICATION:
+            require(self.key is None, "INVALID_KEY_ROLES")
+        else:
+            require(
+                self.key is not None and self.key.public_key().public_bytes_raw() == self.scope.executor,
+                "EXECUTOR_KEY_MISMATCH",
+            )
+
+    def sign(self, kind: str, obj: dict) -> bytes:
+        require(kind in ("receipt", "state"), "INVALID_PURPOSE")
+        if self.scope == QUALIFICATION:
+            return _sign("executor", kind, obj)
+        return self.key.sign(message(kind, obj))
+
+
+FIXTURE_EXECUTOR = Executor(QUALIFICATION)
 
 
 def issue(history_id: str, nonce: str, data: bytes, *, qualification: bool = False) -> bytes:
@@ -71,14 +97,14 @@ def _transaction(path: Path):
             yield db
 
 
-def _seal(history: dict, pending: dict | None) -> bytes:
+def _seal(history: dict, pending: dict | None, executor: Executor = FIXTURE_EXECUTOR) -> bytes:
     body = {"history": history, "pending": pending}
-    sealed = encode_cbor({"body": body, "signature": _sign("executor", "state", body)})
+    sealed = encode_cbor({"body": body, "signature": executor.sign("state", body)})
     require(len(sealed) <= MAX_BYTES, "STATE_TOO_LARGE")
     return sealed
 
 
-def _load(db: sqlite3.Connection, history_id: str) -> tuple[bytes, dict, dict | None]:
+def _load(db: sqlite3.Connection, history_id: str, scope: Scope) -> tuple[bytes, dict, dict | None]:
     require(db.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)], "CORRUPT_STORE")
     require(db.execute("SELECT sql FROM sqlite_schema LIMIT 2").fetchall() == [(_SCHEMA,)], "INVALID_STORE")
     rows = db.execute("SELECT id, snapshot FROM journal LIMIT 2").fetchall()
@@ -88,11 +114,11 @@ def _load(db: sqlite3.Connection, history_id: str) -> tuple[bytes, dict, dict | 
     fields(obj, "body", "signature")
     body = obj["body"]
     fields(body, "history", "pending")
-    verify(EXECUTOR, "state", body, obj["signature"])
+    verify(scope.executor, "state", body, obj["signature"])
     history, pending = body["history"], body["pending"]
-    check_history(history, history_id, allow_empty=True)
+    check_history(history, history_id, allow_empty=True, scope=scope)
     if pending is not None:
-        check_grant(pending, history_id)
+        check_grant(pending, history_id, scope)
         require(len(history["events"]) < MAX_EVENTS, "INVALID_PENDING")
         require(
             all(e["grant"]["request"]["nonce"] != pending["request"]["nonce"] for e in history["events"]),
@@ -108,20 +134,24 @@ def _replace(db: sqlite3.Connection, old: bytes, new: bytes) -> None:
 
 def initialize(path: Path, history_id: str, *, qualification: bool = False) -> None:
     require(qualification is True, "QUALIFICATION_REQUIRED")
-    body = policy()
+    initialize_store(path, history_id, FIXTURE_EXECUTOR, _sign("root", "policy", policy()))
+
+
+def initialize_store(path: Path, history_id: str, executor: Executor, policy_signature: bytes) -> None:
+    scope = executor.scope
     history = {
         "history_id": identifier(history_id),
-        "policy": body,
-        "policy_signature": _sign("root", "policy", body),
+        "policy": policy(scope),
+        "policy_signature": policy_signature,
         "artifact": ARTIFACT,
         "events": [],
         "head": GENESIS,
     }
-    check_history(history, history_id, allow_empty=True)
+    check_history(history, history_id, allow_empty=True, scope=scope)
     os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     with _transaction(path) as db:
         db.execute(_SCHEMA)
-        db.execute("INSERT INTO journal VALUES (1, ?)", (_seal(history, None),))
+        db.execute("INSERT INTO journal VALUES (1, ?)", (_seal(history, None, executor),))
 
 
 def _execute(artifact: bytes, data: bytes) -> tuple[str, bytes]:
@@ -147,11 +177,16 @@ def _execute(artifact: bytes, data: bytes) -> tuple[str, bytes]:
 def submit(path: Path, history_id: str, signed_grant: bytes, *, qualification: bool = False) -> bytes:
     """At most one dispatch per scoped nonce. Any ambiguous reservation remains held."""
     require(qualification is True, "QUALIFICATION_REQUIRED")
+    return dispatch(path, history_id, signed_grant, FIXTURE_EXECUTOR)
+
+
+def dispatch(path: Path, history_id: str, signed_grant: bytes, executor: Executor) -> bytes:
+    scope = executor.scope
     grant = canonical(signed_grant)
-    check_grant(grant, history_id)
+    check_grant(grant, history_id, scope)
     nonce = grant["request"]["nonce"]
     with _transaction(path) as db:
-        raw, history, pending = _load(db, history_id)
+        raw, history, pending = _load(db, history_id, scope)
         events = history["events"]
         for i, event in enumerate(events, 1):
             if event["grant"]["request"]["nonce"] == nonce:
@@ -163,18 +198,18 @@ def submit(path: Path, history_id: str, signed_grant: bytes, *, qualification: b
                 raise PilotError("IDEMPOTENCY_CONFLICT")
             raise PilotError("UNRESOLVED_HOLD")
         require(len(events) < MAX_EVENTS, "HISTORY_FULL")
-        reservation = _seal(history, grant)
+        reservation = _seal(history, grant, executor)
         _replace(db, raw, reservation)
 
     # No dispatch until the reservation commit has returned. Never auto-retry on error.
     version, output = _execute(history["artifact"], grant["request"]["input"])
     with _transaction(path) as db:
-        raw, history, pending = _load(db, history_id)
+        raw, history, pending = _load(db, history_id, scope)
         require(raw == reservation and pending == grant, "RESERVATION_CHANGED")
-        body = receipt(grant, len(history["events"]) + 1, history["head"], version, output)
-        event = {"grant": grant, "receipt": body, "signature": _sign("executor", "receipt", body)}
+        body = receipt(grant, len(history["events"]) + 1, history["head"], version, output, scope)
+        event = {"grant": grant, "receipt": body, "signature": executor.sign("receipt", body)}
         history["events"].append(event)
         history["head"] = digest("event", event)
-        check_history(history, history_id)
-        _replace(db, reservation, _seal(history, None))
+        check_history(history, history_id, scope=scope)
+        _replace(db, reservation, _seal(history, None, executor))
     return encode_cbor(history)

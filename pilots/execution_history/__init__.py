@@ -1,1 +1,1 @@
-"""Synthetic execution history qualification. No operational signing or admission."""
+"""Synthetic execution histories with explicit qualification and offline operator modes."""
