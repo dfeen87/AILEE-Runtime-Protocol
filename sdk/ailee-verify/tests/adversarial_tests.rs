@@ -833,15 +833,25 @@ fn t20_canonical_request_bounds_and_four_five_axis_gates() {
 
     let sk = slot_key_hex("issuer-1", "exec-1", 1, "n-1").unwrap();
     let ik = idempotency_key_hex("issuer-1", "exec-1", &dig, 1, "n-1").unwrap();
-    let g_payload = encode_cbor(&CborValue::from_json(&json!({
+    let exe_spki = sha256_hex(b"exec-spki");
+    let iss_spki = sha256_hex(b"iss-spki");
+    let mut grant = CborValue::from_json(&json!({
         "canonical_request_digest": dig,
         "epoch": 1,
         "idempotency_key": ik,
+        "msg_type": "DispatchGrant",
         "nonce": "n-1",
+        "profile_id": PROFILE_AILEE_COSE,
+        "protocol_version": PROTOCOL_VERSION_42B,
+        "receiver_node_id": "exec-1",
+        "sender_node_id": "issuer-1",
+        "sender_tls_spki_sha256": iss_spki,
         "slot_key": sk,
-    }))
-    .unwrap())
-    .unwrap();
+    })).unwrap();
+    let CborValue::Map(ref mut fields) = grant else { unreachable!() };
+    fields.push((CborValue::Text("canonical_request_bytes".into()), CborValue::Bytes(creq_bytes)));
+    fields.push((CborValue::Text("input_bytes".into()), CborValue::Bytes(input_bytes.to_vec())));
+    let g_payload = encode_cbor(&grant).unwrap();
 
     let build_cose = |alg: i128| -> Vec<u8> {
         let ph = build_ailee_cose_protected_header(
@@ -883,8 +893,6 @@ fn t20_canonical_request_bounds_and_four_five_axis_gates() {
     let pq_cose = build_cose(PQ_ALG);
     let g_dig = cose_pair_digest_hex(&ed_cose, &pq_cose);
 
-    let exe_spki = sha256_hex(b"exec-spki");
-    let iss_spki = sha256_hex(b"iss-spki");
     let receipt_obj = json!({
         "ailee_grant_pair_digest": g_dig,
         "canonical_request_digest": dig,
@@ -893,6 +901,9 @@ fn t20_canonical_request_bounds_and_four_five_axis_gates() {
         "msg_type": "ExecutionReceipt",
         "nonce": "n-1",
         "outcome": "VERIFIED_SUCCESS",
+        "gas_used": 42,
+        "output_hex": "00",
+        "reason": "completed",
         "profile_id": PROFILE_VCP_NATIVE,
         "protocol_version": PROTOCOL_VERSION_42B,
         "receiver_node_id": "issuer-1",
@@ -949,6 +960,37 @@ fn t20_canonical_request_bounds_and_four_five_axis_gates() {
     )
     .unwrap();
     assert_eq!(res4["admitted"], true);
+
+    for invalid_pin in [Value::Null, exe_entry["tls_spki_sha256"].clone()] {
+        let mut bad_issuer = iss_entry.clone();
+        bad_issuer["tls_spki_sha256"] = invalid_pin;
+        let report = evaluate_four_axes(
+            &pair_refs, &g_payload, 1, &r_bundle, &r_cbor, 1,
+            &bad_issuer, &exe_entry, &binding, "ailee-42b-dispatch-v1",
+            PROTOCOL_VERSION_42B, Some(100),
+        ).unwrap();
+        assert_eq!(report["shared_context_binding_valid"], false);
+    }
+
+    let mut forged_binding = binding.clone();
+    let mut forged_receipt = receipt_obj.clone();
+    let wrong_digest = sha256_hex(b"another grant");
+    forged_binding["ailee_grant_pair_digest"] = json!(wrong_digest);
+    forged_receipt["ailee_grant_pair_digest"] = json!(wrong_digest);
+    let forged_cbor = encode_cbor(&CborValue::from_json(&forged_receipt).unwrap()).unwrap();
+    let forged_preimage = vcp_signature_preimage("vcp-executor", 1, "r-nonce-1", 50_000, &forged_cbor);
+    let mut forged_bundle = r_bundle.clone();
+    forged_bundle["ed25519_sig_hex"] = json!(hex::encode(exe_ed.sign(&forged_preimage).to_bytes()));
+    forged_bundle["mldsa65_sig_hex"] = json!(hex::encode(
+        exe_pq_sk.try_sign_with_seed(&[0x7fu8; 32], &forged_preimage, VCP_CTX).unwrap()
+    ));
+    let report = evaluate_four_axes(
+        &pair_refs, &g_payload, 1, &forged_bundle, &forged_cbor, 1,
+        &iss_entry, &exe_entry, &forged_binding, "ailee-42b-dispatch-v1",
+        PROTOCOL_VERSION_42B, Some(100),
+    ).unwrap();
+    assert_eq!(report["vcp_native_bundle_valid"], true);
+    assert_eq!(report["shared_context_binding_valid"], false);
 
     let mut bad_binding = binding;
     bad_binding["slot_key"] = json!(sha256_hex(b"wrong-slot"));
@@ -1066,7 +1108,18 @@ fn t21_cli_verify_opening_and_verify_wire_parity() {
         .expect("run verify-opening g02");
     assert!(out_g02.status.success(), "stderr: {}", String::from_utf8_lossy(&out_g02.stderr));
     let g02_rep: Value = serde_json::from_slice(&out_g02.stdout).unwrap();
-    assert_eq!(g02_rep["private_workload_verified"], true);
+    assert_eq!(g02_rep["opening_verdict"], "COMMITMENTS_AND_SIGNED_CONSENT_VERIFIED");
+    assert_eq!(g02_rep["signed_consent_verified"], true);
+    assert_eq!(g02_rep["private_workload_verified"], false);
+    assert_eq!(g02_rep["private_five_axes_qualified"], false);
+    let mut unchecked_opening = g02["opening"].clone();
+    unchecked_opening["opt_in_decision"]["pair_hex"] = json!(["00", "00"]);
+    let report = verify_opening(&g02["public_bundle"], &g02["public_context"], &unchecked_opening, None).unwrap();
+    assert_eq!(report["opening_verdict"], "DISCLOSURE_COMMITMENTS_VERIFIED");
+    assert_eq!(report["signed_consent_verified"], false);
+    assert_eq!(report["private_workload_verified"], false);
+    let err = verify_opening(&g02["public_bundle"], &g02["public_context"], &unchecked_opening, Some(&g02["private_keys_ctx"])).unwrap_err();
+    assert!(err.to_string().contains("ERR_OPT_IN_SIGNATURE_INVALID"));
     assert_eq!(g02_rep["independence_proven"], false);
 }
 

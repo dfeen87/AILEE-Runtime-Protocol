@@ -671,11 +671,52 @@ fn cbor_str_eq(map: &CborValue, key: &str, expected: &str) -> bool {
     map.map_get_str(key).and_then(|v| v.as_str()) == Some(expected)
 }
 
-fn cbor_opt_str_eq(map: &CborValue, key: &str, expected: &str) -> bool {
-    match map.map_get_str(key) {
-        None => true,
-        Some(v) => v.as_str() == Some(expected),
-    }
+fn fields_allowed(map: &CborValue, required: &[&str], optional: &[&str]) -> bool {
+    map.as_map().is_some_and(|pairs| {
+        required.iter().all(|key| map.map_get_str(key).is_some())
+            && pairs.iter().all(|(key, _)| {
+                key.as_str().is_some_and(|key| required.contains(&key) || optional.contains(&key))
+            })
+    })
+}
+
+fn cbor_uint(value: &CborValue) -> Option<u64> {
+    u64::try_from(value.as_int()?).ok()
+}
+
+fn optional_uints(map: &CborValue, keys: &[&str]) -> bool {
+    keys.iter().all(|key| map.map_get_str(key).is_none_or(|v| cbor_uint(v).is_some()))
+}
+
+fn dispatch_grant_shape(g: &CborValue) -> bool {
+    fields_allowed(g, &[
+        "canonical_request_bytes", "canonical_request_digest", "epoch", "idempotency_key",
+        "input_bytes", "msg_type", "nonce", "profile_id", "protocol_version",
+        "receiver_node_id", "sender_node_id", "sender_tls_spki_sha256", "slot_key",
+    ], &["advisory_utc_ns", "sequence_no"])
+        && optional_uints(g, &["advisory_utc_ns"])
+        && g.map_get_str("sequence_no").is_none_or(|v| cbor_uint(v).is_some_and(|n| n > 0))
+}
+
+fn execution_receipt_shape(r: &CborValue, executor_pq_hex: &str) -> bool {
+    fields_allowed(r, &[
+        "ailee_grant_pair_digest", "canonical_request_digest", "epoch", "gas_used",
+        "idempotency_key", "msg_type", "nonce", "outcome", "output_hex", "profile_id",
+        "protocol_version", "reason", "receiver_node_id", "sender_ed25519_pub_hex",
+        "sender_node_id", "sender_tls_spki_sha256", "slot_key",
+    ], &[
+        "advisory_utc_ns", "exec_deadline_mono_ms", "exec_elapsed_mono_ms", "execution_time_ms",
+        "output_digest", "promotion_allowed", "sender_mldsa65_pub_hex", "sequence_no", "spawn_count",
+    ]) && optional_uints(r, &[
+        "advisory_utc_ns", "exec_deadline_mono_ms", "exec_elapsed_mono_ms", "execution_time_ms",
+    ])
+        && r.map_get_str("sequence_no").is_none_or(|v| cbor_uint(v).is_some_and(|n| n > 0))
+        && r.map_get_str("spawn_count").is_none_or(|v| cbor_uint(v).is_some_and(|n| n <= 1))
+        && r.map_get_str("gas_used").is_some_and(|v| *v == CborValue::Null || cbor_uint(v).is_some())
+        && r.map_get_str("output_hex").is_some_and(|v| *v == CborValue::Null || v.as_str().is_some())
+        && r.map_get_str("reason").and_then(CborValue::as_str).is_some()
+        && r.map_get_str("output_digest").is_none_or(|v| v.as_str().is_some_and(is_lower_hex_64))
+        && r.map_get_str("sender_mldsa65_pub_hex").is_none_or(|v| v.as_str() == Some(executor_pq_hex))
 }
 
 /// Evaluate all 4 independent trust axes for a DispatchGrant / ExecutionReceipt pair.
@@ -732,7 +773,7 @@ pub fn evaluate_four_axes(
     });
 
     let vcp_valid = receipt_cbor.as_ref().is_some_and(|rc| {
-        cbor_opt_str_eq(rc, "sender_ed25519_pub_hex", exe_ed_hex)
+        cbor_str_eq(rc, "sender_ed25519_pub_hex", exe_ed_hex)
             && verify_vcp_hybrid_bundle_json(
                 receipt_bundle,
                 receipt_payload_cbor,
@@ -762,46 +803,52 @@ pub fn evaluate_four_axes(
         if iss_node == exe_node {
             return Some(false);
         }
+        let iss_spki = json_req_lower_hex_64(issuer_entry, "tls_spki_sha256")?;
         let exe_spki = json_req_lower_hex_64(executor_entry, "tls_spki_sha256")?;
-        if json_req_lower_hex_64(issuer_entry, "tls_spki_sha256") == Some(exe_spki) {
+        if iss_spki == exe_spki || !matches!(expected_protocol_version, PROTOCOL_VERSION_42B | PROTOCOL_VERSION_42D)
+            || dispatch_kind != kind_by_msg_and_ver(expected_protocol_version, "DispatchGrant")
+        {
             return Some(false);
         }
         let exp_slot = json_req_lower_hex_64(expected_binding, "slot_key")?;
         let exp_idem = json_req_lower_hex_64(expected_binding, "idempotency_key")?;
         let exp_req = json_req_lower_hex_64(expected_binding, "canonical_request_digest")?;
         let exp_nonce = json_req_nonempty_str(expected_binding, "nonce")?;
-        let exp_epoch = expected_binding.get("epoch").and_then(|v| v.as_u64()).filter(|&e| e >= 1)?;
-        let expected_grant_digest: &str = match expected_binding.get("ailee_grant_pair_digest") {
-            Some(v) => v.as_str().filter(|s| is_lower_hex_64(s))?,
-            None => {
-                if is_lower_hex_64(&pair_dig) {
-                    pair_dig.as_str()
-                } else {
-                    return Some(false);
-                }
-            }
-        };
+        let exp_epoch = expected_binding.get("epoch").and_then(Value::as_u64).filter(|&e| e >= 1)?;
+        let expected_grant_digest = json_req_lower_hex_64(expected_binding, "ailee_grant_pair_digest")?;
+        let req_bytes = gc.map_get_str("canonical_request_bytes")?.as_bytes()?;
+        let input = gc.map_get_str("input_bytes")?.as_bytes()?;
+        let (_, request_digest) =
+            validate_canonical_request_bytes(req_bytes, input, None, Some(expected_protocol_version)).ok()?;
+        if expected_grant_digest != pair_dig || request_digest != exp_req || exp_nonce.len() > 128
+            || slot_key_hex(iss_node, exe_node, i128::from(exp_epoch), exp_nonce).ok()?.as_str() != exp_slot
+            || idempotency_key_hex(iss_node, exe_node, exp_req, i128::from(exp_epoch), exp_nonce).ok()?.as_str() != exp_idem
+        {
+            return Some(false);
+        }
 
-        let grant_matches = cbor_str_eq(gc, "slot_key", exp_slot)
+        let grant_matches = dispatch_grant_shape(gc)
+            && cbor_str_eq(gc, "slot_key", exp_slot)
             && cbor_str_eq(gc, "idempotency_key", exp_idem)
             && cbor_str_eq(gc, "canonical_request_digest", exp_req)
-            && gc.map_get_str("epoch").and_then(|v| v.as_int()) == Some(i128::from(exp_epoch))
+            && gc.map_get_str("epoch").and_then(cbor_uint) == Some(exp_epoch)
             && cbor_str_eq(gc, "nonce", exp_nonce)
-            && cbor_opt_str_eq(gc, "protocol_version", expected_protocol_version)
-            && cbor_opt_str_eq(gc, "profile_id", PROFILE_AILEE_COSE)
-            && cbor_opt_str_eq(gc, "sender_node_id", iss_node)
-            && cbor_opt_str_eq(gc, "receiver_node_id", exe_node);
+            && cbor_str_eq(gc, "msg_type", "DispatchGrant")
+            && cbor_str_eq(gc, "protocol_version", expected_protocol_version)
+            && cbor_str_eq(gc, "profile_id", PROFILE_AILEE_COSE)
+            && cbor_str_eq(gc, "sender_node_id", iss_node)
+            && cbor_str_eq(gc, "receiver_node_id", exe_node)
+            && cbor_str_eq(gc, "sender_tls_spki_sha256", iss_spki);
 
+        let outcome = rc.map_get_str("outcome").and_then(CborValue::as_str)?;
         let terminal = ["VERIFIED_SUCCESS", "VERIFIED_EXECUTION_FAILURE", "TERMINAL_HOLD"];
-        let outcome = rc.map_get_str("outcome").and_then(|v| v.as_str())?;
-        let promo_ok = outcome == "VERIFIED_SUCCESS"
-            || match rc.map_get_str("promotion_allowed") {
-                None => true,
-                Some(CborValue::Bool(false)) => true,
-                _ => false,
-            };
+        let promo_ok = rc.map_get_str("promotion_allowed").is_none_or(|v| match v {
+            CborValue::Bool(allowed) => !allowed || outcome == "VERIFIED_SUCCESS",
+            _ => false,
+        });
 
-        let receipt_matches = cbor_str_eq(rc, "protocol_version", expected_protocol_version)
+        let receipt_matches = execution_receipt_shape(rc, exe_pq_hex)
+            && cbor_str_eq(rc, "protocol_version", expected_protocol_version)
             && cbor_str_eq(rc, "profile_id", PROFILE_VCP_NATIVE)
             && cbor_str_eq(rc, "msg_type", "ExecutionReceipt")
             && cbor_str_eq(rc, "sender_node_id", exe_node)

@@ -4,10 +4,12 @@ use std::path::{Component, Path, PathBuf};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
-use crate::cbor::{decode_cbor, decode_cbor_with_bounds, MAX_FRAME_BYTES, MAX_MAP_ENTRIES};
+use crate::cbor::{
+    decode_cbor, decode_cbor_with_bounds, encode_cbor, CborValue, MAX_FRAME_BYTES, MAX_MAP_ENTRIES,
+};
 use crate::crypto::{
-    compute_field_commitment, compute_public_event_id, decode_hex_exact, raw_json, sha256_bytes,
-    sha256_hex, verify_ailee_cose_pair, verify_vcp_hybrid_bundle_json, ED25519_PUB_BYTES,
+    compute_field_commitment, compute_public_event_id, cose_pair_digest_hex, decode_hex_exact,
+    raw_json, sha256_bytes, sha256_hex, verify_ailee_cose_pair, verify_vcp_hybrid_bundle_json, ED25519_PUB_BYTES,
     MLDSA65_PUB_BYTES,
 };
 use crate::error::{need, Result, VerifyError};
@@ -15,6 +17,8 @@ use crate::transparency::{
     evaluate_corc_round, merkle_root, parse_c2sp_checkpoint_note, verify_c2sp_cosignature,
     verify_merkle_consistency, verify_rfc9942_sidecar, WITNESS_IDS,
 };
+
+use crate::wire::{evaluate_four_axes, validate_canonical_request_bytes, PROTOCOL_VERSION_42D};
 
 pub const PUBLIC_GRAPH_SCOPE: &str = "ailee-42e-public-graph-v1";
 pub const EP_NOTICE: &str =
@@ -1277,6 +1281,12 @@ pub fn verify_opening(
             "opening_kind": "selective",
             "public_event_id": vid,
             "public_relationships_valid": true,
+            "opening_verdict": "SELECTIVE_COMMITMENTS_VERIFIED",
+            "commitments_verified": true,
+            "signed_consent_verified": false,
+            "private_signatures_and_binding_verified": false,
+            "private_sidecar_inclusion_verified": false,
+            "private_five_axes_qualified": false,
             "private_workload_verified": false,
             "independence_proven": false,
         }));
@@ -1305,7 +1315,9 @@ pub fn verify_opening(
 
     let prec = &opening["private_record"];
     need(
-        prec["outcome"].as_str() == vobj["outcome_class"].as_str(),
+        prec["outcome"].as_str().is_some()
+            && prec["outcome"] == vobj["outcome_class"]
+            && opening["outcome_class"] == prec["outcome"],
         "ERR_OUTCOME_CLASS_MISMATCH",
         "outcome_class mismatch",
     )?;
@@ -1336,34 +1348,44 @@ pub fn verify_opening(
         "continuity_ref value mismatch",
     )?;
 
+    let ep = prec["epoch"]
+        .as_u64()
+        .filter(|&e| e >= 1)
+        .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "missing or invalid opening epoch"))?;
     let dec = &opening["opt_in_decision"];
     let dec_cbor = decode_hex_exact(dec["payload_cbor_hex"].as_str().unwrap_or(""), None)?;
-    let dec_obj = decode_cbor(&dec_cbor, false)?.to_json()?;
-    if let Some(dec_pobj) = dec.get("payload_obj") {
-        need(
-            raw_json(dec_pobj)? == raw_json(&dec_obj)?,
-            "ERR_MANIFEST_BINDING",
-            "opt_in_decision payload_obj != decoded payload_cbor_hex",
-        )?;
-    }
+    let decision = decode_cbor(&dec_cbor, false)?;
+    let dec_obj = decision.to_json()?;
     need(
-        dec_obj["publish_opt_in"] == Value::Bool(true)
-            && dec_obj["public_graph_scope"].as_str() == Some(PUBLIC_GRAPH_SCOPE)
-            && dec_obj["idempotency_key"] == prec["idempotency_key"],
+        encode_cbor(&decision)? == dec_cbor
+            && raw_json(&dec["payload_obj"])? == raw_json(&dec_obj)?,
+        "ERR_MANIFEST_BINDING",
+        "opt_in_decision payload does not match canonical CBOR",
+    )?;
+    let idem = prec["idempotency_key"].as_str().unwrap_or("");
+    let coarse_window = decision.map_get_str("coarse_window_seconds")
+        .and_then(CborValue::as_int).and_then(|n| u64::try_from(n).ok()).filter(|n| *n > 0);
+    need(
+        decision.as_map().is_some_and(|map| map.len() == 6)
+            && decision.map_get_str("publish_opt_in") == Some(&CborValue::Bool(true))
+            && decision.map_get_str("schema").and_then(CborValue::as_str) == Some("ailee-42e-opt-in-decision-v1")
+            && decision.map_get_str("public_graph_scope").and_then(CborValue::as_str) == Some(PUBLIC_GRAPH_SCOPE)
+            && decision.map_get_str("epoch").and_then(CborValue::as_int) == Some(i128::from(ep))
+            && decision.map_get_str("idempotency_key").and_then(CborValue::as_str) == Some(idem)
+            && is_lower_hex_digest(idem)
+            && coarse_window.is_some_and(|window| vobj["coarse_window_seconds"].as_u64() == Some(window)),
         "ERR_OPT_IN_CONSENT_MISMATCH",
         "opt_in consent mismatch",
     )?;
 
+    let mut signed_consent = false;
+    let mut private_record_verified = false;
     if let Some(pctx) = private_keys_ctx {
         let iss_ed = decode_hex_exact(pctx["issuer"]["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
         let iss_pq = decode_hex_exact(pctx["issuer"]["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
         let exe_ed = decode_hex_exact(pctx["executor"]["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
         let exe_pq = decode_hex_exact(pctx["executor"]["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
         need(iss_ed != exe_ed && iss_pq != exe_pq, "ERR_RAW_KEY_ROLE_COLLISION", "private keys collided")?;
-        let ep = prec["epoch"]
-            .as_u64()
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "missing or invalid opening epoch"))?;
         let d_pair = dec["pair_hex"]
             .as_array()
             .ok_or_else(|| VerifyError::new("ERR_PAIR", "opt_in_decision pair_hex must be array"))?;
@@ -1384,43 +1406,60 @@ pub fn verify_opening(
         .map_err(|_| VerifyError::new("ERR_OPT_IN_SIGNATURE_INVALID", "opt-in signature invalid"))?;
         need(prec["spawn_count"].as_u64() == Some(1), "ERR_SPAWN_COUNT", "spawn_count != 1")?;
 
-        let has_grant_cbor = prec.get("grant_payload_cbor_hex").is_some_and(|v| !v.is_null());
-        let has_receipt_cbor = prec.get("receipt_payload_cbor_hex").is_some_and(|v| !v.is_null());
-        let has_bare_cbor = prec.get("private_bare_payload_cbor_hex").is_some_and(|v| !v.is_null());
-        let has_sidecar = prec.get("private_rfc9942_sidecar").is_some_and(|v| !v.is_null());
-        if has_grant_cbor || has_receipt_cbor || has_bare_cbor || has_sidecar {
+        signed_consent = true;
+        let required_artifacts = [
+            "grant_payload_cbor_hex", "grant_pair_ed_hex", "grant_pair_pq_hex",
+            "receipt_payload_cbor_hex", "private_bare_payload_cbor_hex", "private_bare_ed_hex",
+            "private_bare_pq_hex", "private_rfc9942_sidecar",
+        ];
+        let has_bundle = prec.get("receipt_bundle_json").is_some() || prec.get("receipt_bundle").is_some();
+        if has_bundle || required_artifacts.iter().any(|key| prec.get(key).is_some()) {
             need(
-                has_grant_cbor && has_receipt_cbor && has_bare_cbor,
+                has_bundle && required_artifacts.iter().all(|key| prec.get(key).is_some_and(|v| !v.is_null())),
                 "ERR_SHARED_CONTEXT_BINDING",
-                "incomplete private 5-axis record artifacts in opening",
+                "incomplete private record artifacts in opening",
             )?;
             let g_cbor = decode_hex_exact(prec["grant_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
             let r_cbor = decode_hex_exact(prec["receipt_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
             let b_cbor = decode_hex_exact(prec["private_bare_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
-            let g_obj = decode_cbor(&g_cbor, false)?.to_json()?;
-            let r_obj = decode_cbor(&r_cbor, false)?.to_json()?;
-            let b_obj = decode_cbor(&b_cbor, false)?.to_json()?;
-            let d_kind = prec.get("dispatch_kind").and_then(|v| v.as_str()).unwrap_or("ailee-42d-dispatch-v1");
-            let b_kind = prec.get("bare_kind").and_then(|v| v.as_str()).unwrap_or("ailee-42d-bare-continuity-v1");
-            verify_ailee_cose_pair(
-                &decode_hex_exact(prec["grant_pair_ed_hex"].as_str().unwrap_or(""), None)?,
-                &decode_hex_exact(prec["grant_pair_pq_hex"].as_str().unwrap_or(""), None)?,
-                &iss_ed,
-                &iss_pq,
-                &g_cbor,
-                "issuer",
-                ep,
-                d_kind,
-                Some("application/cbor"),
-                true,
-                b"",
-            )?;
-            let rbundle: Value = if let Some(s) = prec.get("receipt_bundle_json").and_then(|v| v.as_str()) {
-                serde_json::from_str(s).map_err(|e| VerifyError::new("ERR_VCP", e.to_string()))?
-            } else {
-                prec["receipt_bundle"].clone()
+            let g = decode_cbor(&g_cbor, false)?;
+            let r = decode_cbor(&r_cbor, false)?;
+            let b = decode_cbor(&b_cbor, false)?;
+            let g_ed = decode_hex_exact(prec["grant_pair_ed_hex"].as_str().unwrap_or(""), None)?;
+            let g_pq = decode_hex_exact(prec["grant_pair_pq_hex"].as_str().unwrap_or(""), None)?;
+            let rbundle: Value = match (prec.get("receipt_bundle_json"), prec.get("receipt_bundle")) {
+                (Some(Value::String(s)), None) => serde_json::from_str(s)
+                    .map_err(|e| VerifyError::new("ERR_VCP", e.to_string()))?,
+                (None, Some(bundle)) if bundle.is_object() => bundle.clone(),
+                _ => return Err(VerifyError::new("ERR_VCP", "expected exactly one receipt bundle")),
             };
-            verify_vcp_hybrid_bundle_json(&rbundle, &r_cbor, &exe_ed, &exe_pq, ep, Some("vcp-executor"), None, crate::crypto::VCP_CTX)?;
+            let context_entry = |role: &str, ed: &[u8], pq: &[u8]| json!({
+                "node_id": pctx[role]["node_id"],
+                "tls_spki_sha256": pctx[role]["tls_spki_sha256"],
+                "ed25519_pub_hex": hex::encode(ed),
+                "mldsa65_pub_hex": hex::encode(pq),
+            });
+            let req_digest = g.map_get_str("canonical_request_digest").and_then(CborValue::as_str);
+            let binding = json!({
+                "slot_key": prec["slot_key"],
+                "idempotency_key": idem,
+                "ailee_grant_pair_digest": prec["ailee_grant_pair_digest"],
+                "canonical_request_digest": req_digest,
+                "epoch": ep,
+                "nonce": prec["nonce"],
+            });
+            let four = evaluate_four_axes(
+                &[&g_ed, &g_pq], &g_cbor, ep, &rbundle, &r_cbor, ep,
+                &context_entry("issuer", &iss_ed, &iss_pq),
+                &context_entry("executor", &exe_ed, &exe_pq),
+                &binding, "ailee-42d-dispatch-v1", PROTOCOL_VERSION_42D, None,
+            )?;
+            need(four["admitted"] == true, "ERR_SHARED_CONTEXT_BINDING", "unverified grant or receipt context")?;
+            let request_bytes = g.map_get_str("canonical_request_bytes").and_then(CborValue::as_bytes)
+                .ok_or_else(|| VerifyError::new("ERR_SHARED_CONTEXT_BINDING", "missing canonical request"))?;
+            let input = g.map_get_str("input_bytes").and_then(CborValue::as_bytes)
+                .ok_or_else(|| VerifyError::new("ERR_SHARED_CONTEXT_BINDING", "missing input bytes"))?;
+            let (request, _) = validate_canonical_request_bytes(request_bytes, input, None, Some(PROTOCOL_VERSION_42D))?;
             let b_ed = decode_hex_exact(prec["private_bare_ed_hex"].as_str().unwrap_or(""), None)?;
             let b_pq = decode_hex_exact(prec["private_bare_pq_hex"].as_str().unwrap_or(""), None)?;
             verify_ailee_cose_pair(
@@ -1431,29 +1470,43 @@ pub fn verify_opening(
                 &b_cbor,
                 "issuer",
                 ep,
-                b_kind,
+                "ailee-42d-bare-continuity-v1",
                 Some("application/json"),
                 true,
                 b"",
             )?;
+            let outcome = prec["outcome"].as_str();
+            let output_matches = if outcome == Some("VERIFIED_SUCCESS") {
+                r.map_get_str("output_hex").and_then(CborValue::as_str).is_some_and(|hex| {
+                    decode_hex_exact(hex, None).is_ok_and(|output| {
+                        let digest = sha256_hex(&output);
+                        request["max_output_bytes"].as_u64().is_some_and(|limit| output.len() as u64 <= limit)
+                            && prec["output_digest"].as_str() == Some(digest.as_str())
+                            && r.map_get_str("output_digest").is_none_or(|v| v.as_str() == Some(digest.as_str()))
+                    })
+                })
+            } else {
+                prec["reason"].as_str().is_some()
+                    && r.map_get_str("reason").and_then(CborValue::as_str) == prec["reason"].as_str()
+            };
             need(
-                g_obj.get("slot_key").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty())
-                    && r_obj.get("canonical_request_digest").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty())
-                    && r_obj.get("ailee_grant_pair_digest").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty())
-                    && g_obj["slot_key"] == prec["slot_key"]
-                    && g_obj["idempotency_key"] == prec["idempotency_key"]
-                    && g_obj["canonical_request_digest"] == r_obj["canonical_request_digest"]
-                    && r_obj["canonical_request_digest"] == b_obj["canonical_request_digest"]
-                    && r_obj["slot_key"] == prec["slot_key"]
-                    && r_obj["idempotency_key"] == prec["idempotency_key"]
-                    && r_obj["ailee_grant_pair_digest"] == prec["ailee_grant_pair_digest"]
-                    && r_obj["outcome"] == b_obj["outcome"]
-                    && b_obj["outcome"] == prec["outcome"]
-                    && prec["outcome"] == vobj["outcome_class"],
+                b.as_map().is_some() && encode_cbor(&b)? == b_cbor
+                    && b.map_get_str("slot_key").and_then(CborValue::as_str) == prec["slot_key"].as_str()
+                    && b.map_get_str("idempotency_key").and_then(CborValue::as_str) == Some(idem)
+                    && b.map_get_str("canonical_request_digest").and_then(CborValue::as_str) == req_digest
+                    && b.map_get_str("ailee_grant_pair_digest").and_then(CborValue::as_str) == prec["ailee_grant_pair_digest"].as_str()
+                    && b.map_get_str("epoch").and_then(CborValue::as_int) == Some(i128::from(ep))
+                    && b.map_get_str("outcome").and_then(CborValue::as_str) == outcome
+                    && r.map_get_str("outcome").and_then(CborValue::as_str) == outcome
+                    && r.map_get_str("spawn_count").is_none_or(|v| v.as_int() == Some(1))
+                    && prec["private_bare_pair_digest"] == cose_pair_digest_hex(&b_ed, &b_pq)
+                    && ["wasm_module_sha256", "fuel_limit", "memory_limit_bytes", "input_digest"]
+                        .iter().all(|key| request[*key] == prec[*key])
+                    && output_matches,
                 "ERR_SHARED_CONTEXT_BINDING",
-                "private 5-axis binding mismatch",
+                "private grant, receipt, bare continuity, or disclosure binding mismatch",
             )?;
-            if has_sidecar {
+            {
                 let ts_pub = pctx
                     .get("private_ts_pub")
                     .filter(|v| !v.is_null())
@@ -1484,16 +1537,34 @@ pub fn verify_opening(
                 .map_err(|_| VerifyError::new("ERR_INCLUSION_PATH", "sidecar index overflow"))?;
                 verify_rfc9942_sidecar(sc, &b_ed, &pt_ed, &pt_pq, &root_arr, tree_size, leaf_idx)?;
             }
+            private_record_verified = true;
         }
     }
 
+    // A single opening proves disclosure, signatures and its signed inclusion
+    // receipt at most. It carries no retained chain walk or witness quorum.
+    let opening_verdict = match (signed_consent, private_record_verified) {
+        (true, true) => "PRIVATE_RECORD_AND_SIDECAR_VERIFIED",
+        (true, false) => "COMMITMENTS_AND_SIGNED_CONSENT_VERIFIED",
+        _ => "DISCLOSURE_COMMITMENTS_VERIFIED",
+    };
     Ok(json!({
         "mode": "verify-opening",
         "opening_kind": "full",
         "public_event_id": vid,
         "outcome_class": vobj["outcome_class"],
         "public_relationships_valid": true,
-        "private_workload_verified": true,
+        "opening_verdict": opening_verdict,
+        "commitments_verified": true,
+        "signed_consent_verified": signed_consent,
+        "private_signatures_and_binding_verified": private_record_verified,
+        "private_sidecar_inclusion_verified": private_record_verified,
+        "private_five_axes_qualified": false,
+        "private_workload_verified": false,
         "independence_proven": false,
     }))
+}
+
+fn is_lower_hex_digest(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
