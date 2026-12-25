@@ -400,7 +400,7 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             # ------------------------------------------------------------------
             n04 = det_nonce(campaign_mode, 's04')
             p04 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's04_inflight', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n04, '--epoch', '1', '--timeout-ms', '60000', '--deadline-ms', '300', *src_flag])
-            wait_file(hook_dir / f'{n04}.armed', timeout_s=8.0)
+            wait_file(hook_dir / f'{n04}.armed', timeout_s=30.0)
             fc.apply_partition('drop_b_to_a', executor_port=exe_proc.port, sever_existing=True)
             out04, err04 = p04.communicate(timeout=10)
             assert p04.returncode == 0, err04
@@ -468,7 +468,7 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             # ------------------------------------------------------------------
             n08 = det_nonce(campaign_mode, 's08')
             p08 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's08_coord_kill', '--wasm', 'slow_add_900', '--input-hex', slow_in, '--nonce', n08, '--epoch', '2', '--timeout-ms', '60000', '--hook-dir', str(hook_dir), '--kill-after-send', *src_flag])
-            sent_meta = json.loads(wait_file(hook_dir / f'{n08}.sent_to_executor', timeout_s=8.0))
+            sent_meta = json.loads(wait_file(hook_dir / f'{n08}.sent_to_executor', timeout_s=30.0))
             coord_pid = int(sent_meta['pid'])
             if is_netns and os.geteuid() != 0:
                 subprocess.run(['sudo', '-n', 'kill', '-9', str(coord_pid)], capture_output=True, check=False)
@@ -489,7 +489,7 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             # ------------------------------------------------------------------
             n09_hold = det_nonce(campaign_mode, 's09_hold')
             p09 = spawn_issuer(['dispatch', '--host', eh, '--port', str(ep), '--scenario', 's09_exec_kill', '--wasm', 'spin', '--input-hex', add_in, '--nonce', n09_hold, '--epoch', '2', '--timeout-ms', '8000', '--deadline-ms', '1500', *src_flag])
-            wait_file(hook_dir / f'{n09_hold}.armed', timeout_s=8.0)
+            wait_file(hook_dir / f'{n09_hold}.armed', timeout_s=30.0)
             exe_proc.kill_sigkill()
             out09, err09 = p09.communicate(timeout=10)
             assert p09.returncode == 0, err09

@@ -536,7 +536,7 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             return [wit_proxy_info[w][1] if wit_proxy_info[w] else wprocs[w].port for w in protocol42d.HOST_B_WITNESSES]
 
         def delay_amt() -> int:
-            return 1150 if (is_netns and fc._has_netem) else 2000
+            return 1800 if (is_netns and fc._has_netem) else 2000
 
         add_a = struct.pack('<II', 17, 25).hex()
         add_b = struct.pack('<II', 5, 9).hex()
@@ -734,7 +734,10 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             fc.delay_witnesses(host_b_ports(), delay_amt(), slot_names=list(protocol42d.HOST_B_WITNESSES))
             rnd_b2 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b1['size'], cp_info=cp_b2, tp_bundle_path=pub_tp_public, scenario='pilot_w2_slow', round_id=det_nonce(campaign_mode, 'pub_w2'), budget_ms=1300, grace_s=4.5, fc=fc)
             fc.heal()
-            assert rnd_b2['frozen_record']['evaluation']['verdict'] == 'HOLD_INSUFFICIENT_DISTINCT_VOTES'
+            assert rnd_b2['frozen_record']['evaluation']['verdict'] == 'HOLD_INSUFFICIENT_DISTINCT_VOTES', (
+                f"Phase 42F window 2 expected a delayed-vote hold; "
+                f"evaluation={rnd_b2['frozen_record']['evaluation']!r}; arrivals={rnd_b2['arrivals']!r}"
+            )
             batches.append(b2); pub_rounds.append(rnd_b2)
 
             # ==================================================================
