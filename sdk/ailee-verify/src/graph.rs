@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
-use crate::cbor::{decode_cbor, decode_cbor_with_bounds, MAX_FRAME_BYTES, MAX_MAP_ENTRIES};
+use crate::cbor::{
+    decode_cbor, decode_cbor_with_bounds, encode_cbor, CborValue, MAX_FRAME_BYTES, MAX_MAP_ENTRIES,
+};
 use crate::crypto::{
-    compute_field_commitment, compute_public_event_id, decode_hex_exact, raw_json, sha256_bytes,
-    sha256_hex, verify_ailee_cose_pair, verify_vcp_hybrid_bundle_json, ED25519_PUB_BYTES,
+    compute_field_commitment, compute_public_event_id, cose_pair_digest_hex, decode_hex_exact,
+    raw_json, sha256_bytes, sha256_hex, verify_ailee_cose_pair, verify_vcp_hybrid_bundle_json, ED25519_PUB_BYTES,
     MLDSA65_PUB_BYTES,
 };
 use crate::error::{need, Result, VerifyError};
@@ -15,6 +17,8 @@ use crate::transparency::{
     evaluate_corc_round, merkle_root, parse_c2sp_checkpoint_note, verify_c2sp_cosignature,
     verify_merkle_consistency, verify_rfc9942_sidecar, WITNESS_IDS,
 };
+
+use crate::wire::{evaluate_four_axes, validate_canonical_request_bytes, PROTOCOL_VERSION_42D};
 
 pub const PUBLIC_GRAPH_SCOPE: &str = "ailee-42e-public-graph-v1";
 pub const EP_NOTICE: &str =
@@ -57,6 +61,35 @@ pub fn validate_dependency_report_epistemics(report: &Value) -> Result<()> {
         "ERR_DEPENDENCY_REPORT_STATUS",
         "invalid overlap_status",
     )
+}
+
+/// Decode `payload_cbor_hex` from a dependency manifest and enforce binding
+/// with `payload_obj` when present (`ERR_MANIFEST_BINDING`).
+pub fn verify_manifest_payload_binding(manifest: &Value) -> Result<Value> {
+    let cbor_hex = manifest
+        .get("payload_cbor_hex")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| VerifyError::new("ERR_MANIFEST_BINDING", "manifest missing payload_cbor_hex"))?;
+    let cbor_b = decode_hex_exact(cbor_hex, None)
+        .map_err(|e| VerifyError::new("ERR_MANIFEST_BINDING", format!("invalid payload_cbor_hex: {e}")))?;
+    let cbor_val = decode_cbor(&cbor_b, false)
+        .map_err(|e| VerifyError::new("ERR_MANIFEST_BINDING", format!("invalid manifest CBOR: {e}")))?;
+    let cbor_obj = cbor_val
+        .to_json()
+        .map_err(|e| VerifyError::new("ERR_MANIFEST_BINDING", format!("manifest CBOR not JSON-representable: {e}")))?;
+    need(
+        cbor_obj.is_object(),
+        "ERR_MANIFEST_BINDING",
+        "decoded manifest CBOR must be object",
+    )?;
+    if let Some(pobj) = manifest.get("payload_obj") {
+        need(
+            raw_json(pobj)? == raw_json(&cbor_obj)?,
+            "ERR_MANIFEST_BINDING",
+            "payload_obj != decoded payload_cbor_hex",
+        )?;
+    }
+    Ok(cbor_obj)
 }
 
 pub fn analyze_manifests(
@@ -141,9 +174,16 @@ pub fn analyze_manifests(
                     false
                 };
 
-                if sig_ok {
-                    if let Ok(obj) = cbor_val.to_json() {
-                        if obj.get("role_id").and_then(|v| v.as_str()) == Some(rid)
+                if let Ok(obj) = cbor_val.to_json() {
+                    if let Some(pobj) = m.get("payload_obj") {
+                        need(
+                            raw_json(pobj)? == raw_json(&obj)?,
+                            "ERR_MANIFEST_BINDING",
+                            "payload_obj != decoded payload_cbor_hex",
+                        )?;
+                    }
+                    if sig_ok
+                        && obj.get("role_id").and_then(|v| v.as_str()) == Some(rid)
                             && obj.get("epoch").and_then(|v| v.as_u64()) == Some(expected_epoch)
                             && obj.get("ed25519_pub_hex").and_then(|v| v.as_str())
                                 == role_entry.get("ed_raw_hex").and_then(|v| v.as_str())
@@ -151,7 +191,6 @@ pub fn analyze_manifests(
                                 == role_entry.get("pq_raw_hex").and_then(|v| v.as_str())
                         {
                             verified_obj = Some(obj);
-                        }
                     }
                 }
             }
@@ -453,7 +492,10 @@ pub fn verify_public_graph_data(
         }
         need(bobj.get("schema").and_then(|s| s.as_str()) == Some("ailee-42e-window-batch-v1"), "ERR_BATCH_SCHEMA", "bad batch schema")?;
         need(raw_json(&b["payload_obj"])? == raw_json(&bobj)?, "ERR_BATCH_MISMATCH", "batch payload_obj != CBOR")?;
-        let ep = bobj["epoch"].as_u64().unwrap_or(0);
+        let ep = bobj["epoch"]
+            .as_u64()
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "batch missing valid epoch"))?;
         verify_ailee_cose_pair(
             &decode_hex_exact(b["bare_ed_hex"].as_str().unwrap_or(""), None)?,
             &decode_hex_exact(b["bare_pq_hex"].as_str().unwrap_or(""), None)?,
@@ -484,7 +526,7 @@ pub fn verify_public_graph_data(
             let s = vid_v.as_str().unwrap_or("");
             let raw = decode_hex_exact(s, Some(32))?;
             if let Some(pr) = &prev_raw {
-                need(raw >= *pr, "ERR_NON_LEXICOGRAPHIC_BATCH", "vertex_ids not lexicographically sorted")?;
+                need(raw > *pr, "ERR_NON_LEXICOGRAPHIC_BATCH", "vertex_ids not strictly lexicographically sorted")?;
             }
             prev_raw = Some(raw.clone());
             vid_bytes.push(raw);
@@ -737,48 +779,146 @@ pub fn verify_public_graph_data(
     }))
 }
 
-pub fn verify_public_bundle(
-    bundle_dir: &Path,
+const MAX_PUBLIC_BUNDLE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_MULTI_OP_JSON_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_BUNDLE_SCAN_DEPTH: usize = 16;
+
+fn read_bounded_regular_file(path: &Path, err_code: &str, max_bytes: u64) -> Result<Vec<u8>> {
+    crate::files::read_bounded(path, max_bytes, true).map_err(|err| {
+        let code = match err.kind() {
+            std::io::ErrorKind::InvalidInput => "ERR_PUBLIC_BUNDLE_PATH",
+            std::io::ErrorKind::InvalidData => "ERR_SCHEMA",
+            _ => err_code,
+        };
+        VerifyError::new(code, format!("read {}: {err}", path.display()))
+    })
+}
+
+fn reject_symlink_rel_components(root: &Path, rel: &Path) -> Result<()> {
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                cur.push(seg);
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(meta) => need(
+                        !meta.file_type().is_symlink(),
+                        "ERR_PUBLIC_BUNDLE_PATH",
+                        format!("symlink disallowed in public bundle: {}", rel.display()),
+                    )?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        return Err(VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", e.to_string()));
+                    }
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(VerifyError::new(
+                    "ERR_PUBLIC_BUNDLE_PATH",
+                    format!("disallowed bundle path component: {}", rel.display()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn safe_bundle_path(root: &Path, rel: &str, expect_dir: bool) -> Result<PathBuf> {
+    need(
+        !rel.is_empty() && !rel.contains('\0') && !rel.contains('\\') && !rel.starts_with('/'),
+        "ERR_PUBLIC_BUNDLE_PATH",
+        format!("invalid bundle path: {rel:?}"),
+    )?;
+    let rel_path = Path::new(rel);
+    need(
+        rel_path.components().any(|c| matches!(c, Component::Normal(_))),
+        "ERR_PUBLIC_BUNDLE_PATH",
+        format!("empty bundle path: {rel:?}"),
+    )?;
+    reject_symlink_rel_components(root, rel_path)?;
+    let resolved = root.join(rel_path);
+    if expect_dir {
+        need(resolved.is_dir(), "ERR_PUBLIC_BUNDLE_PATH", format!("not a directory: {rel:?}"))?;
+    } else {
+        need(resolved.is_file(), "ERR_PUBLIC_BUNDLE_PATH", format!("not a file: {rel:?}"))?;
+    }
+    Ok(resolved)
+}
+
+fn resolve_single_operator_paths(root: &Path) -> Result<(PathBuf, PathBuf, Option<PathBuf>, bool)> {
+    reject_symlink_rel_components(root, Path::new("public_evidence_bundle/public_graph.json"))?;
+    reject_symlink_rel_components(root, Path::new("public_evidence_bundle/public_context.json"))?;
+    let nested_graph = root.join("public_evidence_bundle").join("public_graph.json");
+    let (graph_path, ctx_path, is_nested) = if std::fs::symlink_metadata(&nested_graph).is_ok() {
+        (
+            safe_bundle_path(root, "public_evidence_bundle/public_graph.json", false)?,
+            safe_bundle_path(root, "public_evidence_bundle/public_context.json", false)?,
+            true,
+        )
+    } else {
+        (
+            safe_bundle_path(root, "public_graph.json", false)?,
+            safe_bundle_path(root, "public_context.json", false)?,
+            false,
+        )
+    };
+    let mut manifest_path: Option<PathBuf> = None;
+    for manifest_name in ["PILOT_MANIFEST.json", "public_manifest.json"] {
+        reject_symlink_rel_components(root, Path::new(manifest_name))?;
+        let candidate = root.join(manifest_name);
+        if std::fs::symlink_metadata(&candidate).is_ok() {
+            manifest_path = Some(safe_bundle_path(root, manifest_name, false)?);
+            break;
+        }
+    }
+    Ok((graph_path, ctx_path, manifest_path, is_nested))
+}
+
+fn verify_single_operator_bundle(
+    root: &Path,
     forbidden_canaries: Option<&[String]>,
-) -> Result<Value> {
-    let root = bundle_dir
-        .canonicalize()
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("bad bundle_dir: {e}")))?;
-    if root.join("private_audit_bundle").exists() || root.join("private_openings.json").exists() {
+) -> Result<(Value, Value, Value)> {
+    if std::fs::symlink_metadata(root.join("private_audit_bundle")).is_ok()
+        || std::fs::symlink_metadata(root.join("private_openings.json")).is_ok()
+    {
         return Err(VerifyError::new(
             "ERR_PUBLIC_LEAKAGE_DETECTED",
             "private files present inside public bundle dir",
         ));
     }
-    let multi_path = root.join("multi_operator_bundle.json");
-    if multi_path.exists() {
-        return verify_multi_operator_bundle(&root, &multi_path, forbidden_canaries);
-    }
+    need(
+        std::fs::symlink_metadata(root.join("multi_operator_bundle.json")).is_err(),
+        "ERR_SCHEMA",
+        "unexpected nested multi_operator_bundle.json inside operator subdir",
+    )?;
 
-    let mut graph_path = root.join("public_evidence_bundle").join("public_graph.json");
-    let mut ctx_path = root.join("public_evidence_bundle").join("public_context.json");
-    if !graph_path.exists() {
-        graph_path = root.join("public_graph.json");
-        ctx_path = root.join("public_context.json");
-    }
-    let graph_bytes = std::fs::read(&graph_path)
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read public_graph: {e}")))?;
-    let ctx_bytes = std::fs::read(&ctx_path)
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read public_context: {e}")))?;
+    let (graph_path, ctx_path, _manifest_path, is_nested) = resolve_single_operator_paths(root)?;
+    let graph_bytes = read_bounded_regular_file(&graph_path, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
+    let ctx_bytes = read_bounded_regular_file(&ctx_path, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
 
     for manifest_name in ["PILOT_MANIFEST.json", "public_manifest.json"] {
+        reject_symlink_rel_components(root, Path::new(manifest_name))?;
         let mp = root.join(manifest_name);
-        if mp.is_file() {
-            let mbytes = std::fs::read(&mp)
-                .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read {manifest_name}: {e}")))?;
+        if std::fs::symlink_metadata(&mp).is_ok() {
+            let safe_mp = safe_bundle_path(root, manifest_name, false)?;
+            let mbytes = read_bounded_regular_file(&safe_mp, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
             let mobj: Value = serde_json::from_slice(&mbytes)
                 .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
             if let Some(fsha) = mobj.get("file_sha256").and_then(|v| v.as_object()) {
-                if let Some(g_exp) = fsha.get("public_evidence_bundle/public_graph.json").and_then(|v| v.as_str()) {
-                    need(sha256_hex(&graph_bytes) == g_exp, "ERR_FIXTURE_SHA256", "public_graph sha256 mismatch")?;
+                let g_exp = fsha
+                    .get("public_evidence_bundle/public_graph.json")
+                    .or_else(|| if !is_nested { fsha.get("public_graph.json") } else { None })
+                    .and_then(|v| v.as_str());
+                if let Some(expected) = g_exp {
+                    need(sha256_hex(&graph_bytes) == expected, "ERR_FIXTURE_SHA256", "public_graph sha256 mismatch")?;
                 }
-                if let Some(c_exp) = fsha.get("public_evidence_bundle/public_context.json").and_then(|v| v.as_str()) {
-                    need(sha256_hex(&ctx_bytes) == c_exp, "ERR_FIXTURE_SHA256", "public_context sha256 mismatch")?;
+                let c_exp = fsha
+                    .get("public_evidence_bundle/public_context.json")
+                    .or_else(|| if !is_nested { fsha.get("public_context.json") } else { None })
+                    .and_then(|v| v.as_str());
+                if let Some(expected) = c_exp {
+                    need(sha256_hex(&ctx_bytes) == expected, "ERR_FIXTURE_SHA256", "public_context sha256 mismatch")?;
                 }
             }
         }
@@ -788,7 +928,34 @@ pub fn verify_public_bundle(
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
     let pc: Value = serde_json::from_slice(&ctx_bytes)
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
-    verify_public_graph_data(&pg, &pc, forbidden_canaries)
+    let verdict = verify_public_graph_data(&pg, &pc, forbidden_canaries)?;
+    Ok((verdict, pg, pc))
+}
+
+pub fn verify_public_bundle(
+    bundle_dir: &Path,
+    forbidden_canaries: Option<&[String]>,
+) -> Result<Value> {
+    let root = bundle_dir
+        .canonicalize()
+        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("bad bundle_dir: {e}")))?;
+    need(root.is_dir(), "ERR_PUBLIC_BUNDLE_PATH", "bundle_dir is not a directory")?;
+    if std::fs::symlink_metadata(root.join("private_audit_bundle")).is_ok()
+        || std::fs::symlink_metadata(root.join("private_openings.json")).is_ok()
+    {
+        return Err(VerifyError::new(
+            "ERR_PUBLIC_LEAKAGE_DETECTED",
+            "private files present inside public bundle dir",
+        ));
+    }
+    let multi_cand = root.join("multi_operator_bundle.json");
+    reject_symlink_rel_components(&root, Path::new("multi_operator_bundle.json"))?;
+    if std::fs::symlink_metadata(&multi_cand).is_ok() {
+        let multi_path = safe_bundle_path(&root, "multi_operator_bundle.json", false)?;
+        return verify_multi_operator_bundle(&root, &multi_path, forbidden_canaries);
+    }
+    let (verdict, _pg, _pc) = verify_single_operator_bundle(&root, forbidden_canaries)?;
+    Ok(verdict)
 }
 
 fn verify_multi_operator_bundle(
@@ -796,8 +963,7 @@ fn verify_multi_operator_bundle(
     multi_path: &Path,
     forbidden_canaries: Option<&[String]>,
 ) -> Result<Value> {
-    let mbytes = std::fs::read(multi_path)
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+    let mbytes = read_bounded_regular_file(multi_path, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
     let multi: Value = serde_json::from_slice(&mbytes)
         .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
     need(
@@ -814,24 +980,49 @@ fn verify_multi_operator_bundle(
 
     if let Some(canaries) = forbidden_canaries {
         let mut combined_lower = String::new();
-        fn collect_json_bytes(dir: &Path, out: &mut String) -> Result<()> {
+        let mut total_bytes: u64 = 0;
+        fn collect_json_bytes(
+            dir: &Path,
+            depth: usize,
+            total_bytes: &mut u64,
+            out: &mut String,
+        ) -> Result<()> {
+            need(
+                depth <= MAX_BUNDLE_SCAN_DEPTH,
+                "ERR_PUBLIC_BUNDLE_PATH",
+                "multi-operator bundle directory nesting limit exceeded",
+            )?;
             let mut entries: Vec<_> = std::fs::read_dir(dir)
                 .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?
-                .filter_map(|r| r.ok())
-                .collect();
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
             entries.sort_by_key(|e| e.file_name());
             for ent in entries {
+                let ft = ent
+                    .file_type()
+                    .map_err(|e| VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", e.to_string()))?;
+                need(
+                    !ft.is_symlink(),
+                    "ERR_PUBLIC_BUNDLE_PATH",
+                    format!("symlink disallowed in public bundle: {}", ent.path().display()),
+                )?;
                 let p = ent.path();
-                if p.is_dir() {
-                    collect_json_bytes(&p, out)?;
-                } else if p.extension().and_then(|s| s.to_str()) == Some("json") {
-                    let b = std::fs::read(&p).map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                if ft.is_dir() {
+                    collect_json_bytes(&p, depth + 1, total_bytes, out)?;
+                } else if ft.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json") {
+                    let b = read_bounded_regular_file(&p, "ERR_SCHEMA", MAX_PUBLIC_BUNDLE_FILE_BYTES)?;
+                    *total_bytes = total_bytes.saturating_add(b.len() as u64);
+                    need(
+                        *total_bytes <= MAX_MULTI_OP_JSON_BYTES,
+                        "ERR_SCHEMA",
+                        "multi-operator bundle total JSON scan budget exceeded",
+                    )?;
                     out.push_str(&String::from_utf8_lossy(&b).to_ascii_lowercase());
                 }
             }
             Ok(())
         }
-        collect_json_bytes(root, &mut combined_lower)?;
+        collect_json_bytes(root, 0, &mut total_bytes, &mut combined_lower)?;
         for tok in canaries {
             need(
                 !combined_lower.contains(&tok.to_ascii_lowercase()),
@@ -855,23 +1046,17 @@ fn verify_multi_operator_bundle(
     let mut total_ts_leaves = 0u64;
 
     for (op_id, op_entry) in operators {
-        let sub = root.join(op_entry["bundle_subdir"].as_str().unwrap_or(""));
-        let res = verify_public_bundle(&sub, forbidden_canaries)?;
+        let sub_rel = op_entry
+            .get("bundle_subdir")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", format!("operator {op_id} missing bundle_subdir")))?;
+        let sub = safe_bundle_path(root, sub_rel, true)?;
+        let (res, pg, pc) = verify_single_operator_bundle(&sub, forbidden_canaries)?;
         need(
             res["public_relationships_valid"] == Value::Bool(true),
             "ERR_SCHEMA",
             format!("operator {op_id} failed"),
         )?;
-        let pg: Value = serde_json::from_slice(
-            &std::fs::read(sub.join("public_graph.json"))
-                .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?,
-        )
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
-        let pc: Value = serde_json::from_slice(
-            &std::fs::read(sub.join("public_context.json"))
-                .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?,
-        )
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
 
         let pub_ed = decode_hex_exact(pc["graph_publisher"]["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
         let pub_pq = decode_hex_exact(pc["graph_publisher"]["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
@@ -885,8 +1070,18 @@ fn verify_multi_operator_bundle(
                 "operators share raw keys",
             )?;
         }
-        for v in pg["vertices"].as_array().unwrap() {
-            vertex_owners.insert(v["public_event_id"].as_str().unwrap_or("").to_string(), op_id.clone());
+        let verts = pg["vertices"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_VERTEX_SCHEMA", format!("operator {op_id} missing vertices array")))?;
+        for v in verts {
+            let vid = v["public_event_id"]
+                .as_str()
+                .ok_or_else(|| VerifyError::new("ERR_VERTEX_SCHEMA", "vertex missing public_event_id"))?;
+            need(
+                vertex_owners.insert(vid.to_string(), op_id.clone()).is_none(),
+                "ERR_VERTEX_ID_DUP",
+                format!("duplicate public_event_id {vid} across operators"),
+            )?;
         }
         total_vertices += res["public_vertex_count"].as_u64().unwrap_or(0);
         total_batches += res["window_batch_count"].as_u64().unwrap_or(0);
@@ -915,14 +1110,27 @@ fn verify_multi_operator_bundle(
         )?;
         let cb = decode_hex_exact(link["payload_cbor_hex"].as_str().unwrap_or(""), None)?;
         let obj = decode_cbor(&cb, false)?.to_json()?;
+        if let Some(pobj) = link.get("payload_obj") {
+            need(
+                raw_json(pobj)? == raw_json(&obj)?,
+                "ERR_MANIFEST_BINDING",
+                "cross-link payload_obj != decoded payload_cbor_hex",
+            )?;
+        }
         need(
             obj["from_vertex_id"].as_str() == Some(from_v) && obj["to_vertex_id"].as_str() == Some(to_v),
             "ERR_SCHEMA",
             "cross link CBOR mismatch",
         )?;
         let (src_ed, src_pq) = &op_pub_keys[src_op];
-        let ep = obj["epoch"].as_u64().unwrap_or(1);
-        let p_arr = link["pair_hex"].as_array().unwrap();
+        let ep = obj["epoch"]
+            .as_u64()
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "missing or invalid cross-link epoch"))?;
+        let p_arr = link["pair_hex"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_PAIR", "cross-link pair_hex must be array"))?;
+        need(p_arr.len() == 2, "ERR_PAIR", "cross-link pair_hex != 2")?;
         verify_ailee_cose_pair(
             &decode_hex_exact(p_arr[0].as_str().unwrap_or(""), None)?,
             &decode_hex_exact(p_arr[1].as_str().unwrap_or(""), None)?,
@@ -945,13 +1153,16 @@ fn verify_multi_operator_bundle(
         .unwrap_or(&[]);
     for d in dep_reports {
         validate_dependency_report_epistemics(&d["report"])?;
-        let exp_roles: BTreeMap<String, Value> = d["expected_roles"]
+        let exp_roles_obj = d["expected_roles"]
             .as_object()
-            .unwrap()
+            .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "combined expected_roles must be object"))?;
+        let exp_roles: BTreeMap<String, Value> = exp_roles_obj
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let mans = d["manifests"].as_array().unwrap();
+        let mans = d["manifests"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "combined manifests must be array"))?;
         let ep = d["epoch"].as_u64().unwrap_or(1);
         let obs_r = d.get("observed_rounds").and_then(|v| v.as_array()).map(|v| v.as_slice());
         let prefixes: Option<BTreeMap<String, String>> = d
@@ -1052,6 +1263,12 @@ pub fn verify_opening(
             "opening_kind": "selective",
             "public_event_id": vid,
             "public_relationships_valid": true,
+            "opening_verdict": "SELECTIVE_COMMITMENTS_VERIFIED",
+            "commitments_verified": true,
+            "signed_consent_verified": false,
+            "private_signatures_and_binding_verified": false,
+            "private_sidecar_inclusion_verified": false,
+            "private_five_axes_qualified": false,
             "private_workload_verified": false,
             "independence_proven": false,
         }));
@@ -1080,7 +1297,9 @@ pub fn verify_opening(
 
     let prec = &opening["private_record"];
     need(
-        prec["outcome"].as_str() == vobj["outcome_class"].as_str(),
+        prec["outcome"].as_str().is_some()
+            && prec["outcome"] == vobj["outcome_class"]
+            && opening["outcome_class"] == prec["outcome"],
         "ERR_OUTCOME_CLASS_MISMATCH",
         "outcome_class mismatch",
     )?;
@@ -1111,25 +1330,48 @@ pub fn verify_opening(
         "continuity_ref value mismatch",
     )?;
 
+    let ep = prec["epoch"]
+        .as_u64()
+        .filter(|&e| e >= 1)
+        .ok_or_else(|| VerifyError::new("ERR_EPOCH_SHAPE", "missing or invalid opening epoch"))?;
     let dec = &opening["opt_in_decision"];
     let dec_cbor = decode_hex_exact(dec["payload_cbor_hex"].as_str().unwrap_or(""), None)?;
-    let dec_obj = decode_cbor(&dec_cbor, false)?.to_json()?;
+    let decision = decode_cbor(&dec_cbor, false)?;
+    let dec_obj = decision.to_json()?;
     need(
-        dec_obj["publish_opt_in"] == Value::Bool(true)
-            && dec_obj["public_graph_scope"].as_str() == Some(PUBLIC_GRAPH_SCOPE)
-            && dec_obj["idempotency_key"] == prec["idempotency_key"],
+        encode_cbor(&decision)? == dec_cbor
+            && raw_json(&dec["payload_obj"])? == raw_json(&dec_obj)?,
+        "ERR_MANIFEST_BINDING",
+        "opt_in_decision payload does not match canonical CBOR",
+    )?;
+    let idem = prec["idempotency_key"].as_str().unwrap_or("");
+    let coarse_window = decision.map_get_str("coarse_window_seconds")
+        .and_then(CborValue::as_int).and_then(|n| u64::try_from(n).ok()).filter(|n| *n > 0);
+    need(
+        decision.as_map().is_some_and(|map| map.len() == 6)
+            && decision.map_get_str("publish_opt_in") == Some(&CborValue::Bool(true))
+            && decision.map_get_str("schema").and_then(CborValue::as_str) == Some("ailee-42e-opt-in-decision-v1")
+            && decision.map_get_str("public_graph_scope").and_then(CborValue::as_str) == Some(PUBLIC_GRAPH_SCOPE)
+            && decision.map_get_str("epoch").and_then(CborValue::as_int) == Some(i128::from(ep))
+            && decision.map_get_str("idempotency_key").and_then(CborValue::as_str) == Some(idem)
+            && is_lower_hex_digest(idem)
+            && coarse_window.is_some_and(|window| vobj["coarse_window_seconds"].as_u64() == Some(window)),
         "ERR_OPT_IN_CONSENT_MISMATCH",
         "opt_in consent mismatch",
     )?;
 
+    let mut signed_consent = false;
+    let mut private_record_verified = false;
     if let Some(pctx) = private_keys_ctx {
         let iss_ed = decode_hex_exact(pctx["issuer"]["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
         let iss_pq = decode_hex_exact(pctx["issuer"]["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
         let exe_ed = decode_hex_exact(pctx["executor"]["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
         let exe_pq = decode_hex_exact(pctx["executor"]["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
         need(iss_ed != exe_ed && iss_pq != exe_pq, "ERR_RAW_KEY_ROLE_COLLISION", "private keys collided")?;
-        let ep = prec["epoch"].as_u64().unwrap_or(1);
-        let d_pair = dec["pair_hex"].as_array().unwrap();
+        let d_pair = dec["pair_hex"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new("ERR_PAIR", "opt_in_decision pair_hex must be array"))?;
+        need(d_pair.len() == 2, "ERR_PAIR", "opt_in_decision pair_hex != 2")?;
         verify_ailee_cose_pair(
             &decode_hex_exact(d_pair[0].as_str().unwrap_or(""), None)?,
             &decode_hex_exact(d_pair[1].as_str().unwrap_or(""), None)?,
@@ -1146,71 +1388,165 @@ pub fn verify_opening(
         .map_err(|_| VerifyError::new("ERR_OPT_IN_SIGNATURE_INVALID", "opt-in signature invalid"))?;
         need(prec["spawn_count"].as_u64() == Some(1), "ERR_SPAWN_COUNT", "spawn_count != 1")?;
 
-        if prec.get("grant_payload_cbor_hex").is_some() && prec.get("receipt_payload_cbor_hex").is_some() {
+        signed_consent = true;
+        let required_artifacts = [
+            "grant_payload_cbor_hex", "grant_pair_ed_hex", "grant_pair_pq_hex",
+            "receipt_payload_cbor_hex", "private_bare_payload_cbor_hex", "private_bare_ed_hex",
+            "private_bare_pq_hex", "private_rfc9942_sidecar",
+        ];
+        let has_bundle = prec.get("receipt_bundle_json").is_some() || prec.get("receipt_bundle").is_some();
+        if has_bundle || required_artifacts.iter().any(|key| prec.get(key).is_some()) {
+            need(
+                has_bundle && required_artifacts.iter().all(|key| prec.get(key).is_some_and(|v| !v.is_null())),
+                "ERR_SHARED_CONTEXT_BINDING",
+                "incomplete private record artifacts in opening",
+            )?;
             let g_cbor = decode_hex_exact(prec["grant_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
             let r_cbor = decode_hex_exact(prec["receipt_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
             let b_cbor = decode_hex_exact(prec["private_bare_payload_cbor_hex"].as_str().unwrap_or(""), None)?;
-            let g_obj = decode_cbor(&g_cbor, false)?.to_json()?;
-            let r_obj = decode_cbor(&r_cbor, false)?.to_json()?;
-            let b_obj = decode_cbor(&b_cbor, false)?.to_json()?;
-            let d_kind = prec.get("dispatch_kind").and_then(|v| v.as_str()).unwrap_or("ailee-42d-dispatch-v1");
-            let b_kind = prec.get("bare_kind").and_then(|v| v.as_str()).unwrap_or("ailee-42d-bare-continuity-v1");
-            verify_ailee_cose_pair(
-                &decode_hex_exact(prec["grant_pair_ed_hex"].as_str().unwrap_or(""), None)?,
-                &decode_hex_exact(prec["grant_pair_pq_hex"].as_str().unwrap_or(""), None)?,
-                &iss_ed,
-                &iss_pq,
-                &g_cbor,
-                "issuer",
-                ep,
-                d_kind,
-                Some("application/cbor"),
-                true,
-                b"",
-            )?;
-            let rbundle: Value = if let Some(s) = prec.get("receipt_bundle_json").and_then(|v| v.as_str()) {
-                serde_json::from_str(s).map_err(|e| VerifyError::new("ERR_VCP", e.to_string()))?
-            } else {
-                prec["receipt_bundle"].clone()
+            let g = decode_cbor(&g_cbor, false)?;
+            let r = decode_cbor(&r_cbor, false)?;
+            let b = decode_cbor(&b_cbor, false)?;
+            let g_ed = decode_hex_exact(prec["grant_pair_ed_hex"].as_str().unwrap_or(""), None)?;
+            let g_pq = decode_hex_exact(prec["grant_pair_pq_hex"].as_str().unwrap_or(""), None)?;
+            let rbundle: Value = match (prec.get("receipt_bundle_json"), prec.get("receipt_bundle")) {
+                (Some(Value::String(s)), None) => serde_json::from_str(s)
+                    .map_err(|e| VerifyError::new("ERR_VCP", e.to_string()))?,
+                (None, Some(bundle)) if bundle.is_object() => bundle.clone(),
+                _ => return Err(VerifyError::new("ERR_VCP", "expected exactly one receipt bundle")),
             };
-            verify_vcp_hybrid_bundle_json(&rbundle, &r_cbor, &exe_ed, &exe_pq, ep, Some("vcp-executor"), None, crate::crypto::VCP_CTX)?;
+            let context_entry = |role: &str, ed: &[u8], pq: &[u8]| json!({
+                "node_id": pctx[role]["node_id"],
+                "tls_spki_sha256": pctx[role]["tls_spki_sha256"],
+                "ed25519_pub_hex": hex::encode(ed),
+                "mldsa65_pub_hex": hex::encode(pq),
+            });
+            let req_digest = g.map_get_str("canonical_request_digest").and_then(CborValue::as_str);
+            let binding = json!({
+                "slot_key": prec["slot_key"],
+                "idempotency_key": idem,
+                "ailee_grant_pair_digest": prec["ailee_grant_pair_digest"],
+                "canonical_request_digest": req_digest,
+                "epoch": ep,
+                "nonce": prec["nonce"],
+            });
+            let four = evaluate_four_axes(
+                &[&g_ed, &g_pq], &g_cbor, ep, &rbundle, &r_cbor, ep,
+                &context_entry("issuer", &iss_ed, &iss_pq),
+                &context_entry("executor", &exe_ed, &exe_pq),
+                &binding, "ailee-42d-dispatch-v1", PROTOCOL_VERSION_42D, None,
+            )?;
+            need(four["admitted"] == true, "ERR_SHARED_CONTEXT_BINDING", "unverified grant or receipt context")?;
+            let request_bytes = g.map_get_str("canonical_request_bytes").and_then(CborValue::as_bytes)
+                .ok_or_else(|| VerifyError::new("ERR_SHARED_CONTEXT_BINDING", "missing canonical request"))?;
+            let input = g.map_get_str("input_bytes").and_then(CborValue::as_bytes)
+                .ok_or_else(|| VerifyError::new("ERR_SHARED_CONTEXT_BINDING", "missing input bytes"))?;
+            let (request, _) = validate_canonical_request_bytes(request_bytes, input, None, Some(PROTOCOL_VERSION_42D))?;
+            let b_ed = decode_hex_exact(prec["private_bare_ed_hex"].as_str().unwrap_or(""), None)?;
+            let b_pq = decode_hex_exact(prec["private_bare_pq_hex"].as_str().unwrap_or(""), None)?;
             verify_ailee_cose_pair(
-                &decode_hex_exact(prec["private_bare_ed_hex"].as_str().unwrap_or(""), None)?,
-                &decode_hex_exact(prec["private_bare_pq_hex"].as_str().unwrap_or(""), None)?,
+                &b_ed,
+                &b_pq,
                 &iss_ed,
                 &iss_pq,
                 &b_cbor,
                 "issuer",
                 ep,
-                b_kind,
+                "ailee-42d-bare-continuity-v1",
                 Some("application/json"),
                 true,
                 b"",
             )?;
+            let outcome = prec["outcome"].as_str();
+            let output_matches = if outcome == Some("VERIFIED_SUCCESS") {
+                r.map_get_str("output_hex").and_then(CborValue::as_str).is_some_and(|hex| {
+                    decode_hex_exact(hex, None).is_ok_and(|output| {
+                        let digest = sha256_hex(&output);
+                        request["max_output_bytes"].as_u64().is_some_and(|limit| output.len() as u64 <= limit)
+                            && prec["output_digest"].as_str() == Some(digest.as_str())
+                            && r.map_get_str("output_digest").is_none_or(|v| v.as_str() == Some(digest.as_str()))
+                    })
+                })
+            } else {
+                prec["reason"].as_str().is_some()
+                    && r.map_get_str("reason").and_then(CborValue::as_str) == prec["reason"].as_str()
+            };
             need(
-                g_obj["slot_key"] == prec["slot_key"]
-                    && g_obj["idempotency_key"] == prec["idempotency_key"]
-                    && g_obj["canonical_request_digest"] == r_obj["canonical_request_digest"]
-                    && r_obj["canonical_request_digest"] == b_obj["canonical_request_digest"]
-                    && r_obj["slot_key"] == prec["slot_key"]
-                    && r_obj["idempotency_key"] == prec["idempotency_key"]
-                    && r_obj["ailee_grant_pair_digest"] == prec["ailee_grant_pair_digest"]
-                    && r_obj["outcome"] == b_obj["outcome"]
-                    && b_obj["outcome"] == prec["outcome"]
-                    && prec["outcome"] == vobj["outcome_class"],
+                b.as_map().is_some() && encode_cbor(&b)? == b_cbor
+                    && b.map_get_str("slot_key").and_then(CborValue::as_str) == prec["slot_key"].as_str()
+                    && b.map_get_str("idempotency_key").and_then(CborValue::as_str) == Some(idem)
+                    && b.map_get_str("canonical_request_digest").and_then(CborValue::as_str) == req_digest
+                    && b.map_get_str("ailee_grant_pair_digest").and_then(CborValue::as_str) == prec["ailee_grant_pair_digest"].as_str()
+                    && b.map_get_str("epoch").and_then(CborValue::as_int) == Some(i128::from(ep))
+                    && b.map_get_str("outcome").and_then(CborValue::as_str) == outcome
+                    && r.map_get_str("outcome").and_then(CborValue::as_str) == outcome
+                    && r.map_get_str("spawn_count").is_none_or(|v| v.as_int() == Some(1))
+                    && prec["private_bare_pair_digest"] == cose_pair_digest_hex(&b_ed, &b_pq)
+                    && ["wasm_module_sha256", "fuel_limit", "memory_limit_bytes", "input_digest"]
+                        .iter().all(|key| request[*key] == prec[*key])
+                    && output_matches,
                 "ERR_SHARED_CONTEXT_BINDING",
-                "private 5-axis binding mismatch",
+                "private grant, receipt, bare continuity, or disclosure binding mismatch",
             )?;
+            {
+                let ts_pub = pctx
+                    .get("private_ts_pub")
+                    .filter(|v| !v.is_null())
+                    .ok_or_else(|| VerifyError::new("ERR_MISSING_PUBLIC_RECEIPT", "missing private_ts_pub for private_rfc9942_sidecar"))?;
+                let pt_ed = decode_hex_exact(ts_pub["ed_raw_hex"].as_str().unwrap_or(""), Some(ED25519_PUB_BYTES))?;
+                let pt_pq = decode_hex_exact(ts_pub["pq_raw_hex"].as_str().unwrap_or(""), Some(MLDSA65_PUB_BYTES))?;
+                need(
+                    pt_ed != iss_ed && pt_ed != exe_ed && pt_pq != iss_pq && pt_pq != exe_pq,
+                    "ERR_RAW_KEY_ROLE_COLLISION",
+                    "private_ts_pub shares raw keys with issuer/executor",
+                )?;
+                let sc = &prec["private_rfc9942_sidecar"];
+                let root_arr: [u8; 32] = decode_hex_exact(sc["root_hash"].as_str().unwrap_or(""), Some(32))?
+                    .try_into()
+                    .map_err(|_| VerifyError::new("ERR_MISSING_PUBLIC_RECEIPT", "invalid sidecar root_hash"))?;
+                let tree_size = usize::try_from(
+                    sc["tree_size"]
+                        .as_u64()
+                        .ok_or_else(|| VerifyError::new("ERR_INCLUSION_PATH", "sidecar missing tree_size"))?,
+                )
+                .map_err(|_| VerifyError::new("ERR_INCLUSION_PATH", "sidecar tree_size overflow"))?;
+                let leaf_idx = usize::try_from(
+                    sc.get("index")
+                        .or_else(|| sc.get("leaf_index"))
+                        .and_then(|v| v.as_u64())
+                        .ok_or_else(|| VerifyError::new("ERR_INCLUSION_PATH", "sidecar missing index"))?,
+                )
+                .map_err(|_| VerifyError::new("ERR_INCLUSION_PATH", "sidecar index overflow"))?;
+                verify_rfc9942_sidecar(sc, &b_ed, &pt_ed, &pt_pq, &root_arr, tree_size, leaf_idx)?;
+            }
+            private_record_verified = true;
         }
     }
 
+    // A single opening proves disclosure, signatures and its signed inclusion
+    // receipt at most. It carries no retained chain walk or witness quorum.
+    let opening_verdict = match (signed_consent, private_record_verified) {
+        (true, true) => "PRIVATE_RECORD_AND_SIDECAR_VERIFIED",
+        (true, false) => "COMMITMENTS_AND_SIGNED_CONSENT_VERIFIED",
+        _ => "DISCLOSURE_COMMITMENTS_VERIFIED",
+    };
     Ok(json!({
         "mode": "verify-opening",
         "opening_kind": "full",
         "public_event_id": vid,
         "outcome_class": vobj["outcome_class"],
         "public_relationships_valid": true,
-        "private_workload_verified": true,
+        "opening_verdict": opening_verdict,
+        "commitments_verified": true,
+        "signed_consent_verified": signed_consent,
+        "private_signatures_and_binding_verified": private_record_verified,
+        "private_sidecar_inclusion_verified": private_record_verified,
+        "private_five_axes_qualified": false,
+        "private_workload_verified": false,
         "independence_proven": false,
     }))
+}
+
+fn is_lower_hex_digest(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }

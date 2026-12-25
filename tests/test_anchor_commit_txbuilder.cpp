@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "anchor/AnchorCommitTxBuilder.h"
 #include <cstring>
+#include <stdexcept>
 
 using namespace ailee::anchor;
 
@@ -97,4 +98,18 @@ TEST(AnchorCommitTxBuilderTests, DeterministicSerialization) {
     offset += 4;
 
     EXPECT_EQ(offset, raw.size());
+}
+
+TEST(AnchorCommitTxBuilderTests, RejectsFeeGreaterThanInputValue) {
+    std::array<uint8_t, 32> anchor_root{};
+    std::array<uint8_t, 32> metadata_hash{};
+    AnchorCommitInput input{};
+    input.value_sats = 10;
+    bool rejected = false;
+    try {
+        (void)AnchorCommitTxBuilder::build_anchor_commit_tx(anchor_root, metadata_hash, input, 11);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    EXPECT_TRUE(rejected);
 }

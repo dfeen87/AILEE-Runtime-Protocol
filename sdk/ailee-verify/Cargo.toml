@@ -1,7 +1,7 @@
 [package]
 name = "ailee-verify"
-# Intentionally pinned to 1.0.0 tracking frozen spec/v1 wire contract independently of repo releases.
-version = "1.0.0"
+# Tracks frozen spec/v1 wire contract (1.0.x patch line) independently of repo releases.
+version = "1.0.1"
 edition = "2021"
 license = "MIT"
 description = "Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Spec v1"
@@ -18,13 +18,17 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.22.1"
 clap = { version = "4.6.7", features = ["derive"] }
-ed25519-dalek = "2.2.0"
-fips204 = "0.5.1"
+ed25519-dalek = "3.0.0"
+fips204 = "0.5.2"
 hex = "0.4.3"
+secp256k1 = { version = "=0.31.1", default-features = false, features = ["std"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
 thiserror = "2.0.18"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["fs"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

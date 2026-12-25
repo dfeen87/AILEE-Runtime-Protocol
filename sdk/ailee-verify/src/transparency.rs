@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
@@ -531,9 +531,60 @@ pub fn verify_bare_continuity_chain(
             .iter()
             .filter_map(|v| v.as_str().map(|s| s.to_string()))
             .collect();
-        need(exp == walked, "INCOMPLETE_HISTORY_HOLD", "entry_digests mismatch")?;
+        need(
+            exp.len() == ed_arr.len() && exp == walked,
+            "INCOMPLETE_HISTORY_HOLD",
+            "entry_digests mismatch",
+        )?;
     }
     Ok(())
+}
+
+const MAX_CORC_ROSTER: usize = 24;
+const MAX_CORC_ROOTS: usize = 128;
+const MAX_CORC_BUDGET: u64 = 4;
+const MAX_CORC_SEARCH_STEPS: usize = 100_000;
+
+fn corc_id(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.is_empty() && s.len() <= 128)
+}
+
+fn corc_work(work: &mut usize) -> Result<()> {
+    *work += 1;
+    need(*work <= MAX_CORC_SEARCH_STEPS, "ERR_CORC_BOUNDS", "CORC search limit exceeded")
+}
+
+fn worst_fault_set(
+    remaining_roots: &[u32], budget: usize, hit: u32, unavailable: u32,
+    worst: &mut (u32, u32), work: &mut usize,
+) -> Result<()> {
+    corc_work(work)?;
+    worst.0 = worst.0.max(hit.count_ones());
+    worst.1 = worst.1.max((hit | unavailable).count_ones());
+    if budget > 0 {
+        for (i, root) in remaining_roots.iter().enumerate() {
+            let next = hit | root;
+            if next != hit {
+                worst_fault_set(&remaining_roots[i + 1..], budget - 1, next, unavailable, worst, work)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+// Decide the exact independence threshold with deterministic branch order.
+fn has_independent_votes(conflicts: &[u32], candidates: u32, need_count: u32, work: &mut usize) -> Result<bool> {
+    corc_work(work)?;
+    if need_count == 0 {
+        return Ok(true);
+    }
+    if candidates.count_ones() < need_count {
+        return Ok(false);
+    }
+    let index = candidates.trailing_zeros() as usize;
+    let others = candidates & !(1 << index);
+    Ok(has_independent_votes(conflicts, others & !conflicts[index], need_count - 1, work)?
+        || has_independent_votes(conflicts, others, need_count, work)?)
 }
 
 pub fn evaluate_corc_round(
@@ -554,96 +605,76 @@ pub fn evaluate_corc_round(
     let roots = cfg["roots"]
         .as_array()
         .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "missing roots"))?;
-    let prior_roots: BTreeSet<String> = cfg["prior_roots"]
-        .as_array()
-        .unwrap_or(&vec![])
-        .iter()
-        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-        .collect();
-    let budget = cfg["budget"].as_u64().unwrap_or(0) as usize;
-    let q = cfg["q"].as_u64().unwrap_or(0) as usize;
-    let min_ind = cfg["min_independent_votes"].as_u64().unwrap_or(0) as usize;
     let n = roster.len();
+    let budget = cfg["budget"].as_u64()
+        .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "budget must be an unsigned integer"))?;
+    need(
+        (1..=MAX_CORC_ROSTER).contains(&n) && roots.len() <= MAX_CORC_ROOTS
+            && timely_votes.len() <= MAX_CORC_ROSTER
+            && late_votes.is_none_or(|votes| votes.len() <= MAX_CORC_ROSTER)
+            && budget <= MAX_CORC_BUDGET,
+        "ERR_CORC_BOUNDS", "CORC roster, roots, votes or budget out of bounds",
+    )?;
+    let q = cfg["q"].as_u64().filter(|q| (1..=n as u64).contains(q))
+        .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "q out of bounds"))? as usize;
+    let min_ind = cfg["min_independent_votes"].as_u64().filter(|m| (1..=n as u64).contains(m))
+        .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "min_independent_votes out of bounds"))? as u32;
+    let prior = cfg["prior_roots"].as_array()
+        .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "prior_roots must be an array"))?;
+    need(prior.len() <= MAX_CORC_ROOTS, "ERR_CORC_BOUNDS", "prior_roots out of bounds")?;
 
-    let eligible: Vec<String> = roots
-        .iter()
-        .filter_map(|r| {
-            let id = r.get("id")?.as_str()?;
-            let el = r.get("eligible")?.as_bool()?;
-            if el && !prior_roots.contains(id) {
-                Some(id.to_string())
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let mut max_c: isize = -1;
-    let mut max_loss: isize = -1;
-    for r_k in 0..=budget {
-        let mut idx = vec![0usize; r_k];
-        if r_k <= eligible.len() {
-            for (i, item) in idx.iter_mut().enumerate() {
-                *item = i;
-            }
-            loop {
-                let mut hit = prior_roots.clone();
-                for &pos in &idx {
-                    hit.insert(eligible[pos].clone());
-                }
-                let mut comp = 0isize;
-                let mut off = 0isize;
-                for w in roster {
-                    let w_roots: Vec<&str> = w["roots"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(|x| x.as_str())
-                        .collect();
-                    let compromised = w_roots.iter().any(|r| hit.contains(*r));
-                    let avail = w["available"].as_bool().unwrap_or(false);
-                    if compromised {
-                        comp += 1;
-                    } else if !avail {
-                        off += 1;
-                    }
-                }
-                if comp > max_c {
-                    max_c = comp;
-                }
-                if comp + off > max_loss {
-                    max_loss = comp + off;
-                }
-                if r_k == 0 {
-                    break;
-                }
-                let mut i = r_k;
-                while i > 0 {
-                    i -= 1;
-                    if idx[i] != i + eligible.len() - r_k {
-                        idx[i] += 1;
-                        for j in (i + 1)..r_k {
-                            idx[j] = idx[j - 1] + 1;
-                        }
-                        break;
-                    }
-                    if i == 0 {
-                        i = usize::MAX;
-                        break;
-                    }
-                }
-                if i == usize::MAX {
-                    break;
-                }
-            }
-        }
+    let mut root_masks = BTreeMap::new();
+    for root in roots {
+        let id = corc_id(&root["id"]).ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "invalid root id"))?;
+        let eligible = root["eligible"].as_bool()
+            .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "root eligibility must be boolean"))?;
+        need(root_masks.insert(id, (eligible, 0u32)).is_none(), "ERR_CORC_SCHEMA", "duplicate root ID")?;
+    }
+    let mut prior_roots = BTreeSet::new();
+    for root in prior {
+        let id = corc_id(root).ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "invalid prior root ID"))?;
+        need(root_masks.contains_key(id) && prior_roots.insert(id), "ERR_CORC_SCHEMA", "unknown or duplicate prior root")?;
     }
 
-    let min_q = ((max_c + 1).max(((n as isize + max_c) / 2) + 1)) as isize;
-    let unknown_clean = roster
-        .iter()
-        .all(|w| !w["unknown_dependencies"].as_bool().unwrap_or(true));
-    let struct_ok = (min_q..=(n as isize - max_loss)).contains(&(q as isize)) && unknown_clean;
+    let mut witness_bits = BTreeMap::new();
+    let mut unavailable = 0u32;
+    let mut unknown_clean = true;
+    for (i, witness) in roster.iter().enumerate() {
+        let bit = 1u32 << i;
+        let id = corc_id(&witness["id"]).ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "invalid witness root ID"))?;
+        need(witness_bits.insert(id, bit).is_none(), "ERR_CORC_SCHEMA", "duplicate witness ID")?;
+        let available = witness["available"].as_bool()
+            .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "availability must be boolean"))?;
+        if !available {
+            unavailable |= bit;
+        }
+        unknown_clean &= witness["unknown_dependencies"].as_bool() == Some(false);
+        let dependencies = witness["roots"].as_array()
+            .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "witness roots must be an array"))?;
+        need(dependencies.len() <= MAX_CORC_ROOTS, "ERR_CORC_BOUNDS", "witness root count out of bounds")?;
+        let mut seen = BTreeSet::new();
+        for dep in dependencies {
+            let rid = corc_id(dep).ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "invalid dependency root ID"))?;
+            let (_, mask) = root_masks.get_mut(rid)
+                .ok_or_else(|| VerifyError::new("ERR_CORC_SCHEMA", "unknown dependency root ID"))?;
+            need(seen.insert(rid), "ERR_CORC_SCHEMA", "duplicate dependency root")?;
+            *mask |= bit;
+        }
+    }
+    let prior_mask = prior_roots.iter().fold(0, |mask, id| mask | root_masks[id].1);
+    let distinct_eligible: BTreeSet<u32> = root_masks.iter()
+        .filter(|(id, (eligible, mask))| *eligible && *mask != 0 && !prior_roots.contains(*id))
+        .map(|(_, (_, mask))| *mask).collect();
+    let mut work = 0;
+    let mut worst = (0, 0);
+    worst_fault_set(
+        &distinct_eligible.into_iter().collect::<Vec<_>>(), budget as usize, prior_mask,
+        unavailable, &mut worst, &mut work,
+    )?;
+    let max_c = worst.0 as usize;
+    let max_loss = worst.1 as usize;
+    let min_q = (max_c + 1).max((n + max_c) / 2 + 1);
+    let struct_ok = (min_q..=(n - max_loss)).contains(&q) && unknown_clean;
 
     let cfg_sha = sha256_hex(&raw_json(cfg)?);
     let boundary = json!({
@@ -653,16 +684,16 @@ pub fn evaluate_corc_round(
         "production_witness_independence_verified": false,
         "vcp_authorized": false,
     });
-    let mut seen_wids: Vec<String> = Vec::new();
+    let mut seen_wids = BTreeSet::new();
+    let mut voter_mask = 0u32;
     for v in timely_votes {
-        let wid = v["witness_id"]
-            .as_str()
-            .ok_or_else(|| VerifyError::new("ERR_CORC_VOTER", "missing witness_id"))?;
-        let ok_voter = !seen_wids.iter().any(|x| x == wid)
-            && roster
-                .iter()
-                .any(|w| w["id"].as_str() == Some(wid) && w["available"].as_bool() == Some(true));
-        need(ok_voter, "ERR_CORC_VOTER", format!("ineligible or dup voter {wid}"))?;
+        let wid = corc_id(&v["witness_id"])
+            .ok_or_else(|| VerifyError::new("ERR_CORC_VOTER", "invalid witness_id"))?;
+        let bit = witness_bits.get(wid).copied()
+            .ok_or_else(|| VerifyError::new("ERR_CORC_VOTER", "unknown witness_id"))?;
+        need(bit & unavailable == 0 && seen_wids.insert(wid),
+            "ERR_CORC_VOTER", format!("ineligible or duplicate voter {wid}"))?;
+        voter_mask |= bit;
         let (ed_pub, pq_pub) = witness_pubs
             .get(wid)
             .ok_or_else(|| VerifyError::new("ERR_CORC_VOTER", format!("missing pub {wid}")))?;
@@ -702,69 +733,25 @@ pub fn evaluate_corc_round(
             true,
             b"",
         )?;
-        seen_wids.push(wid.to_string());
     }
 
     if let Some(lvs) = late_votes {
         let late_ids: BTreeSet<&str> = lvs.iter().filter_map(|v| v["witness_id"].as_str()).collect();
         need(
-            seen_wids.iter().all(|w| !late_ids.contains(w.as_str())),
+            seen_wids.iter().all(|w| !late_ids.contains(w)),
             "ERR_LATE_VOTE_FOLDED",
             "late vote leaked into timely admission",
         )?;
     }
 
-    let voted_roster: Vec<(&str, BTreeSet<&str>)> = roster
-        .iter()
-        .filter_map(|w| {
-            let id = w["id"].as_str()?;
-            if seen_wids.iter().any(|x| x == id) {
-                let rs = w["roots"].as_array()?.iter().filter_map(|x| x.as_str()).collect();
-                Some((id, rs))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let blasts: Vec<BTreeSet<&str>> = roots
-        .iter()
-        .filter_map(|r| {
-            let rid = r["id"].as_str()?;
-            let el = r["eligible"].as_bool().unwrap_or(false);
-            if el || prior_roots.contains(rid) {
-                let members: BTreeSet<&str> = voted_roster
-                    .iter()
-                    .filter(|(_, wr)| wr.contains(rid))
-                    .map(|(id, _)| *id)
-                    .collect();
-                Some(members)
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let mut best_mis = 0usize;
-    let m = voted_roster.len();
-    for mask in 0u32..(1u32 << m) {
-        let chosen: Vec<&str> = (0..m)
-            .filter(|&i| (mask & (1u32 << i)) != 0)
-            .map(|i| voted_roster[i].0)
-            .collect();
-        let mut ok = true;
-        'outer: for i in 0..chosen.len() {
-            for j in (i + 1)..chosen.len() {
-                if blasts
-                    .iter()
-                    .any(|bs| bs.contains(chosen[i]) && bs.contains(chosen[j]))
-                {
-                    ok = false;
-                    break 'outer;
+    let mut conflicts = [0u32; MAX_CORC_ROSTER];
+    for (id, (eligible, mask)) in root_masks {
+        if eligible || prior_roots.contains(id) {
+            for (i, adjacent) in conflicts.iter_mut().enumerate().take(n) {
+                if (mask & (1 << i)) != 0 {
+                    *adjacent |= mask;
                 }
             }
-        }
-        if ok && chosen.len() > best_mis {
-            best_mis = chosen.len();
         }
     }
 
@@ -772,10 +759,38 @@ pub fn evaluate_corc_round(
         "HOLD_STRUCTURAL_THRESHOLD"
     } else if seen_wids.len() < q {
         "HOLD_INSUFFICIENT_DISTINCT_VOTES"
-    } else if best_mis < min_ind {
+    } else if !has_independent_votes(&conflicts, voter_mask, min_ind, &mut work)? {
         "HOLD_INSUFFICIENT_DIVERSE_VOTES"
     } else {
         "QUALIFIED_TRANSPARENT_EVIDENCE"
     };
     Ok((verdict == "QUALIFIED_TRANSPARENT_EVIDENCE", verdict.to_string()))
+}
+
+/// Fail-closed 5-axis admission gate (inclusion never overrides authorization/binding failures).
+pub fn evaluate_five_axes(
+    ailee_native_cose_valid: bool,
+    vcp_native_bundle_valid: bool,
+    raw_key_roles_distinct: bool,
+    shared_context_binding_valid: bool,
+    transparency_and_witness_valid: bool,
+) -> Value {
+    let vector = [
+        ailee_native_cose_valid,
+        vcp_native_bundle_valid,
+        raw_key_roles_distinct,
+        shared_context_binding_valid,
+        transparency_and_witness_valid,
+    ];
+    let admitted = vector.iter().all(|&b| b);
+    json!({
+        "ailee_native_cose_valid": vector[0],
+        "vcp_native_bundle_valid": vector[1],
+        "raw_key_roles_distinct": vector[2],
+        "shared_context_binding_valid": vector[3],
+        "transparency_and_witness_valid": vector[4],
+        "verdict_vector": vector,
+        "admitted": admitted,
+        "verdict": if admitted { "ADMIT_QUALIFIED" } else { "REJECT" },
+    })
 }

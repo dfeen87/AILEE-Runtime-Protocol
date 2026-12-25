@@ -7,6 +7,7 @@ import os
 import logging
 import time
 from typing import Optional, Dict, Any, List
+from urllib.parse import urlparse
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -20,24 +21,29 @@ class AILEECoreClient:
     DEFAULT_MAX_LOG_FAILURES = 3  # Only log first 3 failures to reduce noise
     DEFAULT_HEALTH_CHECK_TIMEOUT = 2.0  # Timeout for health checks in seconds
     
-    def __init__(self, base_url: Optional[str] = None, timeout: float = 5.0):
+    def __init__(self, base_url: Optional[str] = None, timeout: float = 5.0, api_key: Optional[str] = None):
         """
         Initialize client
         
         Args:
-            base_url: Base URL of C++ node (defaults to env var AILEE_NODE_URL or Fly.dev deployment)
+            base_url: Base URL of C++ node (defaults to env var AILEE_NODE_URL or localhost)
             timeout: Request timeout in seconds
+            api_key: Optional shared API key propagated to C++ node via X-API-Key
         """
-        self.base_url = base_url or os.getenv("AILEE_NODE_URL", "http://localhost:8080")
+        self.base_url = (base_url or os.getenv("AILEE_NODE_URL", "http://localhost:8080")).rstrip("/")
         self.timeout = timeout
-        # Disable SSL verification for localhost/127.0.0.1 (same container in Fly.io)
-        # Enable SSL verification for remote HTTPS endpoints
-        is_localhost = any(x in self.base_url for x in ["localhost", "127.0.0.1"])
+        self.api_key = api_key if api_key is not None else os.getenv("AILEE_API_KEY", "")
+        parsed = urlparse(self.base_url)
+        host = (parsed.hostname or "").lower()
+        # Disable TLS verification ONLY for strict loopback hosts (never substring matching)
+        is_localhost = host in {"localhost", "127.0.0.1", "::1"}
         verify_ssl = not is_localhost
+        headers = {"X-API-Key": self.api_key} if self.api_key else {}
         self.client = httpx.AsyncClient(
-            timeout=self.timeout, 
-            follow_redirects=True,
-            verify=verify_ssl
+            timeout=self.timeout,
+            follow_redirects=False,
+            verify=verify_ssl,
+            headers=headers,
         )
         
         # Node availability tracking for smarter error handling
@@ -106,7 +112,7 @@ class AILEECoreClient:
             self._last_check_time = time.time()
             return None
     
-    async def _check_and_update_availability(self) -> bool:
+    async def _check_and_update_availability(self, force_refresh: bool = False) -> bool:
         """
         Check if C++ node is available and update internal state
         
@@ -115,7 +121,11 @@ class AILEECoreClient:
         """
         current_time = time.time()
         
-        if self._node_available is not None and (current_time - self._last_check_time) < self._check_interval:
+        if (
+            not force_refresh
+            and self._node_available is not None
+            and (current_time - self._last_check_time) < self._check_interval
+        ):
             return self._node_available
         
         try:
@@ -226,7 +236,7 @@ class AILEECoreClient:
     
     async def submit_transaction(self, tx_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Submit a transaction to the C++ node's mempool"""
-        if not await self._check_and_update_availability():
+        if not await self._check_and_update_availability(force_refresh=True):
             return None
 
         try:
@@ -234,6 +244,8 @@ class AILEECoreClient:
                 f"{self.base_url}/api/transactions/submit",
                 json=tx_payload,
             )
+            if response.status_code == 409:
+                return {"status": "replay"}
             response.raise_for_status()
             self._consecutive_failures = 0
             return response.json()

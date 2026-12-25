@@ -30,51 +30,56 @@ void tagged_hash(const char* tag, const std::vector<uint8_t>& msg, std::array<ui
     SHA256(buffer.data(), buffer.size(), out_hash.data());
 }
 
-// Helper to read a little-endian 32-bit integer
-uint32_t read_uint32_le(const std::vector<uint8_t>& data, size_t& offset) {
-    if (offset + 4 > data.size()) return 0;
-    uint32_t val = static_cast<uint32_t>(data[offset]) |
-                   (static_cast<uint32_t>(data[offset + 1]) << 8) |
-                   (static_cast<uint32_t>(data[offset + 2]) << 16) |
-                   (static_cast<uint32_t>(data[offset + 3]) << 24);
+// Checked reader for a little-endian 32-bit integer
+bool read_uint32_le(const std::vector<uint8_t>& data, size_t& offset, uint32_t& out) {
+    if (offset + 4 > data.size()) return false;
+    out = static_cast<uint32_t>(data[offset]) |
+          (static_cast<uint32_t>(data[offset + 1]) << 8) |
+          (static_cast<uint32_t>(data[offset + 2]) << 16) |
+          (static_cast<uint32_t>(data[offset + 3]) << 24);
     offset += 4;
-    return val;
+    return true;
 }
 
-// Helper to read a little-endian 64-bit integer
-uint64_t read_uint64_le(const std::vector<uint8_t>& data, size_t& offset) {
-    if (offset + 8 > data.size()) return 0;
-    uint64_t val = static_cast<uint64_t>(data[offset]) |
-                   (static_cast<uint64_t>(data[offset + 1]) << 8) |
-                   (static_cast<uint64_t>(data[offset + 2]) << 16) |
-                   (static_cast<uint64_t>(data[offset + 3]) << 24) |
-                   (static_cast<uint64_t>(data[offset + 4]) << 32) |
-                   (static_cast<uint64_t>(data[offset + 5]) << 40) |
-                   (static_cast<uint64_t>(data[offset + 6]) << 48) |
-                   (static_cast<uint64_t>(data[offset + 7]) << 56);
+// Checked reader for a little-endian 64-bit integer
+bool read_uint64_le(const std::vector<uint8_t>& data, size_t& offset, uint64_t& out) {
+    if (offset + 8 > data.size()) return false;
+    out = static_cast<uint64_t>(data[offset]) |
+          (static_cast<uint64_t>(data[offset + 1]) << 8) |
+          (static_cast<uint64_t>(data[offset + 2]) << 16) |
+          (static_cast<uint64_t>(data[offset + 3]) << 24) |
+          (static_cast<uint64_t>(data[offset + 4]) << 32) |
+          (static_cast<uint64_t>(data[offset + 5]) << 40) |
+          (static_cast<uint64_t>(data[offset + 6]) << 48) |
+          (static_cast<uint64_t>(data[offset + 7]) << 56);
     offset += 8;
-    return val;
+    return true;
 }
 
-// Helper to read a Bitcoin CompactSize (varint)
-uint64_t read_compact_size(const std::vector<uint8_t>& data, size_t& offset) {
-    if (offset >= data.size()) return 0;
+// Checked reader for Bitcoin CompactSize (varint) with minimal encoding check
+bool read_compact_size(const std::vector<uint8_t>& data, size_t& offset, uint64_t& out) {
+    if (offset >= data.size()) return false;
     uint8_t first = data[offset++];
     if (first < 253) {
-        return first;
+        out = first;
+        return true;
     } else if (first == 253) {
-        if (offset + 2 > data.size()) return 0;
-        uint64_t val = data[offset] | (data[offset + 1] << 8);
+        if (offset + 2 > data.size()) return false;
+        uint64_t val = static_cast<uint64_t>(data[offset]) | (static_cast<uint64_t>(data[offset + 1]) << 8);
         offset += 2;
-        return val;
+        if (val < 253) return false;
+        out = val;
+        return true;
     } else if (first == 254) {
-        if (offset + 4 > data.size()) return 0;
-        uint64_t val = read_uint32_le(data, offset);
-        return val;
+        uint32_t v32 = 0;
+        if (!read_uint32_le(data, offset, v32) || v32 < 0x10000) return false;
+        out = v32;
+        return true;
     } else {
-        if (offset + 8 > data.size()) return 0;
-        uint64_t val = read_uint64_le(data, offset);
-        return val;
+        uint64_t v64 = 0;
+        if (!read_uint64_le(data, offset, v64) || v64 <= 0xFFFFFFFFULL) return false;
+        out = v64;
+        return true;
     }
 }
 
@@ -96,8 +101,8 @@ AnchorCommitValidationResult AnchorCommitValidator::validate_anchor_commit(
     }
 
     size_t offset = 0;
-    uint32_t version = read_uint32_le(signed_tx, offset);
-    if (version != 2) {
+    uint32_t version = 0;
+    if (!read_uint32_le(signed_tx, offset, version) || version != 2) {
         result.error = "invalid-version";
         return result;
     }
@@ -114,8 +119,8 @@ AnchorCommitValidationResult AnchorCommitValidator::validate_anchor_commit(
         return result;
     }
 
-    uint64_t input_count = read_compact_size(signed_tx, offset);
-    if (input_count != 1) {
+    uint64_t input_count = 0;
+    if (!read_compact_size(signed_tx, offset, input_count) || input_count != 1) {
         result.error = "invalid-input-count";
         return result;
     }
@@ -130,35 +135,47 @@ AnchorCommitValidationResult AnchorCommitValidator::validate_anchor_commit(
     std::copy(signed_tx.begin() + offset, signed_tx.begin() + offset + 32, prev_txid.begin());
     offset += 32;
 
-    uint32_t prev_vout = read_uint32_le(signed_tx, offset);
+    uint32_t prev_vout = 0;
+    if (!read_uint32_le(signed_tx, offset, prev_vout)) {
+        result.error = "tx-too-short";
+        return result;
+    }
 
-    uint64_t script_sig_len = read_compact_size(signed_tx, offset);
+    uint64_t script_sig_len = 0;
+    if (!read_compact_size(signed_tx, offset, script_sig_len)) {
+        result.error = "tx-too-short";
+        return result;
+    }
     if (script_sig_len != 0) {
         result.error = "non-empty-script-sig";
         return result;
     }
 
-    if (offset + 4 > signed_tx.size()) {
+    uint32_t sequence = 0;
+    if (!read_uint32_le(signed_tx, offset, sequence)) {
         result.error = "tx-too-short";
         return result;
     }
-    uint32_t sequence = read_uint32_le(signed_tx, offset);
 
-    uint64_t output_count = read_compact_size(signed_tx, offset);
-    if (output_count != 1) {
+    uint64_t output_count = 0;
+    if (!read_compact_size(signed_tx, offset, output_count) || output_count != 1) {
         result.error = "invalid-output-count";
         return result;
     }
 
     // Parse the single output
-    if (offset + 8 > signed_tx.size()) {
+    uint64_t output_value = 0;
+    if (!read_uint64_le(signed_tx, offset, output_value)) {
         result.error = "tx-too-short";
         return result;
     }
-    uint64_t output_value = read_uint64_le(signed_tx, offset);
+    if (output_value > value_sats) {
+        result.error = "output-exceeds-input";
+        return result;
+    }
 
-    uint64_t script_pubkey_len = read_compact_size(signed_tx, offset);
-    if (offset + script_pubkey_len > signed_tx.size()) {
+    uint64_t script_pubkey_len = 0;
+    if (!read_compact_size(signed_tx, offset, script_pubkey_len) || offset + script_pubkey_len > signed_tx.size()) {
         result.error = "tx-too-short";
         return result;
     }
@@ -170,14 +187,14 @@ AnchorCommitValidationResult AnchorCommitValidator::validate_anchor_commit(
     offset += script_pubkey_len;
 
     // Witness data for input 0
-    uint64_t witness_count = read_compact_size(signed_tx, offset);
-    if (witness_count != 1) {
+    uint64_t witness_count = 0;
+    if (!read_compact_size(signed_tx, offset, witness_count) || witness_count != 1) {
         result.error = "invalid-witness-count";
         return result;
     }
 
-    uint64_t witness_item_len = read_compact_size(signed_tx, offset);
-    if (witness_item_len != 64) {
+    uint64_t witness_item_len = 0;
+    if (!read_compact_size(signed_tx, offset, witness_item_len) || witness_item_len != 64) {
         result.error = "invalid-signature-length";
         return result;
     }
@@ -191,13 +208,17 @@ AnchorCommitValidationResult AnchorCommitValidator::validate_anchor_commit(
     std::copy(signed_tx.begin() + offset, signed_tx.begin() + offset + 64, signature.begin());
     offset += 64;
 
-    if (offset + 4 > signed_tx.size()) {
+    uint32_t locktime = 0;
+    if (!read_uint32_le(signed_tx, offset, locktime)) {
         result.error = "tx-too-short";
         return result;
     }
-    uint32_t locktime = read_uint32_le(signed_tx, offset);
     if (locktime != 0) {
         result.error = "invalid-locktime";
+        return result;
+    }
+    if (offset != signed_tx.size()) {
+        result.error = "trailing-bytes";
         return result;
     }
 

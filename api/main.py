@@ -261,12 +261,13 @@ if settings.rate_limit_enabled and limiter:
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
-# Add CORS middleware
+# Add CORS middleware (never combine wildcard origins with allow_credentials=True)
 if settings.cors_enabled:
+    wildcard_cors = any(origin.strip() == "*" for origin in settings.cors_origins)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=True,
+        allow_credentials=not wildcard_cors,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )

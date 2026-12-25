@@ -131,6 +131,7 @@ TEST_F(RecoveryCoordinatorTest, ProviderSelection_TieBreaking) {
 TEST_F(RecoveryCoordinatorTest, ApplyRecovery) {
     ClusterNodeState node = {};
     node.step_counter = 5;
+    node.node_id_hash = 1;
 
     RecoveryResponse resp = {};
     resp.epoch = 200;
@@ -140,7 +141,17 @@ TEST_F(RecoveryCoordinatorTest, ApplyRecovery) {
     // Setup a dummy peer sync state
     node.peer_sync_states.push_back(PeerSyncState{});
 
-    apply_recovery(node, resp);
+    apply_simulated_recovery(node, resp);
+    EXPECT_EQ(node.step_counter, 5);
+
+    resp.requester_node_id_hash = node.node_id_hash;
+    resp.provider_node_id_hash = 2;
+    apply_simulated_recovery(node, resp);
+    EXPECT_EQ(node.step_counter, 5);
+
+    resp.payload.l1_height = resp.epoch;
+    std::memcpy(resp.payload.target_state_root, resp.state_root, 32);
+    apply_simulated_recovery(node, resp);
 
     EXPECT_EQ(node.engine_state.epoch.l1_height, 200);
     EXPECT_EQ(node.engine_state.state_root.root_hash[0], 0xAB);

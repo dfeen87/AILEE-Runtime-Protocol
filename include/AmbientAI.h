@@ -415,4 +415,7 @@ private:
     std::vector<AmbientNode*> nodes_;
 };
 
+std::string computeVerificationHash(const TelemetrySample& sample);
+bool verifyComputationProof(const TelemetrySample& sample);
+
 } // namespace ambient

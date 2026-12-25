@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from typing import Any
 from urllib.request import Request, urlopen
 
@@ -461,7 +462,15 @@ def _dual_verify_extracted_bundle(
         extract_root.mkdir()
         with tarfile.open(fileobj=io.BytesIO(tar_gz_bytes), mode="r:gz") as tf:
             for member in tf.getmembers():
-                if member.islnk() or member.issym() or ".." in Path(member.name).parts or Path(member.name).is_absolute():
+                if (
+                    member.islnk()
+                    or member.issym()
+                    or member.isdev()
+                    or member.isfifo()
+                    or "\\" in member.name
+                    or ".." in Path(member.name).parts
+                    or Path(member.name).is_absolute()
+                ):
                     raise RuntimeError(f"ERR_TAR_PATH_UNSAFE: {member.name}")
             tf.extractall(extract_root, filter="data")
         bundle_dir = extract_root / "public_evidence_bundle"
@@ -533,6 +542,8 @@ def _render_index_html(
     conformance_count: int,
 ) -> str:
     py_v = verdict["python_verdict"]
+    rust_pkg = str(verdict.get("rust_verifier", {}).get("package", "ailee-verify==1.0.1"))
+    rust_ver = rust_pkg.split("==", 1)[1] if "==" in rust_pkg else "1.0.1"
     rs_badge = "PASS (ailee-verify)" if verdict.get("rust_verdict") is not None else "SKIPPED (python-only mode)"
     op_rows = "\n".join(
         f"<tr><td><code>{html.escape(op['operator_id'])}</code></td>"
@@ -575,11 +586,11 @@ def _render_index_html(
 
   <div class="card">
     <h2>2-Line Offline Verification</h2>
-    <p>Verify the latest public-only heartbeat bundle completely offline using Python (<code>ailee-interop==1.0.0</code>) or Rust (<code>ailee-verify==1.0.0</code>):</p>
+    <p>Verify the latest public-only heartbeat bundle completely offline using Python (<code>ailee-interop==1.0.0</code>) or Rust (<code>ailee-verify=={html.escape(rust_ver)}</code>):</p>
 <pre>pip install ailee-interop
 curl -sSL {PORTAL_BASE_URL}/heartbeat/latest/bundle.tar.gz | tar -xz &amp;&amp; ailee-interop verify-public-bundle --bundle-dir ./public_evidence_bundle</pre>
 <pre># Independent Rust verifier parity check:
-cargo install ailee-verify --version 1.0.0 &amp;&amp; ailee-verify verify-public-bundle --bundle-dir ./public_evidence_bundle</pre>
+cargo install ailee-verify --version {html.escape(rust_ver)} --locked &amp;&amp; ailee-verify verify-public-bundle --bundle-dir ./public_evidence_bundle</pre>
   </div>
 
   <div class="card">
@@ -725,6 +736,7 @@ def build_portal(
     (hb_latest / "bundle.tar.gz").write_bytes(tar_gz_bytes)
     (hb_latest / "public_manifest.json").write_bytes(manifest_bytes)
 
+    rust_ver = tomllib.loads((repo / "sdk" / "ailee-verify" / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     verdict_obj = {
         "schema": "ailee-44-heartbeat-verdict-v1",
         "generated_utc": generated_iso,
@@ -736,7 +748,7 @@ def build_portal(
         "independence_proven": False,
         "canary_leaks": 0,
         "python_verifier": {"package": "ailee-interop==1.0.0", "verdict": dual_verdict["python_verdict"]},
-        "rust_verifier": {"package": "ailee-verify==1.0.0", "verdict": dual_verdict["rust_verdict"]},
+        "rust_verifier": {"package": f"ailee-verify=={rust_ver}", "verdict": dual_verdict["rust_verdict"]},
     }
     verdict_bytes = raw_json(verdict_obj)
     (hb_latest / "verification_verdict.json").write_bytes(verdict_bytes)
@@ -782,7 +794,7 @@ def build_portal(
     well_known = {
         "schema": "ailee-well-known-node-v1",
         "spec_version": "v1",
-        "sdk_versions": {"ailee-interop": "1.0.0", "ailee-verify": "1.0.0"},
+        "sdk_versions": {"ailee-interop": "1.0.0", "ailee-verify": rust_ver},
         "protocol_versions_supported": ["ailee-vcp-wire/42a-v1", "ailee-vcp-wire/42b-v1", "ailee-vcp-wire/42d-v1"],
         "topology_mode": "single_operator_public_heartbeat",
         "reference_operator_id": "reference-ailee-node",

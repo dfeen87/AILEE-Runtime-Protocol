@@ -194,12 +194,38 @@ bool AnchorCommitment::validateTaprootCommitment(const std::vector<uint8_t>& twe
 namespace ailee::global_seven {
 
 std::string TapLeaf::getTapLeafHash() const {
-    // In a full implementation, this uses tagged SHA256(TapLeaf)
-    // Tag = "TapLeaf"
-    // H = SHA256(SHA256(Tag) || SHA256(Tag) || leafVersion || scriptLength || script)
-    // For now we mock it deterministically using existing sha256Hex
-    std::string toHash = std::to_string(leafVersion) + scriptHex;
-    return ailee::zk::sha256Hex(toHash);
+    // BIP342: tagged_hash("TapLeaf", leafVersion || CompactSize(script.size()) || script)
+    unsigned char tag_hash[SHA256_DIGEST_LENGTH];
+    SHA256(reinterpret_cast<const unsigned char*>("TapLeaf"), 7, tag_hash);
+
+    std::vector<uint8_t> buf;
+    buf.reserve(64 + 1 + 9 + script.size());
+    buf.insert(buf.end(), tag_hash, tag_hash + SHA256_DIGEST_LENGTH);
+    buf.insert(buf.end(), tag_hash, tag_hash + SHA256_DIGEST_LENGTH);
+    buf.push_back(leafVersion);
+    size_t len = script.size();
+    if (len < 253) {
+        buf.push_back(static_cast<uint8_t>(len));
+    } else if (len <= 0xFFFF) {
+        buf.push_back(253);
+        buf.push_back(static_cast<uint8_t>(len & 0xFF));
+        buf.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+    } else {
+        buf.push_back(254);
+        for (int i = 0; i < 4; ++i) {
+            buf.push_back(static_cast<uint8_t>((len >> (8 * i)) & 0xFF));
+        }
+    }
+    buf.insert(buf.end(), script.begin(), script.end());
+
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    SHA256(buf.data(), buf.size(), digest);
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0');
+    for (unsigned char b : digest) {
+        oss << std::setw(2) << static_cast<unsigned int>(b);
+    }
+    return oss.str();
 }
 
 void TapTree::computeRoot() {
@@ -208,12 +234,44 @@ void TapTree::computeRoot() {
         return;
     }
 
-    // Simulate MAST construction. We just hash all leaf hashes together for the mock.
-    std::string combined = "";
+    // BIP341 binary MAST using TapBranch tagged hash with lexicographically sorted children.
+    std::vector<std::vector<uint8_t>> level;
+    level.reserve(leaves.size());
     for (const auto& leaf : leaves) {
-        combined += leaf.getTapLeafHash();
+        level.push_back(hexToBytes(leaf.getTapLeafHash()));
     }
-    rootHash = ailee::zk::sha256Hex(combined);
+
+    unsigned char tag_hash[SHA256_DIGEST_LENGTH];
+    SHA256(reinterpret_cast<const unsigned char*>("TapBranch"), 9, tag_hash);
+
+    while (level.size() > 1) {
+        std::vector<std::vector<uint8_t>> next_level;
+        for (size_t i = 0; i < level.size(); i += 2) {
+            if (i + 1 >= level.size()) {
+                next_level.push_back(level[i]);
+                continue;
+            }
+            const auto& left = (level[i] <= level[i + 1]) ? level[i] : level[i + 1];
+            const auto& right = (level[i] <= level[i + 1]) ? level[i + 1] : level[i];
+            std::vector<uint8_t> buf;
+            buf.reserve(64 + 64);
+            buf.insert(buf.end(), tag_hash, tag_hash + SHA256_DIGEST_LENGTH);
+            buf.insert(buf.end(), tag_hash, tag_hash + SHA256_DIGEST_LENGTH);
+            buf.insert(buf.end(), left.begin(), left.end());
+            buf.insert(buf.end(), right.begin(), right.end());
+            std::vector<uint8_t> branch(SHA256_DIGEST_LENGTH);
+            SHA256(buf.data(), buf.size(), branch.data());
+            next_level.push_back(std::move(branch));
+        }
+        level = std::move(next_level);
+    }
+
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0');
+    for (uint8_t b : level.front()) {
+        oss << std::setw(2) << static_cast<unsigned int>(b);
+    }
+    rootHash = oss.str();
 }
 
 TapTree AnchorCommitment::buildChallengeResponseTree(const std::string& zkProofHash) const {

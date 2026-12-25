@@ -328,6 +328,10 @@ bool CheckpointStateMachine::save_to_file(const std::string& path, std::string* 
     }
     root["rollbacks"] = rbs;
 
+    Json::StreamWriterBuilder digest_writer;
+    digest_writer["indentation"] = "";
+    root["state_digest"] = sha256_hex("AILEE_CKPT_SM_V1|" + Json::writeString(digest_writer, root));
+
     const std::filesystem::path target(path);
     if (target.has_parent_path()) {
         std::error_code ec;
@@ -366,13 +370,29 @@ bool CheckpointStateMachine::load_from_file(const std::string& path, CheckpointS
     }
     Json::Value root;
     Json::CharReaderBuilder builder;
+    builder["rejectDupKeys"] = true;
     std::string errs;
     if (!Json::parseFromStream(builder, in, &root, &errs)) {
         if (err) *err = "Failed parsing checkpoint state machine: " + errs;
         return false;
     }
-    if (!root.isObject() || root["format"].asString() != "AILEE_CKPT_SM_V1") {
-        if (err) *err = "Invalid checkpoint state machine format";
+    if (!root.isObject() || !root["format"].isString() ||
+        root["format"].asString() != "AILEE_CKPT_SM_V1" ||
+        !root["state_digest"].isString() ||
+        !root["required_confirmations"].isUInt64() || root["required_confirmations"].asUInt64() == 0 ||
+        !root["next_seq"].isUInt64() || !root["next_rollback_seq"].isUInt64() ||
+        !root["checkpoints"].isArray() || !root["rollbacks"].isArray()) {
+        if (err) *err = "Invalid operational checkpoint state or missing state_digest";
+        return false;
+    }
+    const std::string claimed = root["state_digest"].asString();
+    Json::Value check = root;
+    check.removeMember("state_digest");
+    Json::StreamWriterBuilder digest_writer;
+    digest_writer["indentation"] = "";
+    const std::string expected = sha256_hex("AILEE_CKPT_SM_V1|" + Json::writeString(digest_writer, check));
+    if (claimed != expected) {
+        if (err) *err = "Checkpoint state machine state_digest verification failed";
         return false;
     }
 
@@ -394,11 +414,11 @@ bool CheckpointStateMachine::load_from_file(const std::string& path, CheckpointS
         cp.anchor_inclusion_verified = item["anchor_inclusion_verified"].asBool();
         cp.settlement_txid = item["settlement_txid"].asString();
         cp.settlement_block_hash = item["settlement_block_hash"].asString();
-        if (cp.on_chain_settled &&
-            (cp.state != CheckpointState::CONFIRMATION_QUALIFIED ||
-             !cp.anchor_inclusion_verified ||
-             cp.settlement_txid.empty())) {
-            if (err) *err = "Corrupt checkpoint claiming on_chain_settled without verified anchor inclusion";
+        if (cp.on_chain_settled != (cp.state == CheckpointState::CONFIRMATION_QUALIFIED) ||
+            (cp.on_chain_settled && !cp.anchor_inclusion_verified) ||
+            (cp.anchor_inclusion_verified &&
+             (!is_hex_64(cp.settlement_txid) || !is_hex_64(cp.settlement_block_hash)))) {
+            if (err) *err = "Corrupt checkpoint settlement state";
             return false;
         }
         cp.observed_height = item["observed_height"].asUInt64();

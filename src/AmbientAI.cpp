@@ -7,6 +7,7 @@
 #include "AmbientAI.h"
 #include "crypto_utils.h"
 #include "zk_proofs.h"
+#include <locale>
 #include <sstream>
 #include <iomanip>
 #include <cmath>
@@ -92,20 +93,35 @@ std::string to_string(const TelemetrySample& s) {
 // CRYPTOGRAPHIC VERIFICATION (ZK Proof Integration)
 // ============================================================================
 
+namespace {
+
+std::string canonicalSampleDigestInput(const TelemetrySample& sample) {
+    std::ostringstream oss;
+    oss << sample.node.pubkey << "|"
+        << sample.protocolTimestampMs << "|"
+        << sample.energy.inputPowerWFp << "|"
+        << sample.energy.wasteHeatRecoveredWFp << "|"
+        << sample.compute.cpuUtilizationFp << "|"
+        << sample.compute.instantaneousPower_GFLOPSFp << "|"
+        << sample.privacy.epsilonFp << "|"
+        << sample.privacy.deltaFp;
+    return sha256Hex(oss.str());
+}
+
+} // namespace
+
 std::string computeVerificationHash(const TelemetrySample& sample) {
     ailee::zk::ZKEngine zkEngine;
-    auto proof = zkEngine.generateProof(sample.node.pubkey,
-                                        sha256Hex(std::to_string(sample.protocolTimestampMs) +
-                                                  std::to_string(sample.energy.inputPowerWFp)));
+    auto proof = zkEngine.generateProof(sample.node.pubkey, canonicalSampleDigestInput(sample));
     return proof.proofData;
 }
 
 bool verifyComputationProof(const TelemetrySample& sample) {
-    if (sample.privacy.zeroKnowledgeProofEnabled == false) return true;
-    ailee::zk::ZKEngine zkEngine;
+    // Fail closed: computation proofs are mandatory and disabled ZKP flags never bypass verification.
+    if (!sample.privacy.zeroKnowledgeProofEnabled) return false;
     if (sample.cryptographicVerificationHash.empty()) return false;
-    const std::string inputHash = sha256Hex(std::to_string(sample.protocolTimestampMs) +
-                                            std::to_string(sample.energy.inputPowerWFp));
+    ailee::zk::ZKEngine zkEngine;
+    const std::string inputHash = canonicalSampleDigestInput(sample);
     ailee::zk::Proof proof{sample.cryptographicVerificationHash,
                            sample.node.pubkey + ":" + inputHash,
                            std::nullopt,
@@ -131,20 +147,23 @@ FederatedUpdate AmbientNode::runLocalTraining(const ailee::fl::FLTask& task,
     update.numSamplesTrained = numSamplesTrained;
     update.numEpochs = task.localEpochs;
     update.trainingLossFp = trainingLossFp;
-    if (lastSample_.has_value()) {
-        update.epsilonSpentFp = lastSample_->privacy.epsilonFp;
-        update.deltaSpentFp = lastSample_->privacy.deltaFp;
-        update.isDPNoisyUpdate = lastSample_->privacy.epsilonFp < FIXED_POINT_SCALE;
-    }
     update.submissionTimestampMs = protocolTimestampMs;
     update.computeTimeMs = computeTimeMs;
 
-    const std::string deltaHash = sha256Hex(deltaBytes);
-    ailee::zk::ZKEngine zkEngine;
-    auto proof = zkEngine.generateProof(task.taskId, deltaHash);
-    update.proofBytes.assign(proof.proofData.begin(), proof.proofData.end());
-    update.proofHash = proof.proofData;
-    update.proofVerified = zkEngine.verifyProof(proof);
+    if (task.qualificationOnly && !task.requireZKProof) {
+        std::ostringstream bind_ss;
+        bind_ss.imbue(std::locale::classic());
+        bind_ss << "AILEE_FL_DELTA_V1|" << update.taskId << "|" << update.roundNumber << "|"
+                << update.workerId << "|" << update.modelHash << "|" << sha256Hex(deltaBytes) << "|"
+                << update.numSamplesTrained << "|" << update.epsilonSpentFp;
+        const std::string deltaHash = sha256Hex(bind_ss.str());
+        ailee::zk::ZKEngine zkEngine;
+        auto proof = zkEngine.generateProof(task.taskId, deltaHash);
+        update.proofBytes.assign(proof.proofData.begin(), proof.proofData.end());
+        update.proofHash = proof.proofData;
+        update.proofVerified = false;
+
+    }
 
     return update;
 }

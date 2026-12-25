@@ -56,7 +56,8 @@ public:
                rules_.min_temporal_coherence >= 0.0 &&
                rules_.min_temporal_coherence <= 1.0 &&
                !rules_.policy_version.empty() &&
-               !rules_.runtime_network_id.empty();
+               !rules_.runtime_network_id.empty() &&
+               !rules_.constitution_id.empty();
     }
 
     std::string policy_digest() const {

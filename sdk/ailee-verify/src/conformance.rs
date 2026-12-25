@@ -14,8 +14,8 @@ use crate::graph::{
     verify_public_graph_data,
 };
 use crate::transparency::{
-    evaluate_corc_round, parse_c2sp_checkpoint_note, verify_bare_continuity_chain,
-    verify_c2sp_cosignature, verify_merkle_consistency,
+    evaluate_corc_round, evaluate_five_axes, parse_c2sp_checkpoint_note,
+    verify_bare_continuity_chain, verify_c2sp_cosignature, verify_merkle_consistency,
 };
 use crate::wire::{
     idempotency_key_hex, slot_key_hex, validate_allowlist, validate_idempotency_conflict_reject,
@@ -159,9 +159,22 @@ pub fn evaluate_vector(vec: &Value) -> Result<(bool, String)> {
             let axes = vec["axes"]
                 .as_array()
                 .ok_or_else(|| VerifyError::new("REJECT", "axes != array"))?;
-            let ok = axes.len() == 5 && axes.iter().all(|a| a.as_bool() == Some(true));
-            need(ok, "REJECT", "5-axis gate rejected")?;
-            Ok((true, "ADMIT_QUALIFIED".into()))
+            need(axes.len() == 5, "REJECT", "5-axis gate requires 5 booleans")?;
+            need(
+                axes.iter().all(|a| a.is_boolean()),
+                "REJECT",
+                "5-axis gate requires strict booleans",
+            )?;
+            let eval = evaluate_five_axes(
+                axes[0].as_bool() == Some(true),
+                axes[1].as_bool() == Some(true),
+                axes[2].as_bool() == Some(true),
+                axes[3].as_bool() == Some(true),
+                axes[4].as_bool() == Some(true),
+            );
+            let admitted = eval["admitted"].as_bool() == Some(true);
+            need(admitted, "REJECT", "5-axis gate rejected")?;
+            Ok((true, eval["verdict"].as_str().unwrap_or("ADMIT_QUALIFIED").into()))
         }
         "chain_walk_completeness" => {
             let ts_arr = vec["ts_entries_hex"].as_array().unwrap();

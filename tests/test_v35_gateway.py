@@ -5,61 +5,85 @@ from api.main import app
 client = TestClient(app)
 
 
-def test_state_snapshot_endpoint():
-    """Test state snapshot endpoint exposes correct V35 attributes"""
+def test_state_snapshot_fails_closed_when_cpp_offline():
+    """Fail-closed guarantee: /state/snapshot must return 503 when C++ core is offline."""
+    response = client.get("/state/snapshot")
+    assert response.status_code == 503
+    assert "unavailable" in response.json()["detail"].lower()
+
+
+def test_state_snapshot_endpoint_when_cpp_online(monkeypatch):
+    """Test state snapshot endpoint proxies structured V35 attributes from C++ core."""
+    class _OnlineClient:
+        async def get_state_snapshot(self):
+            return {
+                "active_sessions": [{"session_id": "session_1", "status": "idle"}],
+                "broadcast_queues": [{"pending_count": 5, "queue_id": "mempool_queue"}],
+                "current_tick_index": 7,
+                "global_tick_count": 42,
+                "replay_active": False,
+                "subsystem_tick_count": 7,
+                "total_ticks": 100,
+            }
+
+    import api.routers.state as state_router
+    monkeypatch.setattr(state_router, "get_ailee_client", lambda: _OnlineClient())
+
     response = client.get("/state/snapshot")
     assert response.status_code == 200
 
     data = response.json()
-    assert "active_sessions" in data
-    assert "broadcast_queues" in data
-    assert "current_tick_index" in data
-    assert "global_tick_count" in data
-    assert "replay_active" in data
-    assert "subsystem_tick_count" in data
-    assert "total_ticks" in data
-
-    # Verify normalization/types
+    assert data["current_tick_index"] == 7
     assert isinstance(data["active_sessions"], list)
     for session in data["active_sessions"]:
-        assert "session_id" in session
-        assert "status" in session
-        # No platform specific pointers
         assert not session["session_id"].startswith("0x")
-
     assert isinstance(data["broadcast_queues"], list)
-    for queue in data["broadcast_queues"]:
-        assert "pending_count" in queue
-        assert "queue_id" in queue
 
 
-def test_replay_tick_introspection():
-    """Test replay tick schema is correctly extended under V35"""
+def test_replay_endpoints_fail_closed_when_cpp_offline():
+    """Fail-closed guarantee: /replay/* must return 503 when C++ core is offline."""
+    r_tick = client.get("/replay/tick/42")
+    assert r_tick.status_code == 503
+    r_audit = client.get("/replay/audit")
+    assert r_audit.status_code == 503
+    r_neg = client.get("/replay/tick/-1")
+    assert r_neg.status_code == 422
+
+
+def test_replay_tick_and_audit_when_cpp_online(monkeypatch):
+    """Test replay tick & audit proxy passthrough when C++ core responds."""
+    sample_tick = {
+        "cluster_view": {
+            "clock": {"consensus_time": 1000.0, "height": 10, "interval_seconds": 600.0},
+            "coherence": 100.0,
+            "envelopes": [],
+            "node_count": 4,
+            "replay_events": [],
+        },
+        "replay_mode_state": "active",
+        "replay_phase": "execution",
+        "scheduler_state_hash": "a" * 64,
+        "telemetry_json": "{}",
+        "tick_index": 42,
+    }
+
+    class _OnlineClient:
+        async def get_replay_tick_by_index(self, index: int):
+            return {**sample_tick, "tick_index": index}
+
+        async def get_replay_audit(self):
+            return [sample_tick]
+
+    import api.routers.replay as replay_router
+    monkeypatch.setattr(replay_router, "get_ailee_client", lambda: _OnlineClient())
+
     response = client.get("/replay/tick/42")
     assert response.status_code == 200
-
-    data = response.json()
-    assert data["tick_index"] == 42
-    assert "replay_phase" in data
-    assert "replay_mode_state" in data
-    assert "cluster_view" in data
-    assert "scheduler_state_hash" in data
-    assert "telemetry_json" in data
-
-    # Schema is additive and backward-compatible
-    view = data["cluster_view"]
-    assert "clock" in view
-    assert "coherence" in view
-    assert "envelopes" in view
-    assert "node_count" in view
-    assert "replay_events" in view
-
-
-def test_replay_audit_endpoint():
-    """Test replay audit trail endpoint works"""
-    response = client.get("/replay/audit")
-    assert response.status_code == 200
-    assert isinstance(response.json(), list)
+    assert response.json()["tick_index"] == 42
+    audit_resp = client.get("/replay/audit")
+    assert audit_resp.status_code == 200
+    assert isinstance(audit_resp.json(), list)
+    assert len(audit_resp.json()) == 1
 
 
 def test_energy_advisory_endpoint():

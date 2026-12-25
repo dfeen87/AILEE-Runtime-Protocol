@@ -57,7 +57,8 @@ std::vector<RecoveryResponse> match_recovery_responses(
     const std::vector<RecoveryRequest>& requests
 );
 
-void apply_recovery(ClusterNodeState& node, const RecoveryResponse& response);
+// Accept only local deterministic simulator responses produced from ClusterView.
+void apply_simulated_recovery(ClusterNodeState& node, const RecoveryResponse& response);
 
 } // namespace l4
 } // namespace ailee

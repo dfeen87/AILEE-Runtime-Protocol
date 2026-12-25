@@ -6,11 +6,68 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 
 ## [Unreleased]
 
-### Changed
-- None.
+## v45.0.0 — Runtime and Evidence Hardening
 
-### Rationale
-This change improves alignment between documentation and current implementation status.
+### Breaking transaction change
+
+- Python and C++ require the same signed L2 transaction envelope. Clients must
+  migrate alias addresses to compressed secp256k1 keys and send an explicit
+  millisecond timestamp, nonce, and compact low-S ECDSA signature over the
+  canonical digest. Detached keys, legacy signatures, and caller-supplied
+  transaction IDs are rejected. The C++ mempool verifies the sender and computes
+  the ID. Replay protection spans pending entries and local block processing
+  within one node process and ends on restart.
+  [Transaction format and migration](docs/MEMPOOL_INTEGRATION.md)
+
+### Hardening
+
+- Runtime and API authorization fail closed for unsupported signature
+  capabilities, duplicate raw keys, unsafe replay or recovery inputs, and
+  missing C++ runtime evidence. Operational checkpoint restores require a
+  state digest. The audit log verifies its complete checksum chain on startup
+  and serializes durable appends across writers. The chain provides tamper
+  evidence under the stated filesystem trust assumptions.
+- The standalone Rust verifier enforces deterministic CBOR types and
+  canonical-request, manifest, and signed grant-to-receipt binding. It reports
+  disclosure commitments, signed issuer consent, and private record and sidecar
+  evidence separately. Five-axis private qualification additionally requires
+  retained history and witness evidence. Verifier CLI and conformance checks
+  have wider coverage. CORC search, bundle reads, portal tar extraction, and
+  operator manifests have stricter bounds and path or payload validation.
+  The Rust lockfile also receives dependency hardening with RustSec auditing.
+- Bitcoin evidence checks bind an anchor to the transaction ID and Merkle
+  inclusion. The Rust verifier supports canonical OP_RETURN and recomputed
+  Taproot outputs, with conditional mainnet inclusion under an independently
+  trusted tip and a verifier-controlled confirmation minimum. The C++ RPC
+  observer accepts canonical OP_RETURN commitments and rejects witness-only
+  claims. The legacy peg-in entry point rejects untrusted proofs. Checkpoint
+  consistency and proof-backed inclusion are distinct from an assertion of
+  settlement.
+- Federated execution evidence requires a bound grant and receipt with the
+  expected roles and transport pins. Operational C++ federated learning
+  requires configured Ed25519 worker keys and enforces round, quorum, and
+  reported epsilon limits. C++ and Rust agree on the deterministic
+  single-winner Krum vector. Mock commitments are restricted to qualification
+  and real FL ZK verification remains unavailable. Tasks requiring real
+  training proofs fail closed.
+
+### Qualification and scope
+
+The hardening head `d761d61` passed 19 CTest targets, 164 standard Python tests,
+45 SDK/registry/portal/RFCXML and metadata checks, an isolated signed
+FastAPI-to-C++ transaction test, two isolated Bitcoin regtest cases, 27 Rust
+tests and all 43 frozen conformance vectors. Locked Rust packaging and
+`cargo audit` passed there. The v45 release head requires its own hosted CI.
+Bitcoin qualification used synthetic or isolated regtest evidence. The
+standalone verifier's conditional mainnet result depends on the supplied
+trusted tip. Live mainnet consensus and end-to-end settlement were outside
+the test scope.
+
+Runtime `45.0.0` has a separate release cadence from the frozen Wire Spec v1
+SDKs. `ailee-interop` remains at `1.0.0` with its frozen compatibility and
+security scope. The standalone Rust source remains at `1.0.1`, with `1.0.0`
+still the published crate. The broader verifiable-execution-history
+demonstration is a separate future milestone.
 
 ---
 

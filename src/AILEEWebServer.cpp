@@ -8,6 +8,7 @@
 #include "L2State.h"
 #include "BlockProducer.h"
 #include "Mempool.h"
+#include "build/BuildInfo.hpp"
 #include "third_party/httplib.h"
 #include "nlohmann/json.hpp"
 #include "webserver/RouteRegistry.h"
@@ -22,10 +23,20 @@
 #include <sstream>
 #include <chrono>
 #include <atomic>
+#include <openssl/crypto.h>
 
 using json = nlohmann::json;
 
 namespace ailee {
+
+namespace {
+bool constant_time_equals(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    return a.empty() || CRYPTO_memcmp(a.data(), b.data(), a.size()) == 0;
+}
+} // namespace
 
 // Implementation class using PIMPL idiom
 class AILEEWebServer::Impl {
@@ -141,15 +152,30 @@ private:
     }
 
     void setupRoutes() {
-        // 1. Pre-routing handler (CORS + API key)
+        // 1. Pre-routing handler (CORS + path traversal guard + constant-time API key)
         server_->set_pre_routing_handler([this](const httplib::Request& req, httplib::Response& res) {
+            if (req.path.find("..") != std::string::npos) {
+                res.status = 400;
+                json error_response = {
+                    {"error", "Bad Request"},
+                    {"message", "Invalid request path"}
+                };
+                res.set_content(error_response.dump(), "application/json");
+                return httplib::Server::HandlerResponse::Handled;
+            }
+
             // Enforce API key on /api/* routes when a key is configured.
-            if (!config_.api_key.empty() && req.path.find("/api/") == 0) {
-                auto api_key = req.get_header_value("X-API-Key");
-                if (api_key != config_.api_key) {
+            if (!config_.api_key.empty() && req.path.rfind("/api/", 0) == 0) {
+                std::string provided = req.get_header_value("X-API-Key");
+                if (provided.empty()) {
+                    const std::string auth_hdr = req.get_header_value("Authorization");
+                    if (auth_hdr.rfind("Bearer ", 0) == 0) {
+                        provided = auth_hdr.substr(7);
+                    }
+                }
+                if (!constant_time_equals(provided, config_.api_key)) {
                     res.status = 401;
-                    json error_response;
-                    error_response = {
+                    json error_response = {
                         {"error", "Unauthorized"},
                         {"message", "Invalid or missing API key"}
                     };
@@ -174,7 +200,7 @@ private:
                 json response;
                 response = {
                     {"name", "AILEE Protocol Core API"},
-                    {"version", "1.0.0"},
+                    {"version", build::BuildInfo::getProtocolVersion()},
                     {"description", "REST API for AILEE Bitcoin Layer-2 Protocol"},
                     {"endpoints", {
                         {"/api/status", "Get node status and health"},
@@ -614,47 +640,49 @@ private:
                     return;
                 }
 
-                json request_body = json::parse(req.body);
-
-                if (!request_body.contains("from_address") ||
-                    !request_body.contains("to_address") ||
-                    !request_body.contains("amount") ||
-                    !request_body.contains("tx_hash")) {
+                if (req.body.size() > 8192) {
+                    res.status = 413;
+                    res.set_content(R"({"error":"Transaction envelope too large"})", "application/json");
+                    return;
+                }
+                const auto request_body = json::parse(req.body, true);
+                const bool hasMemo = request_body.contains("data");
+                int fieldCount = 0;
+                for (auto it = request_body.begin(); it != request_body.end(); ++it) ++fieldCount;
+                if (fieldCount != (hasMemo ? 8 : 7) ||
+                    !request_body["version"].is_number_unsigned() ||
+                    !request_body["amount"].is_number_unsigned() ||
+                    !request_body["timestamp_ms"].is_number_unsigned()) {
                     res.status = 400;
-                    json error;
-                    error = {
-                        {"error", "Invalid request"},
-                        {"message", "from_address, to_address, amount, and tx_hash are required"}
-                    };
-                    res.set_content(error.dump(), "application/json");
+                    res.set_content(R"({"error":"Invalid transaction envelope"})", "application/json");
                     return;
                 }
 
                 l2::Transaction tx;
-                tx.txHash = request_body["tx_hash"].get<std::string>();
+                tx.version = request_body["version"].get<std::uint64_t>();
                 tx.fromAddress = request_body["from_address"].get<std::string>();
                 tx.toAddress = request_body["to_address"].get<std::string>();
                 tx.amount = request_body["amount"].get<std::uint64_t>();
                 tx.data = request_body.value("data", "");
-                tx.signature = request_body.value("signature", "");
-                tx.publicKey = request_body.value("public_key", tx.fromAddress);
-                tx.status = "pending";
-                tx.blockHeight = 0;
+                tx.timestampMs = request_body["timestamp_ms"].get<std::uint64_t>();
+                tx.nonce = request_body["nonce"].get<std::string>();
+                tx.signature = request_body["signature"].get<std::string>();
 
-                auto now = std::chrono::system_clock::now();
-                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    now.time_since_epoch()).count();
-                tx.timestampMs = static_cast<std::uint64_t>(ms);
-
-                if (!mempool_->addTransaction(tx)) {
-                    res.status = 409;
-                    json error;
-                    error = {
-                        {"error", "Conflict"},
-                        {"message", "Transaction with this hash already exists in mempool"}
-                    };
-                    res.set_content(error.dump(), "application/json");
-                    return;
+                switch (mempool_->addTransaction(tx)) {
+                    case l2::Mempool::Admission::Invalid:
+                        res.status = 400;
+                        res.set_content(R"({"error":"Invalid or unauthorized transaction"})", "application/json");
+                        return;
+                    case l2::Mempool::Admission::Replay:
+                        res.status = 409;
+                        res.set_content(R"({"error":"Transaction already submitted"})", "application/json");
+                        return;
+                    case l2::Mempool::Admission::Full:
+                        res.status = 503;
+                        res.set_content(R"({"error":"Mempool capacity exhausted"})", "application/json");
+                        return;
+                    case l2::Mempool::Admission::Accepted:
+                        break;
                 }
 
                 std::cout << "[WebServer] Transaction added to mempool: " << tx.txHash.substr(0, 16)
@@ -671,14 +699,9 @@ private:
                 res.status = 202;
                 res.set_content(response.dump(), "application/json");
 
-            } catch (const std::exception& e) {
+            } catch (const json::exception&) {
                 res.status = 400;
-                json error;
-                error = {
-                    {"error", "Invalid request"},
-                    {"message", e.what()}
-                };
-                res.set_content(error.dump(), "application/json");
+                res.set_content(R"({"error":"Invalid transaction envelope"})", "application/json");
             }
         }, "post_transactions_submit");
 

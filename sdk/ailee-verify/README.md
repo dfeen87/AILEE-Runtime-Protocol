@@ -1,18 +1,41 @@
-# `ailee-verify` (`v1.0.0`)
+# `ailee-verify` (`v1.0.1`)
 
 Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-`ailee-verify` is intentionally pinned to `1.0.0` (tracking frozen `spec/v1`), contains zero Python/Node/research-directory dependencies, and independently verifies:
+`ailee-verify` tracks frozen `spec/v1` (`1.0.x` patch series), contains zero Python/Node/research-directory dependencies, and independently verifies:
 - Strict RFC 8949 §4.2 deterministic CBOR with pre-authentication bounds prior to crypto,
 - Dual-profile Ed25519 + pure FIPS 204 ML-DSA-65 signatures (`ctx = ""` vs. `ctx = "ambient-vcp-v4-hybrid-auth"`), HashML-DSA rejection, and decoded raw public-key distinctness (`32B` / `1,952B`),
-- `canonical_request_digest`, `slot_key`, `idempotency_key`, and 14-key `IDEMPOTENCY_CONFLICT` reject privacy,
-- RFC 9162 inclusion & consistency proofs, RFC 9942 sidecars, restricted 3-line C2SP checkpoints/cosignatures, bare continuity chains, and CORC D02+D14 qualification,
-- Salted SHA-256 commitments/openings, offline public-only evidence bundles (`private_workload_verified: false`, `independence_proven: false`), and warning-only `DependencyManifest`s.
+- `canonical_request_digest`, `validate_canonical_request_bytes`, `slot_key`, `idempotency_key`, and 14-key `IDEMPOTENCY_CONFLICT` reject privacy,
+- RFC 9162 inclusion & consistency proofs, RFC 9942 sidecars, restricted 3-line C2SP checkpoints/cosignatures, bare continuity chains, CORC D02+D14 qualification, and fail-closed 4-axis / 5-axis admission gates,
+- Salted SHA-256 commitments/openings, offline public-only evidence bundles (`private_workload_verified: false`, `independence_proven: false`) with traversal/symlink-safe `bundle_subdir` resolution (`ERR_PUBLIC_BUNDLE_PATH`), and CBOR-bound warning-only `DependencyManifest`s (`ERR_MANIFEST_BINDING`),
+- Opening verdicts distinguish disclosed commitments, signed issuer consent, and a bound private record with a signed inclusion sidecar. Private record verification uses independently supplied issuer and executor node IDs and TLS SPKI pins as well as their raw keys. A single opening cannot establish private five-axis qualification, which requires the retained history and its witness evidence. The frozen G02 vector verifies disclosure and signed consent.
+- Offline Bitcoin evidence (`verify-bitcoin-anchor`: header PoW/linkage, available MTP history, segment chainwork, SegWit-stripped `txid`, Merkle inclusion, canonical OP_RETURN and recomputed ARP Taproot commitment keys),
+- Paper 1 Dual-Clock & `ObservationJournal` (`AILEE_OBS_V1`) + `CheckpointStateMachine` invariants (`verify-dual-clock`),
+- Deterministic Federated Learning aggregation replay with clipping and explicitly limited proof claims (`verify-federated-round`).
 
 ## CLI Usage
 
 ```bash
 ailee-verify conformance --conformance-dir ./conformance/v1
+ailee-verify verify-wire --frame-hex-file ./frame.hex --allowlist ./allowlist.json
 ailee-verify verify-public-bundle --bundle-dir ./public_evidence_bundle
+ailee-verify verify-opening --public-graph ./public_graph.json --public-context ./public_context.json --opening ./opening.json
 ailee-verify analyze-manifests ./operators/*/dependency_manifest.json
+ailee-verify verify-bitcoin-anchor --bundle ./btc_anchor.json
+ailee-verify verify-dual-clock --bundle ./dual_clock.json
+ailee-verify verify-federated-round --bundle ./fl_round.json
 ```
+
+### Bitcoin evidence trust boundary
+
+Without an independently obtained trusted mainnet block hash, `verified: true` means only that the supplied evidence is internally consistent; `mainnet_anchored` is false. For conditional mainnet inclusion, obtain a recent block hash independently from a fully validating mainnet node and pass it in display byte order via `--trusted-mainnet-tip`. The final supplied header must match that pin, all supplied targets must respect the mainnet PoW limit, and `--minimum-confirmations` sets a verifier-controlled minimum. This does not independently validate Bitcoin consensus, chain selection, or pin freshness. Retarget boundary checks require a supplied start height and are not complete Bitcoin consensus validation.
+
+For OP_RETURN, the txid-bound script must be exactly `OP_RETURN PUSH32 commitment`. For ARP's canonical single-leaf Taproot commitment, provide `taproot_internal_key_hex` (32-byte x-only internal key); optionally provide `taproot_metadata_hash_hex` for the AnchorCommitTxBuilder root/metadata leaf, otherwise the AmbientAI epoch leaf is used. The verifier recomputes the BIP341 output key and matches it to a txid-bound output. A witness item alone or a caller-asserted output key is not proof of the commitment. Witness-only evidence and arbitrary script trees are not supported by this proof format.
+
+### Federated learning replay trust boundary
+
+FL replay checks deterministic round arithmetic and reports signature and fixture commitment counts. Operational C++ tasks require independently configured Ed25519 worker keys. The verifier reports worker authorization, differential privacy, Byzantine guarantees, and real ZK verification as unestablished. Mock commitments require explicit qualification mode. Tasks requiring real training proofs or secure aggregation fail closed.
+
+The supported round strategies are sample-weighted FedAvg, single-winner Krum, coordinate median, and coordinate mean with one value removed at each end when at least three workers participate. Krum uses a configured fault bound and requires at least 2f + 3 workers. Workers are sorted by ID before calculations. Model hashes are SHA-256 of consecutive IEEE-754 binary32 weights serialized little-endian. Epsilon limits account for the maximum reported worker epsilon in a round, in units of 1e-4. This accounting records worker declarations.
+
+`verify-dual-clock` reports checkpoint consistency separately from inclusion under an independently trusted mainnet tip. Pass the tip as `--trusted-mainnet-tip`. Each settled checkpoint requires a `bitcoin_anchor_proof` bound to its transaction, block, local commitment, and confirmations to obtain the conditional mainnet verdict.

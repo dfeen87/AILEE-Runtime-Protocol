@@ -61,10 +61,16 @@ struct MerkleProof {
     std::vector<uint8_t> blockHeaderHash;
     
     bool verify(const std::vector<uint8_t>& txHash) const {
+        if (txHash.size() != 32 || blockHeaderHash.size() != 32 ||
+            merkleHashes.size() != isLeftBranch.size()) {
+            return false;
+        }
         std::vector<uint8_t> current = txHash;
         
         for (size_t i = 0; i < merkleHashes.size(); ++i) {
+            if (merkleHashes[i].size() != 32) return false;
             std::vector<uint8_t> combined;
+            combined.reserve(64);
             
             if (isLeftBranch[i]) {
                 combined.insert(combined.end(), current.begin(), current.end());
@@ -109,18 +115,20 @@ struct DisputeEvidence {
     uint64_t submissionTimestamp;
     
     bool verifySignature() const {
-        if (ownerSignature.empty() || ownerPublicKey.empty()) return false;
+        if (ownerSignature.empty() || ownerPublicKey.empty() || signedMessage.empty()) return false;
 
         static secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY);
         secp256k1_pubkey pubkey_parsed;
         secp256k1_ecdsa_signature sig_parsed;
 
-        unsigned char hash[32] = {0}; // Pseudo-hash for demonstration, should be replaced with true SHA256
-        for(size_t i=0; i<32 && i<signedMessage.size(); i++) hash[i] = signedMessage[i];
+        unsigned char hash[SHA256_DIGEST_LENGTH];
+        SHA256(reinterpret_cast<const unsigned char*>(signedMessage.data()), signedMessage.size(), hash);
 
         if (secp256k1_ec_pubkey_parse(ctx, &pubkey_parsed, ownerPublicKey.data(), ownerPublicKey.size()) == 1) {
             if (secp256k1_ecdsa_signature_parse_der(ctx, &sig_parsed, ownerSignature.data(), ownerSignature.size()) == 1) {
-                return (secp256k1_ecdsa_verify(ctx, &sig_parsed, hash, &pubkey_parsed) == 1);
+                secp256k1_ecdsa_signature normalized_sig;
+                secp256k1_ecdsa_signature_normalize(ctx, &normalized_sig, &sig_parsed);
+                return (secp256k1_ecdsa_verify(ctx, &normalized_sig, hash, &pubkey_parsed) == 1);
             }
         }
         return false;

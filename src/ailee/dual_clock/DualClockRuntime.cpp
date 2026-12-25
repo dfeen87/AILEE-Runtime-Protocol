@@ -285,6 +285,7 @@ bool DualClockRuntime::reconcile_with_external_clock(std::string* err) {
         : 0;
 
     uint64_t steps = 0;
+    bool reached_anchor = false;
     while (steps < config_.max_reorg_walk) {
         ExternalBlockObservation blk;
         if (!observer_->get_block_by_hash(cursor_hash, blk, &rpc_err)) {
@@ -308,15 +309,27 @@ bool DualClockRuntime::reconcile_with_external_clock(std::string* err) {
             if (reverse_branch.empty() && existing_tip.has_value() && tip_height < existing_tip->height) {
                 reverse_branch.push_back(blk);
             }
+            reached_anchor = true;
             break;
         }
 
         reverse_branch.push_back(blk);
         if (blk.height == 0 || blk.height <= min_walk_height) {
+            reached_anchor = true;
             break;
         }
         cursor_hash = normalize_hex_64(blk.prev_block_hash);
         ++steps;
+    }
+
+    if (!reached_anchor) {
+        external_connected_ = false;
+        journal_.record_unavailable(
+            ObservationSource::RPC_RECONCILE, seq, fast_tick,
+            "Reorg walk exceeded max_reorg_walk before reaching common ancestor"
+        );
+        if (err) *err = "Reorg depth exceeded max_reorg_walk; manual operator verification required";
+        return false;
     }
 
     if (reverse_branch.empty()) {

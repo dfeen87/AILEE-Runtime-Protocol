@@ -5,6 +5,8 @@
 #include "rpc/BitcoinRPCClient.h"
 #include <gtest/gtest.h>
 #include <filesystem>
+#include <fstream>
+#include <json/json.h>
 #include <memory>
 #include <vector>
 
@@ -298,6 +300,32 @@ TEST(DualClockTest, IgnoresNonMonotonicBlockTimestampsAndQuarantinesContradictio
               ValidationStatus::CONTRADICTORY);
     EXPECT_TRUE(runtime.summary().quarantined);
     EXPECT_TRUE(runtime.journal().verify_integrity());
+}
+
+TEST(DualClockTest, RejectsCheckpointSnapshotWithoutDigest) {
+    const auto dir = temp_dc_dir("missing_state_digest");
+    const auto path = (dir / "checkpoints.json").string();
+    CheckpointStateMachine checkpoint(2);
+    std::string error;
+    ASSERT_TRUE(checkpoint.save_to_file(path, &error));
+    CheckpointStateMachine restored;
+    ASSERT_TRUE(CheckpointStateMachine::load_from_file(path, restored, &error));
+
+    Json::Value root;
+    {
+        std::ifstream file(path);
+        Json::CharReaderBuilder builder;
+        ASSERT_TRUE(Json::parseFromStream(builder, file, &root, &error));
+    }
+    root.removeMember("state_digest");
+    {
+        std::ofstream file(path);
+        Json::StreamWriterBuilder builder;
+        file << Json::writeString(builder, root);
+    }
+    EXPECT_FALSE(CheckpointStateMachine::load_from_file(path, restored, &error));
+    EXPECT_TRUE(error.find("state_digest") != std::string::npos);
+    std::filesystem::remove_all(dir);
 }
 
 TEST(DualClockTest, IndependentReplayAndRestartRecoveryProduceIdenticalState) {

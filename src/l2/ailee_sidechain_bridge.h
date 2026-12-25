@@ -101,30 +101,33 @@ public:
     SPVProof(const ProofData& data) : data_(data) {}
 
     /**
-     * Verify the SPV proof against a block header
+     * Verify Merkle evidence against an independently trusted Bitcoin block hash.
+     * Transaction bytes must use witness-stripped serialization. The caller
+     * supplies chain trust and verifies the output and its settlement policy.
      */
     static bool verify(
         const ProofData& proof,
-        const std::vector<uint8_t>& blockHeader
+        const std::vector<uint8_t>& blockHeader,
+        const std::string& trustedBlockHash
     ) {
-        // Extract merkle root from block header (bytes 36-68)
-        if (blockHeader.size() < 80) return false;
-        
-        std::vector<uint8_t> merkleRoot(blockHeader.begin() + 36, 
-                                       blockHeader.begin() + 68);
-        
-        // Calculate tx hash
-        auto txHash = doubleSHA256(proof.transaction);
-        
-        // Verify merkle proof
-        std::vector<uint8_t> currentHash = txHash;
+        if (blockHeader.size() != 80 || proof.transaction.size() < 60 ||
+            proof.transaction.size() > 4'000'000 || proof.transaction[4] == 0 ||
+            proof.merkleProof.size() > 32) return false;
+        const auto computedBlockHash = displayHash(doubleSHA256(blockHeader));
+        if (computedBlockHash != trustedBlockHash || computedBlockHash != proof.blockHash) return false;
+
+        const std::vector<uint8_t> merkleRoot(blockHeader.begin() + 36, blockHeader.begin() + 68);
+        std::vector<uint8_t> currentHash = doubleSHA256(proof.transaction);
+        if (displayHash(currentHash) != proof.txId) return false;
+        uint32_t index = proof.blockIndex;
         
         for (const auto& sibling : proof.merkleProof) {
-            // Concatenate and hash
+            if (sibling.size() != 32) return false;
             std::vector<uint8_t> combined;
+            combined.reserve(64);
             
-            // Determine order based on sibling position
-            if (currentHash < sibling) {
+            // Even index => currentHash is left child; odd index => right child.
+            if ((index & 1U) == 0U) {
                 combined.insert(combined.end(), currentHash.begin(), currentHash.end());
                 combined.insert(combined.end(), sibling.begin(), sibling.end());
             } else {
@@ -133,15 +136,27 @@ public:
             }
             
             currentHash = doubleSHA256(combined);
+            index >>= 1U;
         }
         
-        return currentHash == merkleRoot;
+        return index == 0 && currentHash == merkleRoot;
     }
 
     const ProofData& getData() const { return data_; }
 
 private:
     ProofData data_;
+
+    static std::string displayHash(const std::vector<uint8_t>& bytes) {
+        constexpr char hex[] = "0123456789abcdef";
+        std::string result;
+        result.reserve(2 * bytes.size());
+        for (auto it = bytes.rbegin(); it != bytes.rend(); ++it) {
+            result.push_back(hex[*it >> 4]);
+            result.push_back(hex[*it & 15]);
+        }
+        return result;
+    }
 
     static std::vector<uint8_t> doubleSHA256(const std::vector<uint8_t>& data) {
         std::vector<uint8_t> hash1(SHA256_DIGEST_LENGTH);
@@ -898,17 +913,13 @@ void persistSigners(const std::vector<std::string>& signerIds) {
     }
 
     bool submitSPVProof(
-        const std::string& pegId,
-        const SPVProof::ProofData& proof,
-        const std::vector<uint8_t>& blockHeader
+        const std::string& /*pegId*/,
+        const SPVProof::ProofData& /*proof*/,
+        const std::vector<uint8_t>& /*blockHeader*/
     ) {
-        auto it = pegins_.find(pegId);
-        if (it == pegins_.end()) return false;
-
-        // Verify SPV proof
-        if (!SPVProof::verify(proof, blockHeader)) return false;
-
-        return it->second->attachSPVProof(proof);
+        // No trusted chain or deposit-output policy is configured at this
+        // entry point. Caller-supplied SPV data cannot advance a peg-in.
+        return false;
     }
 
     bool updatePegInConfirmations(

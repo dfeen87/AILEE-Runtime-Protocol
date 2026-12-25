@@ -5,10 +5,15 @@ Transaction submission and query endpoints for L2 blockchain
 
 import hashlib
 import logging
+import struct
+import time
 from datetime import datetime, timezone
 from typing import List, Optional
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, utils
 from fastapi import APIRouter, HTTPException, Query, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from api.l2_client import get_ailee_client
 from api.auth import verify_api_key
@@ -18,30 +23,28 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+TRANSACTION_DOMAIN = b"AILEE/L2/Transaction/v1\x00"
+MAX_AMOUNT = 2_100_000_000_000_000
+MAX_AGE_MS = 300_000
+MAX_FUTURE_MS = 15_000
+MAX_MEMO_BYTES = 1000
+SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+ADDRESS_PATTERN = r"^0[23][0-9a-f]{64}$"
+
+
 class TransactionInput(BaseModel):
-    """Transaction input model for submission"""
-    from_address: str = Field(
-        ..., 
-        description="Sender address/peer ID",
-        min_length=1,
-        max_length=256
-    )
-    to_address: str = Field(
-        ..., 
-        description="Recipient address/peer ID",
-        min_length=1,
-        max_length=256
-    )
-    amount: int = Field(
-        ..., 
-        description="Amount to transfer (in satoshis)",
-        gt=0
-    )
-    data: Optional[str] = Field(
-        None,
-        description="Optional transaction data/memo",
-        max_length=1000
-    )
+    """Version 1 signed L2 transaction envelope."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    version: int = Field(ge=1, le=1)
+    from_address: str = Field(pattern=ADDRESS_PATTERN)
+    to_address: str = Field(pattern=ADDRESS_PATTERN)
+    amount: int = Field(gt=0, le=MAX_AMOUNT, description="Amount in satoshis")
+    data: str = Field(default="", max_length=MAX_MEMO_BYTES)
+    timestamp_ms: int = Field(gt=0, le=2**63 - 1, description="UTC Unix time in milliseconds")
+    nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    signature: str = Field(pattern=r"^[0-9a-f]{128}$", description="Low-S compact secp256k1 signature")
 
 
 class TransactionResponse(BaseModel):
@@ -75,128 +78,76 @@ class TransactionListResponse(BaseModel):
     page_size: int = Field(..., description="Number of items per page", ge=1)
 
 
-def compute_transaction_hash(tx_data: dict) -> str:
-    """
-    Compute a deterministic hash for a transaction
-    
-    Args:
-        tx_data: Transaction data dictionary
-        
-    Returns:
-        Hexadecimal hash string
-    """
-    # Create deterministic string from transaction data
-    tx_string = f"{tx_data['from_address']}:{tx_data['to_address']}:{tx_data['amount']}:{tx_data.get('data', '')}:{tx_data['timestamp']}"
-    return hashlib.sha256(tx_string.encode('utf-8')).hexdigest()
+def _transaction_digest(tx: TransactionInput) -> bytes:
+    from_key = bytes.fromhex(tx.from_address)
+    to_key = bytes.fromhex(tx.to_address)
+    try:
+        memo = tx.data.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise HTTPException(status_code=422, detail="Memo must be valid UTF-8") from exc
+    if len(memo) > MAX_MEMO_BYTES:
+        raise HTTPException(status_code=422, detail="Memo exceeds UTF-8 byte limit")
+
+    envelope = (
+        TRANSACTION_DOMAIN + from_key + to_key
+        + struct.pack(">QQ", tx.amount, tx.timestamp_ms)
+        + bytes.fromhex(tx.nonce) + struct.pack(">H", len(memo)) + memo
+    )
+    digest = hashlib.sha256(envelope).digest()
+
+    signature = bytes.fromhex(tx.signature)
+    r = int.from_bytes(signature[:32], "big")
+    s = int.from_bytes(signature[32:], "big")
+    if not 0 < r < SECP256K1_ORDER or not 0 < s <= SECP256K1_ORDER // 2:
+        raise HTTPException(status_code=401, detail="Invalid compact transaction signature")
+    try:
+        signer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256K1(), from_key)
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256K1(), to_key)
+        signer.verify(utils.encode_dss_signature(r, s), digest, ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+    except (ValueError, InvalidSignature) as exc:
+        raise HTTPException(status_code=401, detail="Invalid transaction signature or address") from exc
+    return digest
 
 
 @router.post("/submit", response_model=TransactionResponse)
 async def submit_transaction(
     tx: TransactionInput,
-    api_key: str = Depends(verify_api_key)
+    api_key: str = Depends(verify_api_key),
 ):
-    """
-    Submit Transaction to L2 Blockchain (Protected)
-    
-    **Authentication Required**: This endpoint requires a valid API key.
-    
-    Include the API key in the Authorization header:
-    ```
-    Authorization: Bearer YOUR_API_KEY
-    ```
-    
-    Submits a transaction to the AILEE Layer-2 blockchain for processing.
-    The transaction will be validated and included in the next block.
-    
-    Args:
-        tx: Transaction details (from, to, amount, optional data)
-        api_key: API key from Authorization header (validated)
-        
-    Returns:
-        Transaction confirmation with hash and status
-    """
+    """Submit a version 1 signed envelope to the authoritative L2 mempool."""
+    if tx.from_address == tx.to_address:
+        raise HTTPException(status_code=400, detail="Cannot send transaction to the same address")
+    now_ms = time.time_ns() // 1_000_000
+    if not now_ms - MAX_AGE_MS <= tx.timestamp_ms <= now_ms + MAX_FUTURE_MS:
+        raise HTTPException(status_code=422, detail="Transaction timestamp outside admission window")
+
+    tx_hash = _transaction_digest(tx).hex()
+    timestamp = datetime.fromtimestamp(tx.timestamp_ms / 1000, tz=timezone.utc).isoformat(
+        timespec="milliseconds"
+    )
+    client = get_ailee_client()
+    cpp_response = await client.submit_transaction(tx.model_dump())
+    if cpp_response and cpp_response.get("status") == "replay":
+        raise HTTPException(status_code=409, detail="Transaction already submitted")
+    if not cpp_response or cpp_response.get("status") != "accepted" or cpp_response.get("tx_hash") != tx_hash:
+        raise HTTPException(status_code=503, detail="C++ mempool did not acknowledge the signed transaction")
+
+    tx_data = {
+        "tx_hash": tx_hash,
+        "from_address": tx.from_address,
+        "to_address": tx.to_address,
+        "amount": tx.amount,
+        "timestamp": timestamp,
+        "status": "pending",
+        "data": tx.data,
+    }
     try:
-        # Validate addresses are different
-        if tx.from_address == tx.to_address:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot send transaction to the same address"
-            )
-        
-        # Create transaction data
-        timestamp = datetime.now(timezone.utc).isoformat()
-        tx_data = {
-            "from_address": tx.from_address,
-            "to_address": tx.to_address,
-            "amount": tx.amount,
-            "data": tx.data,
-            "timestamp": timestamp,
-            "status": "pending"
-        }
-        
-        # Compute transaction hash
-        tx_hash = compute_transaction_hash(tx_data)
-        tx_data["tx_hash"] = tx_hash
-        
-        # Submit transaction to C++ node's mempool via the shared client so
-        # that SSL verification settings and availability tracking are applied.
-        client = get_ailee_client()
-        try:
-            cpp_response = await client.submit_transaction({
-                "from_address": tx.from_address,
-                "to_address": tx.to_address,
-                "amount": tx.amount,
-                "data": tx.data or "",
-                "tx_hash": tx_hash,
-            })
-            if cpp_response is not None:
-                logger.info(f"Transaction submitted to C++ mempool: {tx_hash[:16]}...")
-            else:
-                logger.warning(f"C++ mempool unavailable; transaction stored locally only")
-        except Exception as e:
-            logger.warning(f"Failed to submit to C++ mempool (will retry): {e}")
-        
-        # Persist transaction to database (critical for production)
-        # Database failure must NOT break mempool acceptance
-        try:
-            await db.insert_transaction(tx_data)
-            logger.debug(f"Transaction persisted to database: {tx_hash[:16]}...")
-        except Exception as e:
-            logger.error(f"Failed to persist transaction to database: {e}", exc_info=True)
-            # Return 500 if database write fails
-            raise HTTPException(
-                status_code=500,
-                detail="Failed to persist transaction"
-            )
-        
-        # Get current block height from C++ node for response
-        block_height = None
-        cpp_state = await client.get_l2_state()
-        if cpp_state:
-            block_height = cpp_state.get("block_height", 0)
-            # Transaction will be included in next block
-            block_height += 1
-        
-        logger.info(f"Transaction submitted: {tx_hash[:16]}... from {tx.from_address} to {tx.to_address} amount {tx.amount}")
-        
-        return TransactionResponse(
-            tx_hash=tx_hash,
-            from_address=tx.from_address,
-            to_address=tx.to_address,
-            amount=tx.amount,
-            status="pending",
-            block_height=block_height,
-            timestamp=timestamp
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to submit transaction: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to submit transaction"
-        )
+        await db.insert_transaction(tx_data)
+    except Exception:
+        logger.exception("Could not persist accepted transaction %s", tx_hash)
+        raise HTTPException(status_code=500, detail="Failed to persist accepted transaction")
+
+    return TransactionResponse.model_validate(tx_data)
 
 
 @router.get("/hash/{tx_hash}", response_model=TransactionQuery)

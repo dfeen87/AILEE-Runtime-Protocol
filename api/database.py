@@ -39,9 +39,11 @@ async def init_database(db_path: str) -> None:
     _db_connection = await aiosqlite.connect(db_path)
     _db_connection.row_factory = aiosqlite.Row
     
-    # Enable WAL mode for better concurrency
+    # Enable WAL mode for better concurrency and FULL synchronous mode for crash durability
     await _db_connection.execute("PRAGMA journal_mode=WAL")
-    await _db_connection.execute("PRAGMA synchronous=NORMAL")
+    await _db_connection.execute("PRAGMA synchronous=FULL")
+    await _db_connection.execute("PRAGMA foreign_keys=ON")
+    await _db_connection.execute("PRAGMA busy_timeout=5000")
     
     logger.info(f"Connected to database: {db_path}")
     

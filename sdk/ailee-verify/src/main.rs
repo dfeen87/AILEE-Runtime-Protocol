@@ -1,15 +1,28 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
+use ailee_verify::bitcoin::verify_bitcoin_anchor_with_trusted_tip;
+use ailee_verify::cbor::decode_cbor;
 use ailee_verify::conformance::run_conformance_suite;
-use ailee_verify::crypto::assert_raw_keys_distinct;
-use ailee_verify::error::{VerifyError, need};
+use ailee_verify::crypto::{assert_raw_keys_distinct, decode_hex_exact};
+use ailee_verify::dual_clock::verify_dual_clock_with_trusted_tip;
+use ailee_verify::error::{need, VerifyError};
+use ailee_verify::federated::verify_federated_round_bundle;
 use ailee_verify::graph::{
-    analyze_manifests, validate_dependency_report_epistemics, verify_public_bundle,
+    analyze_manifests, validate_dependency_report_epistemics, verify_manifest_payload_binding,
+    verify_opening, verify_public_bundle,
 };
+use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics};
+
+const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn read_cli_file(path: &Path) -> ailee_verify::error::Result<Vec<u8>> {
+    ailee_verify::files::read_bounded(path, MAX_CLI_FILE_BYTES, false)
+        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read {}: {e}", path.display())))
+}
 
 #[derive(Parser)]
 #[command(name = "ailee-verify", version, about = "Independent Rust verifier for AILEE Protocol Wire Spec v1")]
@@ -41,12 +54,72 @@ enum Commands {
         #[arg(long)]
         epoch: Option<u64>,
     },
+    /// Verify selective or full authorized opening against published public vertex commitments
+    VerifyOpening {
+        #[arg(long)]
+        public_graph: PathBuf,
+        #[arg(long)]
+        public_context: PathBuf,
+        #[arg(long)]
+        opening: PathBuf,
+        #[arg(long)]
+        private_keys_context: Option<PathBuf>,
+    },
+    /// Verify framed CBOR + dual-profile wire message against allowlist and transport bindings
+    VerifyWire {
+        #[arg(long, conflicts_with = "frame_hex_file", required_unless_present = "frame_hex_file")]
+        frame_bin: Option<PathBuf>,
+        #[arg(long, conflicts_with = "frame_bin", required_unless_present = "frame_bin")]
+        frame_hex_file: Option<PathBuf>,
+        #[arg(long)]
+        allowlist: PathBuf,
+        #[arg(long)]
+        protocol_version: Option<String>,
+        #[arg(long)]
+        peer_node_id: Option<String>,
+        #[arg(long)]
+        peer_spki_sha256: Option<String>,
+        #[arg(long)]
+        expected_receiver_id: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        min_epoch: u64,
+        #[arg(long)]
+        now: Option<u64>,
+    },
+    /// Verify offline Bitcoin evidence; optionally bind to an independently obtained mainnet tip.
+    VerifyBitcoinAnchor {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Block hash in display order from an independently trusted validating mainnet node.
+        #[arg(long)]
+        trusted_mainnet_tip: Option<String>,
+        /// Verifier-controlled minimum confirmation policy.
+        #[arg(long, default_value_t = 1)]
+        minimum_confirmations: u64,
+    },
+    /// Verify Paper 1 dual-clock epochs, ObservationJournal hash chain, and CheckpointStateMachine invariants
+    VerifyDualClock {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Block hash from an independently trusted validating mainnet node.
+        #[arg(long)]
+        trusted_mainnet_tip: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        minimum_confirmations: u64,
+    },
+    /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
+    VerifyFederatedRound {
+        #[arg(long)]
+        bundle: PathBuf,
+    },
 }
 
 fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_verify::error::Result<Value> {
+    if let Some(ep) = cli_epoch {
+        need(ep >= 1, "ERR_EPOCH_SHAPE", "--epoch must be >= 1")?;
+    }
     if paths.len() == 1 {
-        let raw = std::fs::read(&paths[0])
-            .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read {}: {e}", paths[0].display())))?;
+        let raw = read_cli_file(&paths[0])?;
         let val: Value = serde_json::from_slice(&raw)
             .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
         if let Some(reports_arr) = val.get("reports").and_then(|v| v.as_array()) {
@@ -61,7 +134,10 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
                 let mans = item["manifests"]
                     .as_array()
                     .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "missing manifests"))?;
-                let ep = item["epoch"].as_u64().unwrap_or(1);
+                for m in mans {
+                    verify_manifest_payload_binding(m)?;
+                }
+                let ep = cli_epoch.unwrap_or_else(|| item["epoch"].as_u64().unwrap_or(1));
                 let obs_r = item.get("observed_rounds").and_then(|v| v.as_array()).map(|v| v.as_slice());
                 let prefixes: Option<BTreeMap<String, String>> = item
                     .get("observed_endpoint_prefixes")
@@ -86,6 +162,9 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
             let mans = val["manifests"]
                 .as_array()
                 .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "bad manifests"))?;
+            for m in mans {
+                verify_manifest_payload_binding(m)?;
+            }
             let ep = cli_epoch.unwrap_or_else(|| val["epoch"].as_u64().unwrap_or(1));
             let obs_r = val.get("observed_rounds").and_then(|v| v.as_array()).map(|v| v.as_slice());
             let prefixes: Option<BTreeMap<String, String>> = val
@@ -105,8 +184,7 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
     let mut detected_epoch = cli_epoch;
 
     for p in paths {
-        let raw = std::fs::read(p)
-            .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read {}: {e}", p.display())))?;
+        let raw = read_cli_file(p)?;
         let m: Value = serde_json::from_slice(&raw)
             .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
         let rid = m
@@ -114,26 +192,37 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
             .and_then(|v| v.as_str())
             .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "manifest missing role_id"))?
             .to_string();
-        let pobj = m
+        let _pobj = m
             .get("payload_obj")
             .ok_or_else(|| VerifyError::new("ERR_SCHEMA", "manifest missing payload_obj"))?;
-        let ed_hex = pobj
+        let cbor_obj = verify_manifest_payload_binding(&m)?;
+        need(
+            cbor_obj.get("role_id").and_then(|v| v.as_str()) == Some(rid.as_str()),
+            "ERR_MANIFEST_BINDING",
+            format!("manifest role_id {rid:?} != decoded CBOR role_id"),
+        )?;
+        let ed_hex = cbor_obj
             .get("ed25519_pub_hex")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let pq_hex = pobj
+        let pq_hex = cbor_obj
             .get("mldsa65_pub_hex")
             .and_then(|v| v.as_str())
             .unwrap_or("");
         let sig_fmt = m.get("sig_format").and_then(|v| v.as_str()).unwrap_or("ailee_cose");
         if detected_epoch.is_none() {
-            detected_epoch = pobj.get("epoch").and_then(|v| v.as_u64());
+            detected_epoch = cbor_obj.get("epoch").and_then(|v| v.as_u64());
         }
         let signer_key_id = m
             .get("vcp_bundle")
             .and_then(|vb| vb.get("signer_key_id"))
             .cloned()
             .unwrap_or(Value::Null);
+        need(
+            !expected_roles.contains_key(&rid),
+            "ERR_SCHEMA",
+            format!("duplicate role_id {rid:?} in manifest inputs"),
+        )?;
         expected_roles.insert(
             rid,
             json!({
@@ -151,10 +240,143 @@ fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_ver
     }
     need(!manifests.is_empty(), "ERR_SCHEMA", "no manifests supplied")?;
     assert_raw_keys_distinct(&role_keys_list)?;
-    let ep = detected_epoch.unwrap_or(1);
+    let ep = cli_epoch.or(detected_epoch).unwrap_or(1);
     let rep = analyze_manifests(&expected_roles, &manifests, ep, None, None)?;
     validate_dependency_report_epistemics(&rep)?;
     Ok(rep)
+}
+
+fn run_verify_public_bundle(
+    bundle_dir: &Path,
+    canaries_file: Option<&Path>,
+) -> ailee_verify::error::Result<Value> {
+    let canaries = match canaries_file {
+        Some(p) => {
+            let s = String::from_utf8(read_cli_file(p)?)
+                .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("invalid utf-8 canaries file: {e}")))?;
+            Some(
+                s.lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(|l| l.to_string())
+                    .collect::<Vec<_>>(),
+            )
+        }
+        None => None,
+    };
+    verify_public_bundle(bundle_dir, canaries.as_deref())
+}
+
+fn run_verify_opening(
+    public_graph: &Path,
+    public_context: &Path,
+    opening: &Path,
+    private_keys_context: Option<&Path>,
+) -> ailee_verify::error::Result<Value> {
+    let pg: Value = serde_json::from_slice(&read_cli_file(public_graph)?)
+        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+    let pc: Value = serde_json::from_slice(&read_cli_file(public_context)?)
+        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+    let op: Value = serde_json::from_slice(&read_cli_file(opening)?)
+        .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+    let pctx: Option<Value> = match private_keys_context {
+        Some(p) => Some(
+            serde_json::from_slice(&read_cli_file(p)?)
+                .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?,
+        ),
+        None => None,
+    };
+    verify_opening(&pg, &pc, &op, pctx.as_ref())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_verify_wire(
+    frame_bin: Option<&Path>,
+    frame_hex_file: Option<&Path>,
+    allowlist_path: &Path,
+    protocol_version: Option<&str>,
+    peer_node_id: Option<&str>,
+    peer_spki_sha256: Option<&str>,
+    expected_receiver_id: Option<&str>,
+    min_epoch: u64,
+    now: Option<u64>,
+) -> ailee_verify::error::Result<Value> {
+    need(min_epoch >= 1, "ERR_EPOCH_SHAPE", "--min-epoch must be >= 1")?;
+    for (flag, val) in [
+        ("--protocol-version", protocol_version),
+        ("--peer-node-id", peer_node_id),
+        ("--peer-spki-sha256", peer_spki_sha256),
+        ("--expected-receiver-id", expected_receiver_id),
+    ] {
+        if let Some(s) = val {
+            need(!s.is_empty(), "ERR_SCHEMA", format!("{flag} must not be empty"))?;
+        }
+    }
+    if let Some(spki) = peer_spki_sha256 {
+        decode_hex_exact(spki, Some(32))
+            .map_err(|_| VerifyError::new("ERR_TLS_SPKI_BINDING_MISMATCH", "invalid --peer-spki-sha256 hex"))?;
+        need(
+            spki.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "ERR_TLS_SPKI_BINDING_MISMATCH",
+            "--peer-spki-sha256 must be lowercase hex",
+        )?;
+    }
+
+    let framed = if let Some(p) = frame_hex_file {
+        let txt = String::from_utf8(read_cli_file(p)?)
+            .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("invalid utf-8 frame hex: {e}")))?;
+        decode_hex_exact(txt.trim(), None)?
+    } else if let Some(p) = frame_bin {
+        read_cli_file(p)?
+    } else {
+        return Err(VerifyError::new("ERR_SCHEMA", "missing --frame-bin or --frame-hex-file"));
+    };
+    let allowlist: Value = serde_json::from_slice(&read_cli_file(allowlist_path)?)
+        .map_err(|e| VerifyError::new("ERR_ALLOWLIST_SCHEMA", e.to_string()))?;
+    let mut metrics = PreAuthMetrics::default();
+    let (verified, detail) = verify_wire_frame_message_with_metrics(
+        &framed,
+        &allowlist,
+        protocol_version,
+        peer_node_id,
+        peer_spki_sha256,
+        expected_receiver_id,
+        min_epoch,
+        now,
+        &mut metrics,
+    )?;
+    let outer = decode_cbor(&framed[4..], true)?;
+    let msg_type = outer.map_get_str("msg_type").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let ver = outer.map_get_str("protocol_version").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let prof = outer.map_get_str("profile_id").and_then(|v| v.as_str()).map(|s| s.to_string());
+    if !verified {
+        return Ok(json!({
+            "verified": false,
+            "pre_auth_reject": true,
+            "error_code": detail,
+            "msg_type": msg_type,
+            "protocol_version": ver,
+            "crypto_verifications": metrics.crypto_verifications,
+        }));
+    }
+    let payload = decode_cbor(
+        outer.map_get_str("payload_cbor").and_then(|v| v.as_bytes()).unwrap_or(&[]),
+        false,
+    )?;
+    let sender_node_id = payload.map_get_str("sender_node_id").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let epoch = payload
+        .map_get_str("epoch")
+        .and_then(|v| v.as_int())
+        .and_then(|i| u64::try_from(i).ok());
+    Ok(json!({
+        "verified": true,
+        "pre_auth_reject": false,
+        "msg_type": msg_type,
+        "protocol_version": ver,
+        "profile_id": prof,
+        "sender_node_id": sender_node_id,
+        "epoch": epoch,
+        "crypto_verifications": metrics.crypto_verifications,
+    }))
 }
 
 fn main() {
@@ -182,18 +404,61 @@ fn main() {
         Commands::VerifyPublicBundle {
             bundle_dir,
             canaries_file,
-        } => {
-            let canaries = canaries_file.and_then(|p| {
-                std::fs::read_to_string(p).ok().map(|s| {
-                    s.lines()
-                        .filter(|l| !l.trim().is_empty())
-                        .map(|l| l.to_string())
-                        .collect::<Vec<_>>()
-                })
-            });
-            verify_public_bundle(&bundle_dir, canaries.as_deref())
-        }
+        } => run_verify_public_bundle(&bundle_dir, canaries_file.as_deref()),
         Commands::AnalyzeManifests { paths, epoch } => run_analyze_manifests(&paths, epoch),
+        Commands::VerifyOpening {
+            public_graph,
+            public_context,
+            opening,
+            private_keys_context,
+        } => run_verify_opening(
+            &public_graph,
+            &public_context,
+            &opening,
+            private_keys_context.as_deref(),
+        ),
+        Commands::VerifyWire {
+            frame_bin,
+            frame_hex_file,
+            allowlist,
+            protocol_version,
+            peer_node_id,
+            peer_spki_sha256,
+            expected_receiver_id,
+            min_epoch,
+            now,
+        } => run_verify_wire(
+            frame_bin.as_deref(),
+            frame_hex_file.as_deref(),
+            &allowlist,
+            protocol_version.as_deref(),
+            peer_node_id.as_deref(),
+            peer_spki_sha256.as_deref(),
+            expected_receiver_id.as_deref(),
+            min_epoch,
+            now,
+        ),
+        Commands::VerifyBitcoinAnchor { bundle, trusted_mainnet_tip, minimum_confirmations } => {
+            read_cli_file(&bundle).and_then(|raw| {
+                let doc: Value = serde_json::from_slice(&raw)
+                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                verify_bitcoin_anchor_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
+            })
+        }
+        Commands::VerifyDualClock { bundle, trusted_mainnet_tip, minimum_confirmations } => {
+            read_cli_file(&bundle).and_then(|raw| {
+                let doc: Value = serde_json::from_slice(&raw)
+                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                verify_dual_clock_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
+            })
+        }
+        Commands::VerifyFederatedRound { bundle } => {
+            read_cli_file(&bundle).and_then(|raw| {
+                let doc: Value = serde_json::from_slice(&raw)
+                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                verify_federated_round_bundle(&doc)
+            })
+        }
     };
 
     match res {

@@ -123,7 +123,11 @@ bool TrustedKeyRegistry::validate_public_key_encoding(
         }
         return true;
     }
-    if (alg == SignatureAlgorithm::ML_DSA_65 && CryptographicVerifier::query_capability(alg).supported) {
+    if (alg == SignatureAlgorithm::ML_DSA_65) {
+        if (!CryptographicVerifier::query_capability(alg).supported) {
+            if (err) *err = "UNSUPPORTED_CAPABILITY: ML-DSA-65 backend not available";
+            return false;
+        }
         EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key_ex(nullptr, "ML-DSA-65", nullptr, pub.data(), pub.size());
         if (!pkey) {
             if (err) *err = "Invalid ML-DSA-65 public key encoding";
@@ -132,7 +136,13 @@ bool TrustedKeyRegistry::validate_public_key_encoding(
         EVP_PKEY_free(pkey);
         return true;
     }
-    return true;
+    if (alg == SignatureAlgorithm::UNSUPPORTED_PQ) {
+        // Explicit negative-test sentinel: registration stores bytes only,
+        // while verify_signature() unconditionally fails with UNSUPPORTED_CAPABILITY.
+        return true;
+    }
+    if (err) *err = "Unknown signature algorithm";
+    return false;
 }
 
 std::string TrustedKeyRegistry::canonical_key_enrollment_digest(const TrustedKeyRecord& record) {
@@ -177,6 +187,21 @@ bool TrustedKeyRegistry::insert_governed_key(const TrustedKeyRecord& record, std
     }
     if (!validate_public_key_encoding(record.algorithm, record.public_key_hex, err)) {
         return false;
+    }
+    std::vector<uint8_t> pub_bytes;
+    if (!hex_to_bytes(record.public_key_hex, pub_bytes)) {
+        if (err) *err = "Malformed public_key_hex";
+        return false;
+    }
+    const std::string norm_pub = bytes_to_hex(pub_bytes.data(), pub_bytes.size());
+    for (const auto& [existing_id, existing_rec] : keys_) {
+        std::vector<uint8_t> existing_bytes;
+        if (hex_to_bytes(existing_rec.public_key_hex, existing_bytes)) {
+            if (bytes_to_hex(existing_bytes.data(), existing_bytes.size()) == norm_pub) {
+                if (err) *err = "Duplicate raw public key already registered under key_id: " + existing_id;
+                return false;
+            }
+        }
     }
     if (record.valid_until_epoch != 0 && record.valid_until_epoch < record.valid_from_epoch) {
         if (err) *err = "valid_until_epoch precedes valid_from_epoch";

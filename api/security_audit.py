@@ -3,12 +3,18 @@ Security Audit Logger for AILEE-Core
 Logs all security-sensitive operations for compliance and forensics
 """
 
-import logging
+import errno
+import fcntl
+import hashlib
 import json
+import logging
+import os
+import stat
+import tempfile
+from threading import Lock
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from enum import Enum
-import hashlib
 from pathlib import Path
 
 
@@ -82,80 +88,126 @@ class AuditEventSeverity(Enum):
     CRITICAL = "critical"
 
 
+_GENESIS_HASH = "0" * 64
+_MAX_RECORD_BYTES = 1024 * 1024
+_LOG = logging.getLogger(__name__)
+
+
+def _unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"Duplicate key in audit record: {key}")
+        obj[key] = value
+    return obj
+
+
+def _canonical_json(entry, *, legacy=False):
+    separators = None if legacy else (",", ":")
+    return json.dumps(entry, sort_keys=True, separators=separators, default=str, allow_nan=False).encode("utf-8")
+
+
+def _checksum(entry, *, legacy=False):
+    fields = {key: value for key, value in entry.items() if key != "hash"}
+    return hashlib.sha256(_canonical_json(fields, legacy=legacy)).hexdigest()
+
+
+def _check_file(fd):
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_uid != os.geteuid() or info.st_mode & 0o022):
+        raise ValueError("Audit log must be a regular, singly linked, owner-controlled file")
+    return info
+
+
+def _open_log(path, flags):
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
+    try:
+        _check_file(fd)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 class SecurityAuditLogger:
+    """Durable JSON-lines audit log with an optional unkeyed checksum chain.
+
+    A trusted file owner and directory protect the log. The chain detects
+    inconsistent records and does not authenticate a rewritten file or a
+    truncated suffix against an independent checkpoint.
     """
-    Secure audit logger for security-sensitive operations
-    
-    Features:
-    - Structured JSON logging
-    - Tamper-evident logging (hashed chain)
-    - Separate file for security audits
-    - Required for compliance (SOC 2, PCI DSS, etc.)
-    """
-    
+
     def __init__(
         self,
         log_file: str = "/var/log/ailee/security-audit.log",
         enable_console: bool = False,
-        enable_hash_chain: bool = True
+        enable_hash_chain: bool = True,
+        allow_tmp_fallback: Optional[bool] = None,
     ):
-        """
-        Initialize security audit logger
-        
-        Args:
-            log_file: Path to audit log file
-            enable_console: Also log to console
-            enable_hash_chain: Enable tamper-evident hash chain
-        """
         self.log_file = Path(log_file)
         self.enable_console = enable_console
         self.enable_hash_chain = enable_hash_chain
-        
-        # Create log directory if it doesn't exist; fall back to /tmp on permission errors
+        self._identity = None
+        self._verified_offset = 0
+        self._verified_mtime_ns = None
+        self._last_hash = _GENESIS_HASH
+        self._legacy_allowed = True
+        self._failed = False
+        if allow_tmp_fallback is None:
+            allow_tmp_fallback = os.getenv("AILEE_ALLOW_AUDIT_TMP_FALLBACK", "0") == "1"
         try:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            fallback = Path("/tmp/ailee-security-audit.log")
-            logging.getLogger(__name__).warning(
-                "Cannot create audit log directory %s — falling back to %s",
-                self.log_file.parent,
-                fallback,
-            )
-            self.log_file = fallback
-        
-        # Set up file logger
-        self.logger = logging.getLogger("ailee.security.audit")
-        self.logger.setLevel(logging.DEBUG)
-        self.logger.propagate = False  # Don't propagate to root logger
-        
-        # File handler (append mode)
-        file_handler = logging.FileHandler(self.log_file, mode='a')
-        file_handler.setLevel(logging.DEBUG)
-        file_handler.setFormatter(logging.Formatter('%(message)s'))
-        self.logger.addHandler(file_handler)
-        
-        # Console handler (optional)
-        if enable_console:
-            console_handler = logging.StreamHandler()
-            console_handler.setLevel(logging.INFO)
-            console_handler.setFormatter(
-                logging.Formatter(
-                    '[AUDIT] %(levelname)s - %(message)s'
-                )
-            )
-            self.logger.addHandler(console_handler)
-        
-        # Hash chain for tamper evidence
-        self._last_hash = "0" * 64  # Initial hash
-        
-        # Log that audit logging started
+            fd = _open_log(self.log_file, os.O_RDWR | os.O_APPEND | os.O_CREAT)
+        except OSError as exc:
+            if not allow_tmp_fallback or exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+                raise
+            fallback_dir = Path(tempfile.mkdtemp(prefix="ailee-security-audit-", dir="/tmp"))
+            self.log_file = fallback_dir / "audit.jsonl"
+            _LOG.warning("Using explicitly enabled temporary audit log at %s", self.log_file)
+            fd = _open_log(self.log_file, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_EXCL)
+        try:
+            info = _check_file(fd)
+            self._identity = (info.st_dev, info.st_ino)
+            directory_fd = os.open(self.log_file.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_CLOEXEC)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            os.close(fd)
+        # The startup append validates all existing records under the writer lock.
         self.log_event(
-            event_type=AuditEventType.SYSTEM_STARTUP,
-            severity=AuditEventSeverity.INFO,
-            message="Security audit logging initialized",
-            metadata={"log_file": str(self.log_file)}
+            AuditEventType.SYSTEM_STARTUP,
+            AuditEventSeverity.INFO,
+            "Security audit logging initialized",
+            metadata={"log_file": str(self.log_file)},
         )
-    
+
+    def _validate_records(self, stream, previous_hash, legacy_allowed):
+        while (line := stream.readline(_MAX_RECORD_BYTES + 1)):
+            if len(line) > _MAX_RECORD_BYTES or not line.endswith(b"\n"):
+                raise ValueError("Oversized or incomplete security audit record")
+            entry = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object)
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid security audit record")
+            if not self.enable_hash_chain:
+                if {"previous_hash", "hash", "hash_version"} & entry.keys():
+                    raise ValueError("Cannot append an unchained record to a chained audit log")
+                continue
+            if entry.get("previous_hash") != previous_hash:
+                raise ValueError("Security audit history checksum link mismatch")
+            stored = entry.get("hash")
+            version = entry.get("hash_version")
+            if "hash_version" in entry and (type(version) is not int or version != 2):
+                raise ValueError("Unsupported security audit checksum version")
+            if stored == _checksum(entry):
+                legacy_allowed = False
+            elif not ("hash_version" not in entry and legacy_allowed and stored == _checksum(entry, legacy=True)):
+                raise ValueError("Security audit history record checksum mismatch")
+            previous_hash = stored
+        return previous_hash, legacy_allowed
+
     def log_event(
         self,
         event_type: AuditEventType,
@@ -163,21 +215,9 @@ class SecurityAuditLogger:
         message: str,
         user: Optional[str] = None,
         ip_address: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None
+        metadata: Optional[Dict[str, Any]] = None,
     ):
-        """
-        Log a security-sensitive event
-        
-        Args:
-            event_type: Type of event
-            severity: Severity level
-            message: Human-readable message
-            user: User who triggered the event
-            ip_address: IP address of the request
-            metadata: Additional context
-        """
-        # Build audit entry
-        audit_entry = {
+        entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "event_type": event_type.value,
             "severity": severity.value,
@@ -186,105 +226,80 @@ class SecurityAuditLogger:
             "ip_address": ip_address,
             "metadata": metadata or {},
         }
-        
-        # Add hash chain for tamper evidence
-        if self.enable_hash_chain:
-            audit_entry["previous_hash"] = self._last_hash
-            current_hash = self._compute_hash(audit_entry)
-            audit_entry["hash"] = current_hash
-            self._last_hash = current_hash
-        
-        # Log as JSON
-        log_line = json.dumps(audit_entry, default=str)
-        
-        # Map severity to logging level
-        level_map = {
-            AuditEventSeverity.DEBUG: logging.DEBUG,
-            AuditEventSeverity.INFO: logging.INFO,
-            AuditEventSeverity.WARNING: logging.WARNING,
-            AuditEventSeverity.ERROR: logging.ERROR,
-            AuditEventSeverity.CRITICAL: logging.CRITICAL,
-        }
-        
-        self.logger.log(level_map[severity], log_line)
-    
-    def _compute_hash(self, entry: Dict[str, Any]) -> str:
-        """Compute SHA-256 hash of audit entry for tamper evidence"""
-        # Remove hash field if present
-        entry_copy = entry.copy()
-        entry_copy.pop("hash", None)
-        
-        # Convert to deterministic JSON string
-        json_str = json.dumps(entry_copy, sort_keys=True, default=str)
-        
-        # Compute SHA-256
-        return hashlib.sha256(json_str.encode()).hexdigest()
-    
+
+        fd = _open_log(self.log_file, os.O_RDWR | os.O_APPEND)
+        with os.fdopen(fd, "rb") as stream:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if self._failed:
+                raise OSError("Audit writer requires recovery after a failed rollback")
+            info = _check_file(fd)
+            if (info.st_dev, info.st_ino) != self._identity or info.st_size < self._verified_offset:
+                raise ValueError("Audit file was replaced or truncated")
+            same_size_changed = (info.st_size == self._verified_offset
+                                 and info.st_mtime_ns != self._verified_mtime_ns)
+            if same_size_changed:
+                previous_hash, legacy_allowed = _GENESIS_HASH, True
+            else:
+                stream.seek(self._verified_offset)
+                previous_hash, legacy_allowed = self._last_hash, self._legacy_allowed
+            previous_hash, legacy_allowed = self._validate_records(stream, previous_hash, legacy_allowed)
+            if self.enable_hash_chain:
+                entry["previous_hash"] = previous_hash
+                entry["hash_version"] = 2
+                entry["hash"] = _checksum(entry)
+            record = _canonical_json(entry) + b"\n"
+            if len(record) > _MAX_RECORD_BYTES:
+                raise ValueError("Security audit event exceeds the record byte limit")
+            try:
+                remaining = memoryview(record)
+                while remaining:
+                    written = os.write(fd, remaining)
+                    if written <= 0:
+                        raise OSError("Short security audit write")
+                    remaining = remaining[written:]
+                os.fsync(fd)
+            except OSError:
+                try:
+                    os.ftruncate(fd, info.st_size)
+                    os.fsync(fd)
+                except OSError as rollback_error:
+                    self._failed = True
+                    raise OSError("Security audit append and rollback could not be made durable") from rollback_error
+                raise
+            self._verified_offset = info.st_size + len(record)
+            self._verified_mtime_ns = os.fstat(fd).st_mtime_ns
+            self._last_hash = entry.get("hash", previous_hash)
+            self._legacy_allowed = legacy_allowed and not self.enable_hash_chain
+
+        if self.enable_console:
+            _LOG.log(getattr(logging, severity.name), "%s", record.decode("utf-8").rstrip("\n"))
+
     def verify_integrity(self, log_file: Optional[str] = None) -> bool:
-        """
-        Verify integrity of audit log using hash chain
-        
-        Args:
-            log_file: Optional path to log file (defaults to current)
-        
-        Returns:
-            True if log is intact, False if tampered
-        """
+        """Validate every link from genesis under a shared file lock."""
         if not self.enable_hash_chain:
             raise ValueError("Hash chain not enabled")
-        
-        log_path = Path(log_file) if log_file else self.log_file
-        
-        if not log_path.exists():
+        path = Path(log_file) if log_file else self.log_file
+        try:
+            fd = _open_log(path, os.O_RDONLY)
+            with os.fdopen(fd, "rb") as stream:
+                fcntl.flock(fd, fcntl.LOCK_SH)
+                self._validate_records(stream, _GENESIS_HASH, True)
+            return True
+        except (OSError, ValueError):
             return False
-        
-        previous_hash = "0" * 64
-        
-        with open(log_path, 'r') as f:
-            for line_num, line in enumerate(f, 1):
-                try:
-                    entry = json.loads(line.strip())
-                    
-                    # Check previous hash matches
-                    if entry.get("previous_hash") != previous_hash:
-                        self.logger.error(
-                            f"Hash chain broken at line {line_num}: "
-                            f"expected {previous_hash}, got {entry.get('previous_hash')}"
-                        )
-                        return False
-                    
-                    # Verify current hash
-                    stored_hash = entry.pop("hash", None)
-                    computed_hash = self._compute_hash(entry)
-                    
-                    if stored_hash != computed_hash:
-                        self.logger.error(
-                            f"Entry hash mismatch at line {line_num}: "
-                            f"expected {computed_hash}, got {stored_hash}"
-                        )
-                        return False
-                    
-                    previous_hash = stored_hash
-                
-                except json.JSONDecodeError as e:
-                    self.logger.error(
-                        f"Invalid JSON at line {line_num}: {e}"
-                    )
-                    return False
-        
-        return True
 
 
-# Global audit logger instance
 _audit_logger: Optional[SecurityAuditLogger] = None
+_audit_logger_lock = Lock()
 
 
 def get_audit_logger(log_file: str = "/var/log/ailee/security-audit.log") -> SecurityAuditLogger:
-    """Get global audit logger instance"""
+    """Get the process-wide audit writer."""
     global _audit_logger
-    if _audit_logger is None:
-        _audit_logger = SecurityAuditLogger(log_file=log_file)
-    return _audit_logger
+    with _audit_logger_lock:
+        if _audit_logger is None:
+            _audit_logger = SecurityAuditLogger(log_file=log_file)
+        return _audit_logger
 
 
 def audit_log(
