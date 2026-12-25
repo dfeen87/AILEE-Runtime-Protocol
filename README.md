@@ -13,7 +13,19 @@
 
 ---
 
-Current Version number: 42.0.0
+Current Version number: 43.0.0
+
+## v43.0.0 — External Adoption & Interoperability Kit
+
+Phase 43 publishes the frozen external adoption kit enabling independent
+operators and third-party implementers to integrate with the v1 wire protocol,
+run cross-implementation conformance checks, and audit public evidence bundles
+offline without importing internal research code:
+
+- **Frozen Wire Specification:** [`spec/v1/`](spec/v1/WIRE_SPEC_V1.md) — normative RFC-2119 specification, RFC 8610 CDDL ([`schema.cddl`](spec/v1/schema.cddl), 62 definitions), structured [`ERROR_CODES.md`](spec/v1/ERROR_CODES.md), and [`EPISTEMIC_BOUNDARIES.md`](spec/v1/EPISTEMIC_BOUNDARIES.md).
+- **Standalone Interoperability SDK & CLI:** [`sdk/ailee-interop/`](sdk/ailee-interop/pyproject.toml) — dependency-minimal `ailee-interop==1.0.0` Python package (`cryptography>=48.0.0` only, intentionally pinned to `spec/v1` independently of repo release `43.0.0`) and 6-command operator CLI (`keygen`, `verify-wire`, `verify-public-bundle`, `verify-opening`, `analyze-manifests`, `conformance`).
+- **Frozen Conformance Suite & Hardening Audit:** [`conformance/v1/`](conformance/v1/FIXTURES_MANIFEST.json) — 43 deterministic content-addressed vectors across all 6 protocol layers, zero-SDK independent fixture & 17-mutation auditor, bidirectional Python/Rust mTLS 1.3 interop test, two-operator public graph simulation (`local_two_operator_conformance_sim`), Phase 42F public-bundle verification, and [`HARDENING_AUDIT_43.md`](conformance/v1/HARDENING_AUDIT_43.md).
+- **Opt-In External Operator Guide:** [`docs/operator-guide/`](docs/operator-guide/README.md) — role overview, node setup & resource ceilings, dependency manifest guide, and conformance audit checklist.
 
 ## v42.0.0 — Federated Runtime and Evidence Hardening
 
