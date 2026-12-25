@@ -639,57 +639,49 @@ private:
                     return;
                 }
 
-                json request_body = json::parse(req.body);
-
-                if (!request_body.contains("from_address") ||
-                    !request_body.contains("to_address") ||
-                    !request_body.contains("amount") ||
-                    !request_body.contains("tx_hash")) {
+                if (req.body.size() > 8192) {
+                    res.status = 413;
+                    res.set_content(R"({"error":"Transaction envelope too large"})", "application/json");
+                    return;
+                }
+                const auto request_body = json::parse(req.body, true);
+                const bool hasMemo = request_body.contains("data");
+                int fieldCount = 0;
+                for (auto it = request_body.begin(); it != request_body.end(); ++it) ++fieldCount;
+                if (fieldCount != (hasMemo ? 8 : 7) ||
+                    !request_body["version"].is_number_unsigned() ||
+                    !request_body["amount"].is_number_unsigned() ||
+                    !request_body["timestamp_ms"].is_number_unsigned()) {
                     res.status = 400;
-                    json error;
-                    error = {
-                        {"error", "Invalid request"},
-                        {"message", "from_address, to_address, amount, and tx_hash are required"}
-                    };
-                    res.set_content(error.dump(), "application/json");
+                    res.set_content(R"({"error":"Invalid transaction envelope"})", "application/json");
                     return;
                 }
 
                 l2::Transaction tx;
-                tx.txHash = request_body["tx_hash"].get<std::string>();
+                tx.version = request_body["version"].get<std::uint64_t>();
                 tx.fromAddress = request_body["from_address"].get<std::string>();
                 tx.toAddress = request_body["to_address"].get<std::string>();
                 tx.amount = request_body["amount"].get<std::uint64_t>();
                 tx.data = request_body.value("data", "");
-                tx.signature = request_body.value("signature", "");
-                tx.publicKey = request_body.value("public_key", tx.fromAddress);
-                if (tx.fromAddress.empty() || tx.toAddress.empty() || tx.fromAddress == tx.toAddress ||
-                    tx.amount == 0 || tx.txHash.empty()) {
-                    res.status = 400;
-                    json error = {
-                        {"error", "Invalid request"},
-                        {"message", "Invalid sender, recipient, amount, or tx_hash"}
-                    };
-                    res.set_content(error.dump(), "application/json");
-                    return;
-                }
-                tx.status = "pending";
-                tx.blockHeight = 0;
+                tx.timestampMs = request_body["timestamp_ms"].get<std::uint64_t>();
+                tx.nonce = request_body["nonce"].get<std::string>();
+                tx.signature = request_body["signature"].get<std::string>();
 
-                auto now = std::chrono::system_clock::now();
-                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    now.time_since_epoch()).count();
-                tx.timestampMs = static_cast<std::uint64_t>(ms);
-
-                if (!mempool_->addTransaction(tx)) {
-                    res.status = 409;
-                    json error;
-                    error = {
-                        {"error", "Conflict"},
-                        {"message", "Transaction with this hash already exists in mempool"}
-                    };
-                    res.set_content(error.dump(), "application/json");
-                    return;
+                switch (mempool_->addTransaction(tx)) {
+                    case l2::Mempool::Admission::Invalid:
+                        res.status = 400;
+                        res.set_content(R"({"error":"Invalid or unauthorized transaction"})", "application/json");
+                        return;
+                    case l2::Mempool::Admission::Replay:
+                        res.status = 409;
+                        res.set_content(R"({"error":"Transaction already submitted"})", "application/json");
+                        return;
+                    case l2::Mempool::Admission::Full:
+                        res.status = 503;
+                        res.set_content(R"({"error":"Mempool capacity exhausted"})", "application/json");
+                        return;
+                    case l2::Mempool::Admission::Accepted:
+                        break;
                 }
 
                 std::cout << "[WebServer] Transaction added to mempool: " << tx.txHash.substr(0, 16)
@@ -706,14 +698,9 @@ private:
                 res.status = 202;
                 res.set_content(response.dump(), "application/json");
 
-            } catch (const std::exception& e) {
+            } catch (const json::exception&) {
                 res.status = 400;
-                json error;
-                error = {
-                    {"error", "Invalid request"},
-                    {"message", e.what()}
-                };
-                res.set_content(error.dump(), "application/json");
+                res.set_content(R"({"error":"Invalid transaction envelope"})", "application/json");
             }
         }, "post_transactions_submit");
 

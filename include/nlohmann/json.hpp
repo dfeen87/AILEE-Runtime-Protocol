@@ -256,9 +256,10 @@ public:
         return oss.str();
     }
 
-    static json parse(const std::string& text) {
-        Parser parser(text);
-        json result = parser.parse_value();
+    // Flat transaction objects use exact nonnegative integers and unique keys.
+    static json parse(const std::string& text, bool strict_flat_object = false) {
+        Parser parser(text, strict_flat_object);
+        json result = strict_flat_object ? parser.parse_flat_object() : parser.parse_value();
         parser.skip_ws();
         if (!parser.at_end()) {
             throw exception("json: unexpected trailing characters");
@@ -309,14 +310,23 @@ public:
 private:
     class Parser {
     public:
-        explicit Parser(const std::string& input) : input_(input) {}
+        explicit Parser(const std::string& input, bool strict_flat_object)
+            : input_(input), strict_flat_object_(strict_flat_object) {}
+
+        json parse_flat_object() {
+            skip_ws();
+            if (at_end() || peek() != '{') throw exception("json: expected flat object");
+            return parse_object();
+        }
 
         json parse_value() {
             skip_ws();
             if (at_end()) throw exception("json: unexpected end");
             char c = peek();
-            if (c == '{') return parse_object();
-            if (c == '[') return parse_array();
+            if (c == '{' || c == '[') {
+                if (strict_flat_object_) throw exception("json: nested transaction value");
+                return c == '{' ? parse_object() : parse_array();
+            }
             if (c == '"') return json(parse_string());
             if (c == 't' || c == 'f') return json(parse_bool());
             if (c == 'n') return parse_null();
@@ -348,6 +358,7 @@ private:
             while (true) {
                 skip_ws();
                 std::string key = parse_string();
+                if (strict_flat_object_ && result.contains(key)) throw exception("json: duplicate field");
                 skip_ws();
                 expect(':');
                 json value = parse_value();
@@ -380,7 +391,7 @@ private:
             std::ostringstream oss;
             while (!at_end()) {
                 char c = get();
-                if (c == '"') break;
+                if (c == '"') return oss.str();
                 if (c == '\\') {
                     char esc = get();
                     switch (esc) {
@@ -392,14 +403,55 @@ private:
                         case 'n': oss << '\n'; break;
                         case 'r': oss << '\r'; break;
                         case 't': oss << '\t'; break;
+                        case 'u': append_unicode_escape(oss); break;
                         default:
                             throw exception("json: invalid escape");
                     }
                 } else {
+                    if (strict_flat_object_ && static_cast<unsigned char>(c) < 0x20) {
+                        throw exception("json: unescaped control character");
+                    }
                     oss << c;
                 }
             }
-            return oss.str();
+            throw exception("json: unterminated string");
+        }
+
+        unsigned int parse_hex_unit() {
+            unsigned int unit = 0;
+            for (int i = 0; i < 4; ++i) {
+                const char digit = get();
+                unit <<= 4;
+                if (digit >= '0' && digit <= '9') unit += digit - '0';
+                else if (digit >= 'a' && digit <= 'f') unit += digit - 'a' + 10;
+                else if (digit >= 'A' && digit <= 'F') unit += digit - 'A' + 10;
+                else throw exception("json: invalid Unicode escape");
+            }
+            return unit;
+        }
+
+        void append_unicode_escape(std::ostringstream& out) {
+            auto code_point = parse_hex_unit();
+            if (code_point >= 0xd800 && code_point <= 0xdbff) {
+                expect('\\');
+                expect('u');
+                const auto low = parse_hex_unit();
+                if (low < 0xdc00 || low > 0xdfff) throw exception("json: invalid surrogate pair");
+                code_point = 0x10000 + ((code_point - 0xd800) << 10) + (low - 0xdc00);
+            } else if (code_point >= 0xdc00 && code_point <= 0xdfff) {
+                throw exception("json: missing lead surrogate");
+            }
+            if (code_point <= 0x7f) {
+                out << static_cast<char>(code_point);
+                return;
+            }
+            int continuation_bytes = code_point <= 0x7ff ? 1 : (code_point <= 0xffff ? 2 : 3);
+            const unsigned int prefixes[] = {0, 0xc0, 0xe0, 0xf0};
+            out << static_cast<char>(prefixes[continuation_bytes] | (code_point >> (6 * continuation_bytes)));
+            while (continuation_bytes > 0) {
+                --continuation_bytes;
+                out << static_cast<char>(0x80 | ((code_point >> (6 * continuation_bytes)) & 0x3f));
+            }
         }
 
         bool parse_bool() {
@@ -423,6 +475,17 @@ private:
         }
 
         double parse_number() {
+            if (strict_flat_object_) {
+                if (peek() == '-') throw exception("json: expected nonnegative integer");
+                if (peek_if('0')) return 0;
+                constexpr uint64_t max_exact = (uint64_t{1} << 53) - 1;
+                uint64_t integer = 0;
+                while (!at_end() && peek() >= '0' && peek() <= '9') {
+                    integer = integer * 10 + (get() - '0');
+                    if (integer > max_exact) throw exception("json: integer exceeds exact range");
+                }
+                return static_cast<double>(integer);
+            }
             size_t start = pos_;
             if (peek() == '-') ++pos_;
             while (!at_end() && std::isdigit(static_cast<unsigned char>(peek()))) ++pos_;
@@ -453,6 +516,7 @@ private:
         }
 
         const std::string& input_;
+        bool strict_flat_object_;
         size_t pos_{0};
     };
 

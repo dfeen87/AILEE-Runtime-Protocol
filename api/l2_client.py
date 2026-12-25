@@ -244,6 +244,8 @@ class AILEECoreClient:
                 f"{self.base_url}/api/transactions/submit",
                 json=tx_payload,
             )
+            if response.status_code == 409:
+                return {"status": "replay"}
             response.raise_for_status()
             self._consecutive_failures = 0
             return response.json()
