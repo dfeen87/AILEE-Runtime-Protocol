@@ -19,7 +19,7 @@ use crate::transparency::{
 };
 use crate::wire::{
     idempotency_key_hex, slot_key_hex, validate_allowlist, validate_idempotency_conflict_reject,
-    validate_terminal_transition, verify_wire_frame_message,
+    validate_terminal_transition, verify_wire_frame_message_with_metrics, PreAuthMetrics,
 };
 
 pub fn evaluate_vector(vec: &Value) -> Result<(bool, String)> {
@@ -31,7 +31,8 @@ pub fn evaluate_vector(vec: &Value) -> Result<(bool, String)> {
         "wire_frame" => {
             let framed = decode_hex_exact(vec["frame_hex"].as_str().unwrap_or(""), None)?;
             let now = vec.get("now").and_then(|v| v.as_u64());
-            verify_wire_frame_message(
+            let mut metrics = PreAuthMetrics::default();
+            let check = verify_wire_frame_message_with_metrics(
                 &framed,
                 &vec["allowlist"],
                 vec.get("expected_protocol_version").and_then(|v| v.as_str()),
@@ -40,7 +41,20 @@ pub fn evaluate_vector(vec: &Value) -> Result<(bool, String)> {
                 vec.get("expected_receiver_id").and_then(|v| v.as_str()),
                 vec.get("min_epoch").and_then(|v| v.as_u64()).unwrap_or(1),
                 now,
-            )
+                &mut metrics,
+            );
+            let exp_zero = vec
+                .get("expected_pre_auth_zero_crypto")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if exp_zero {
+                need(
+                    metrics.crypto_verifications == 0,
+                    "ERR_PRE_AUTH_CRYPTO_INVOKED",
+                    "crypto verification ran on pre-auth reject",
+                )?;
+            }
+            check
         }
         "allowlist_validate" => {
             validate_allowlist(&vec["allowlist"])?;

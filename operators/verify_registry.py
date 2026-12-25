@@ -11,6 +11,7 @@ import sys
 import tempfile
 from typing import Any
 
+from ailee_interop.cbor import decode_cbor
 from ailee_interop.crypto import (
     ED25519_PUB_BYTES,
     MLDSA65_PUB_BYTES,
@@ -167,6 +168,12 @@ def verify_registry(operators_dir: str | Path, *, rust_bin: str | None = None) -
         if man.get("role_id") != op_id:
             raise RegistryError(f"ERR_MANIFEST_BINDING: manifest role_id {man.get('role_id')!r} != {op_id!r}")
         pobj = man.get("payload_obj") or {}
+        try:
+            decoded_cbor_obj = decode_cbor(decode_hex(man.get("payload_cbor_hex", "")), allow_tag18=False)
+        except Exception as exc:
+            raise RegistryError(f"ERR_MANIFEST_BINDING: invalid payload_cbor_hex on {op_id}: {exc}") from exc
+        if decoded_cbor_obj != pobj:
+            raise RegistryError(f"ERR_MANIFEST_BINDING: payload_obj != decoded payload_cbor_hex on {op_id}")
         if pobj.get("declared_operator_id") != op_id:
             raise RegistryError(
                 f"ERR_MANIFEST_BINDING: declared_operator_id {pobj.get('declared_operator_id')!r} != {op_id!r}"

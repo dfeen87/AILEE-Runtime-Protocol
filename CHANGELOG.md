@@ -14,6 +14,50 @@ This change improves alignment between documentation and current implementation 
 
 ---
 
+## v44.0.0 — Zero-Cost Public Protocol Distribution, Verifiable Portal, Operator Registry, Rust Verifier & IETF Draft
+
+### Added
+- **OIDC Trusted Publishing & Container:** Added job-scoped OIDC publishing
+  workflows with tag-to-version verification for PyPI/TestPyPI
+  (`.github/workflows/publish-ailee-interop.yml`), `crates.io`
+  (`.github/workflows/publish-ailee-verify-crate.yml`), and signed non-root
+  `ghcr.io` images (`sdk/ailee-interop/Dockerfile`,
+  `.github/workflows/publish-container.yml`), with zero long-lived tokens.
+- **Static GitHub Pages Protocol Portal & Fail-Closed Heartbeat:** Added
+  `portal/build_portal.py`, `portal/test_portal.py`, and
+  `.github/workflows/protocol-portal-heartbeat.yml` serving byte-exact
+  `/spec/v1/` and `/conformance/v1/`, `/.well-known/ailee-node.json`,
+  `/operators/index.json`, and 6-hour `single_operator_public_heartbeat`
+  bundles deployed via OIDC ONLY after BOTH `ailee-interop` (Python) and
+  `ailee-verify` (Rust) verify zero canary leaks and strict epistemic bounds
+  (`private_workload_verified = false`, `independence_proven = false`).
+- **Open External Operator & Witness Registry (`operators/`):** Added
+  `REGISTRY_SCHEMA.json`, `operators/reference-ailee-node/`,
+  `operators/verify_registry.py`, `operators/test_registry.py`, and
+  `.github/workflows/operator-registry-verify.yml` enforcing global raw key
+  distinctness and Python/Rust cross-operator overlap warning parity.
+- **Independent Rust Verifier (`sdk/ailee-verify/`):** Added standalone
+  `ailee-verify==1.0.0` Rust crate passing 43/43 frozen `conformance/v1/`
+  fixtures, 15 adversarial unit/negative tests, and `cargo package --locked`.
+- **IETF Individual Internet-Draft (`docs/ietf-draft/`):** Added RFCXML v3
+  `draft-feeney-ailee-federated-idempotency-00.xml` validated via
+  `validate_rfcxml.py` and `xml2rfc --v3 --text --html`, plus 12-point audit
+  `docs/HARDENING_AUDIT_44.md`.
+
+### Changed
+- Reconciled authoritative repository current-version metadata and regression
+  checks to `44.0.0` while keeping both `spec/v1` packages (`ailee-interop==1.0.0`
+  and `ailee-verify==1.0.0`) intentionally locked to `1.0.0` and preserving all
+  historical release records (`v40.0.0`, `v41.0.0`, `v42.0.0`, `v43.0.0`),
+  archived evidence, pinned upstream VCP sources, and live 40A Worker/D1
+  deployment configuration unchanged.
+
+### Qualification and scope
+Hosted CI clearance on the exact final PR head is pending. No merge, git tag,
+live PyPI/`crates.io`/`ghcr.io` publish, or live Pages deployment is included.
+
+---
+
 ## v43.0.0 — External Adoption & Interoperability Kit
 
 ### Added

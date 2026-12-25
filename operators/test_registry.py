@@ -125,9 +125,11 @@ def test_tampered_dependency_manifest_rejected_fail_closed(tmp_path: Path) -> No
     op_dir, _ = _write_operator(tmp_path, "operator-alpha")
     mpath = op_dir / "dependency_manifest.json"
     man = json.loads(mpath.read_bytes())
-    raw_cbor = bytearray(bytes.fromhex(man["payload_cbor_hex"]))
-    raw_cbor[-1] ^= 0xFF
-    man["payload_cbor_hex"] = raw_cbor.hex()
+    sig_pair = list(man["pair_hex"])
+    ed_cose = bytearray(bytes.fromhex(sig_pair[0]))
+    ed_cose[-1] ^= 0xFF
+    sig_pair[0] = ed_cose.hex()
+    man["pair_hex"] = sig_pair
     mpath.write_bytes(raw_json(man))
     with pytest.raises(vr.RegistryError, match="ERR_MANIFEST_SIGNATURE_INVALID"):
         vr.verify_registry(tmp_path)
@@ -152,4 +154,14 @@ def test_submitted_public_bundle_with_private_leakage_rejected(tmp_path: Path) -
     pdir = op_dir / "public_bundle"
     (pdir / "private_audit_bundle").mkdir(parents=True)
     with pytest.raises(ValueError, match="ERR_PUBLIC_LEAKAGE_DETECTED"):
+        vr.verify_registry(tmp_path)
+
+
+def test_payload_obj_cbor_mismatch_rejected(tmp_path: Path) -> None:
+    op_dir, _ = _write_operator(tmp_path, "operator-alpha")
+    mpath = op_dir / "dependency_manifest.json"
+    man = json.loads(mpath.read_bytes())
+    man["payload_obj"]["declared_provider"] = "spoofed-display-provider"
+    mpath.write_bytes(raw_json(man))
+    with pytest.raises(vr.RegistryError, match="ERR_MANIFEST_BINDING"):
         vr.verify_registry(tmp_path)

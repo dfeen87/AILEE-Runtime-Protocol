@@ -13,7 +13,17 @@
 
 ---
 
-Current Version number: 43.0.0
+Current Version number: 44.0.0
+
+## v44.0.0 — Zero-Cost Public Protocol Distribution, Verifiable Portal, Operator Registry, Rust Verifier & IETF Draft
+
+Phase 44 opens the frozen `spec/v1/` adoption kit into a **$0-cost publicly distributable, dual-verified internet protocol ecosystem** while keeping both `ailee-interop==1.0.0` and `ailee-verify==1.0.0` intentionally pinned to frozen `spec/v1/` independently of repository release `44.0.0`:
+
+- **OIDC Trusted Publishing & Container:** [`.github/workflows/publish-ailee-interop.yml`](.github/workflows/publish-ailee-interop.yml) (PyPI / TestPyPI OIDC), [`.github/workflows/publish-ailee-verify-crate.yml`](.github/workflows/publish-ailee-verify-crate.yml) (`crates.io` OIDC), [`sdk/ailee-interop/Dockerfile`](sdk/ailee-interop/Dockerfile), and [`.github/workflows/publish-container.yml`](.github/workflows/publish-container.yml) (`ghcr.io` non-root container + build provenance attestation).
+- **Protocol Portal & Fail-Closed Heartbeat:** [`portal/`](portal/build_portal.py) & [`.github/workflows/protocol-portal-heartbeat.yml`](.github/workflows/protocol-portal-heartbeat.yml) — static GitHub Pages portal serving byte-exact `/spec/v1/` and `/conformance/v1/`, `/.well-known/ailee-node.json`, and 6-hour CSPRNG-salted `single_operator_public_heartbeat` bundles gated fail-closed on BOTH `ailee-interop` (Python) and `ailee-verify` (Rust) verification (`private_workload_verified = false`, `independence_proven = false`, `canary_leaks = 0`).
+- **Open External Operator Registry:** [`operators/`](operators/README.md) — $0 PR-driven onboarding (`REGISTRY_SCHEMA.json`, `operators/verify_registry.py`, starter `reference-ailee-node/`) enforcing raw decoded Ed25519/ML-DSA-65 key distinctness and warning-only overlap analysis.
+- **Independent Rust Verifier (`ailee-verify==1.0.0`):** [`sdk/ailee-verify/`](sdk/ailee-verify/Cargo.toml) — standalone zero-Python Rust verifier passing all 43 frozen `conformance/v1` fixtures (`0` skips, `0` failures) plus offline public-bundle and manifest verification.
+- **IETF Individual Internet-Draft & Hardening Audit:** [`docs/ietf-draft/draft-feeney-ailee-federated-idempotency-00.xml`](docs/ietf-draft/draft-feeney-ailee-federated-idempotency-00.xml) (RFCXML v3 rendered via `xml2rfc --v3`) and 12-point audit [`docs/HARDENING_AUDIT_44.md`](docs/HARDENING_AUDIT_44.md).
 
 ## v43.0.0 — External Adoption & Interoperability Kit
 

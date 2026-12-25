@@ -24,7 +24,8 @@ use ailee_verify::transparency::{
 };
 use ailee_verify::wire::{
     idempotency_key_hex, slot_key_hex, validate_allowlist, validate_idempotency_conflict_reject,
-    validate_terminal_transition, verify_wire_frame_message, PROTOCOL_VERSION_42B,
+    validate_terminal_transition, verify_wire_frame_message_with_metrics, PreAuthMetrics,
+    PROTOCOL_VERSION_42B,
 };
 
 fn build_inclusion_proof(entries: &[Vec<u8>], idx: usize) -> Vec<Vec<u8>> {
@@ -146,7 +147,8 @@ fn t04_wire_pre_auth_rejects_bad_allowlist_and_truncated_frame() {
             }
         }
     });
-    assert!(verify_wire_frame_message(
+    let mut metrics = PreAuthMetrics::default();
+    assert!(verify_wire_frame_message_with_metrics(
         b"bad",
         &good_allowlist,
         Some(PROTOCOL_VERSION_42B),
@@ -155,10 +157,12 @@ fn t04_wire_pre_auth_rejects_bad_allowlist_and_truncated_frame() {
         None,
         1,
         None,
+        &mut metrics,
     )
     .unwrap_err()
     .to_string()
     .contains("ERR_FRAME_HEADER_TRUNCATED"));
+    assert_eq!(metrics.crypto_verifications, 0);
 }
 
 #[test]

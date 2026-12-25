@@ -101,6 +101,11 @@ pub fn validate_allowlist(allowlist: &Value) -> Result<Vec<Value>> {
     Ok(entries)
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PreAuthMetrics {
+    pub crypto_verifications: usize,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn verify_wire_frame_message(
     framed: &[u8],
@@ -111,6 +116,32 @@ pub fn verify_wire_frame_message(
     expected_receiver_id: Option<&str>,
     min_epoch: u64,
     now: Option<u64>,
+) -> Result<(bool, String)> {
+    let mut metrics = PreAuthMetrics::default();
+    verify_wire_frame_message_with_metrics(
+        framed,
+        allowlist,
+        expected_protocol_version,
+        peer_node_id,
+        peer_spki_sha256,
+        expected_receiver_id,
+        min_epoch,
+        now,
+        &mut metrics,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn verify_wire_frame_message_with_metrics(
+    framed: &[u8],
+    allowlist: &Value,
+    expected_protocol_version: Option<&str>,
+    peer_node_id: Option<&str>,
+    peer_spki_sha256: Option<&str>,
+    expected_receiver_id: Option<&str>,
+    min_epoch: u64,
+    now: Option<u64>,
+    metrics: &mut PreAuthMetrics,
 ) -> Result<(bool, String)> {
     let entries = validate_allowlist(allowlist)?;
     need(framed.len() >= 4, "ERR_FRAME_HEADER_TRUNCATED", "shorter than 4B header")?;
@@ -307,6 +338,7 @@ pub fn verify_wire_frame_message(
     if prof == PROFILE_AILEE_COSE {
         let pair = auth.map_get_str("pair").and_then(|v| v.as_array()).unwrap();
         let kind = kind_by_msg_and_ver(ver, outer_msg_type);
+        metrics.crypto_verifications += 1;
         verify_ailee_cose_pair(
             pair[0].as_bytes().unwrap(),
             pair[1].as_bytes().unwrap(),
@@ -322,6 +354,7 @@ pub fn verify_wire_frame_message(
         )?;
     } else {
         let bundle = auth.map_get_str("bundle").unwrap();
+        metrics.crypto_verifications += 1;
         verify_vcp_hybrid_bundle_cbor(
             bundle,
             payload_cbor,

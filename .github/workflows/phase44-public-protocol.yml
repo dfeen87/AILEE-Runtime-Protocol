@@ -8,13 +8,25 @@ on:
       - 'operators/**'
       - 'portal/**'
       - 'docs/ietf-draft/**'
+      - 'docs/HARDENING_AUDIT_44.md'
       - '.github/workflows/phase44-public-protocol.yml'
       - '.github/workflows/publish-ailee-interop.yml'
       - '.github/workflows/publish-container.yml'
       - '.github/workflows/publish-ailee-verify-crate.yml'
       - '.github/workflows/protocol-portal-heartbeat.yml'
       - '.github/workflows/operator-registry-verify.yml'
+      - 'scripts/check-metadata.sh'
       - 'tests/test_metadata_check.py'
+      - 'tests/test_v37_api.py'
+      - 'tests/test_v39_mutation_gates.py'
+      - 'CMakeLists.txt'
+      - 'pyproject.toml'
+      - 'CITATION.cff'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'docs/RELEASE.md'
       - '.gitignore'
   push:
     branches: [main]
@@ -24,13 +36,17 @@ on:
       - 'operators/**'
       - 'portal/**'
       - 'docs/ietf-draft/**'
+      - 'docs/HARDENING_AUDIT_44.md'
       - '.github/workflows/phase44-public-protocol.yml'
       - '.github/workflows/publish-ailee-interop.yml'
       - '.github/workflows/publish-container.yml'
       - '.github/workflows/publish-ailee-verify-crate.yml'
       - '.github/workflows/protocol-portal-heartbeat.yml'
       - '.github/workflows/operator-registry-verify.yml'
+      - 'scripts/check-metadata.sh'
       - 'tests/test_metadata_check.py'
+      - 'tests/test_v37_api.py'
+      - 'tests/test_v39_mutation_gates.py'
       - '.gitignore'
   workflow_dispatch:
 
@@ -64,12 +80,12 @@ jobs:
           "$RUNNER_TEMP/py-build/bin/twine" check "$out_dist/"*
 
           python -m venv "$RUNNER_TEMP/py-verify"
-          "$RUNNER_TEMP/py-verify/bin/python" -m pip install --upgrade pip pytest
+          "$RUNNER_TEMP/py-verify/bin/python" -m pip install --upgrade pip pytest xml2rfc
           "$RUNNER_TEMP/py-verify/bin/python" -m pip install "$out_dist/"*.whl
           "$RUNNER_TEMP/py-verify/bin/pytest" -v "$out_sdk/tests"
           "$RUNNER_TEMP/py-verify/bin/ailee-interop" conformance --conformance-dir ./conformance/v1
 
-      - name: Build & verify standalone Rust ailee-verify (locked tests, 43/43 conformance, cargo package)
+      - name: Build & verify standalone Rust ailee-verify (locked tests, 43/43 conformance, clean cargo package)
         run: |
           set -euo pipefail
           rustup toolchain install 1.93.1 --profile minimal
@@ -78,9 +94,9 @@ jobs:
           cargo test --locked
           cargo build --locked --release
           ./target/release/ailee-verify conformance --conformance-dir ../../conformance/v1
-          cargo package --locked --allow-dirty
+          cargo package --locked
 
-      - name: Verify open operator registry, portal dual heartbeat, and IETF RFCXML v3 draft
+      - name: Verify open operator registry, portal dual heartbeat, and IETF RFCXML v3 rendering
         run: |
           set -euo pipefail
           export PATH="$RUNNER_TEMP/py-verify/bin:$PATH"
@@ -90,21 +106,34 @@ jobs:
           "$RUNNER_TEMP/py-verify/bin/python" operators/verify_registry.py --operators-dir ./operators --rust-bin "$RUST_BIN" >/dev/null
           "$RUNNER_TEMP/py-verify/bin/pytest" -v operators/test_registry.py
 
+          rm -rf "$RUNNER_TEMP/portal_site"
           "$RUNNER_TEMP/py-verify/bin/python" portal/build_portal.py --out-dir "$RUNNER_TEMP/portal_site" --rust-bin "$RUST_BIN"
           "$RUNNER_TEMP/py-verify/bin/pytest" -v portal/test_portal.py
 
-          "$RUNNER_TEMP/py-verify/bin/python" docs/ietf-draft/validate_rfcxml.py --xml docs/ietf-draft/draft-feeney-ailee-federated-idempotency-00.xml
+          "$RUNNER_TEMP/py-verify/bin/python" docs/ietf-draft/validate_rfcxml.py \
+            --xml docs/ietf-draft/draft-feeney-ailee-federated-idempotency-00.xml \
+            --require-xml2rfc
+          mkdir -p "$RUNNER_TEMP/ietf-render"
+          "$RUNNER_TEMP/py-verify/bin/xml2rfc" --v3 --text --html --no-network \
+            -p "$RUNNER_TEMP/ietf-render" \
+            docs/ietf-draft/draft-feeney-ailee-federated-idempotency-00.xml
+          test -s "$RUNNER_TEMP/ietf-render/draft-feeney-ailee-federated-idempotency-00.txt"
+          test -s "$RUNNER_TEMP/ietf-render/draft-feeney-ailee-federated-idempotency-00.html"
           "$RUNNER_TEMP/py-verify/bin/pytest" -v docs/ietf-draft/test_rfcxml.py
 
-      - name: Smoke-test non-root ailee-interop Dockerfile build & conformance execution
+      - name: Smoke-test non-root ailee-interop Dockerfile build, conformance & public bundle verify
         run: |
           set -euo pipefail
           docker build -t ailee-interop:phase44-test -f sdk/ailee-interop/Dockerfile sdk/ailee-interop
           docker run --rm --user 10001:10001 ailee-interop:phase44-test --help
           docker run --rm --user 10001:10001 -v "$PWD/conformance/v1:/work/conformance:ro" \
             ailee-interop:phase44-test conformance --conformance-dir /work/conformance
+          rm -rf "$RUNNER_TEMP/docker-hb" && mkdir -p "$RUNNER_TEMP/docker-hb"
+          tar -xzf "$RUNNER_TEMP/portal_site/heartbeat/latest/bundle.tar.gz" -C "$RUNNER_TEMP/docker-hb"
+          docker run --rm --user 10001:10001 -v "$RUNNER_TEMP/docker-hb:/work/hb:ro" \
+            ailee-interop:phase44-test verify-public-bundle --bundle-dir /work/hb/public_evidence_bundle
 
-      - name: Verify 43.0.0 metadata locks & strict immutability guardrails
+      - name: Verify 44.0.0 metadata locks & strict immutability guardrails
         run: |
           set -euo pipefail
           bash scripts/check-metadata.sh
@@ -116,8 +145,8 @@ jobs:
             BASE_REF="$(git merge-base origin/main HEAD)"
             changed=$(git diff --name-status "$BASE_REF"..HEAD)
             echo "$changed"
-            if echo "$changed" | grep -E '^[A-Z0-9]+[[:space:]]+(live-observer/|spec/v1/|conformance/v1/vectors/|\.github/workflows/(phase4[0-3]|live-observer|v42|ci\.yml|formal-41e))'; then
-              echo "ERROR: Immutable historical, spec/v1, conformance vectors, or prior workflow files modified!"
+            if echo "$changed" | grep -E '^[A-Z0-9]+[[:space:]]+(live-observer/|spec/v1/|conformance/v1/|vcp/|\.github/workflows/(phase4[0-3]|live-observer|v42|ci\.yml|formal-41e))'; then
+              echo "ERROR: Immutable historical, spec/v1, conformance/v1, or prior workflow files modified!"
               exit 1
             fi
           fi

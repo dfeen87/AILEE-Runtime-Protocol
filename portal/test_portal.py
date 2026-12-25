@@ -1,6 +1,7 @@
 """Tests for the GitHub Pages portal builder and fail-closed dual Python+Rust heartbeat."""
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
@@ -129,3 +130,29 @@ def test_portal_dual_verify_rejects_mutated_bundle_tarball(tmp_path: Path) -> No
     tampered_tar = bp._make_bundle_tar_gz(bp.raw_json(pg), pc_bytes, manifest_bytes)
     with pytest.raises((RuntimeError, ValueError), match="ERR_FAIL_CLOSED_PYTHON|sha256 mismatch"):
         bp._dual_verify_extracted_bundle(tampered_tar, canaries, rust_bin=rust_bin, require_rust=True)
+
+
+def test_portal_tar_path_traversal_and_symlink_rejected(tmp_path: Path) -> None:
+    rust_bin = _find_rust_verifier()
+    for bad_name, is_sym in (("../escape.json", False), ("public_evidence_bundle/link", True)):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo(name=bad_name)
+            if is_sym:
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = "/etc/passwd"
+            else:
+                ti.size = 2
+            tf.addfile(ti, None if is_sym else io.BytesIO(b"{}"))
+        with pytest.raises(RuntimeError, match="ERR_TAR_PATH_UNSAFE"):
+            bp._dual_verify_extracted_bundle(buf.getvalue(), [], rust_bin=rust_bin, require_rust=True)
+
+
+def test_portal_csprng_salts_produce_distinct_commitments() -> None:
+    pg1, _, _, _ = bp._generate_heartbeat_bundle(1_770_000_000)
+    pg2, _, _, _ = bp._generate_heartbeat_bundle(1_770_000_000)
+    assert pg1["vertices"][0]["public_event_id"] != pg2["vertices"][0]["public_event_id"]
+    assert (
+        pg1["vertices"][0]["payload_obj"]["commitments"]["commit_grant_ref"]
+        != pg2["vertices"][0]["payload_obj"]["commitments"]["commit_grant_ref"]
+    )

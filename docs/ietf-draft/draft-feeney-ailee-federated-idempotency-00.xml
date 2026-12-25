@@ -202,9 +202,15 @@
           hexadecimal SHA-256 digests:
         </t>
         <artwork type="ascii-art"><![CDATA[
-canonical_request_digest = SHA-256("ailee-42b-req-v1\0" || cbor(workload_tuple))
-slot_key        = SHA-256("ailee-42b-slot-v1\0" || cbor([issuer_id, executor_id, epoch, nonce]))
-idempotency_key = SHA-256("ailee-42b-idem-v1\0" || cbor([issuer_id, executor_id, canonical_request_digest, epoch, nonce]))
+canonical_request_digest =
+  SHA-256("ailee-42b-req-v1\0" || cbor(workload_tuple))
+
+slot_key = SHA-256("ailee-42b-slot-v1\0" ||
+  cbor([issuer_id, executor_id, epoch, nonce]))
+
+idempotency_key = SHA-256("ailee-42b-idem-v1\0" ||
+  cbor([issuer_id, executor_id, canonical_request_digest,
+        epoch, nonce]))
         ]]></artwork>
       </section>
 
@@ -255,7 +261,9 @@ idempotency_key = SHA-256("ailee-42b-idem-v1\0" || cbor([issuer_id, executor_id,
         <li><tt>transparency_and_witness_valid</tt>: Valid RFC 9942 inclusion receipt, RFC 9162 log consistency, restricted C2SP witnessing, and complete continuity chain walk.</li>
       </ol>
       <t>
-        Transparency verification follows restricted SCRAPI
+        Transparency verification follows the SCITT architecture
+        <xref target="RFC9943"/> and CBOR/COSE transparency conventions
+        <xref target="RFC9964"/>, restricting SCRAPI
         <xref target="I-D.ietf-scitt-scrapi"/> (<tt>POST /entries</tt>,
         <tt>GET /entries/&lt;sha256&gt;</tt>), RFC 9942 <xref target="RFC9942"/>
         detached inclusion receipts (header <tt>394</tt> on received copies leaving
@@ -285,8 +293,12 @@ idempotency_key = SHA-256("ailee-42b-idem-v1\0" || cbor([issuer_id, executor_id,
         fresh 32-byte CSPRNG salt and computes:
       </t>
       <artwork type="ascii-art"><![CDATA[
-commit_<field>  = SHA-256("ailee-42e-commit-v1\0" || utf8(field) || "\0" || salt_32b || canonical_json(value))
-public_event_id = SHA-256("ailee-42e-vertex-v1\0" || vertex_salt_32b || commit_grant_ref || commit_workload_spec || commit_io_pair)
+commit_<field> = SHA-256("ailee-42e-commit-v1\0" ||
+  utf8(field) || salt_32b || cbor(value))
+
+public_event_id = SHA-256("ailee-42e-vertex-v1\0" ||
+  vertex_salt_32b ||
+  cbor([commit_grant_ref, commit_workload_spec, commit_io_pair]))
       ]]></artwork>
       <t>
         Exported vertices strip sub-window wall-clock timestamps into coarse window

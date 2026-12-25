@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 REQUIRED_REFS = {
@@ -43,7 +44,12 @@ def _local_tag(tag: str) -> str:
     return tag.split("}", 1)[-1]
 
 
-def validate_rfcxml(xml_path: str | Path, *, run_xml2rfc_if_available: bool = True) -> dict:
+def validate_rfcxml(
+    xml_path: str | Path,
+    *,
+    run_xml2rfc_if_available: bool = True,
+    require_xml2rfc: bool = False,
+) -> dict:
     p = Path(xml_path).resolve()
     raw = p.read_text(encoding="utf-8")
     try:
@@ -108,12 +114,23 @@ def validate_rfcxml(xml_path: str | Path, *, run_xml2rfc_if_available: bool = Tr
             raise RfcXmlError(f"ERR_EPISTEMIC_MISSING: draft missing required invariant marker {marker!r}")
 
     xml2rfc_ran = False
-    if run_xml2rfc_if_available:
+    if run_xml2rfc_if_available or require_xml2rfc:
         exe = shutil.which("xml2rfc")
-        if exe:
-            proc = subprocess.run([exe, "--v3", "--text", "--no-network", str(p)], capture_output=True, text=True)
-            if proc.returncode != 0:
-                raise RfcXmlError(f"ERR_XML2RFC: {proc.stderr.strip() or proc.stdout.strip()}")
+        if exe is None:
+            if require_xml2rfc:
+                raise RfcXmlError("ERR_XML2RFC_MISSING: xml2rfc executable required")
+        else:
+            with tempfile.TemporaryDirectory(prefix="ailee-xml2rfc-") as td:
+                proc = subprocess.run(
+                    [exe, "--v3", "--text", "--html", "--no-network", "-p", td, str(p)],
+                    capture_output=True,
+                    text=True,
+                )
+                if proc.returncode != 0:
+                    raise RfcXmlError(f"ERR_XML2RFC: {proc.stderr.strip() or proc.stdout.strip()}")
+                base = p.stem
+                if not (Path(td) / f"{base}.txt").is_file() or not (Path(td) / f"{base}.html").is_file():
+                    raise RfcXmlError("ERR_XML2RFC: rendered text/html outputs missing")
             xml2rfc_ran = True
 
     return {
@@ -134,9 +151,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Validate RFCXML v3 draft structure and references")
     ap.add_argument("--xml", default="docs/ietf-draft/draft-feeney-ailee-federated-idempotency-00.xml")
     ap.add_argument("--skip-xml2rfc", action="store_true")
+    ap.add_argument("--require-xml2rfc", action="store_true")
     args = ap.parse_args(argv)
     try:
-        res = validate_rfcxml(args.xml, run_xml2rfc_if_available=not args.skip_xml2rfc)
+        res = validate_rfcxml(
+            args.xml,
+            run_xml2rfc_if_available=not args.skip_xml2rfc,
+            require_xml2rfc=args.require_xml2rfc,
+        )
     except RfcXmlError as exc:
         sys.stderr.write(f"{exc}\n")
         return 1

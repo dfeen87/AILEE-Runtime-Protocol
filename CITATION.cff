@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
-version: 43.0.0
+version: 44.0.0
 authors:
   - family-names: Feeney
     given-names: Don Michael
@@ -14,12 +14,13 @@ license: MIT
 abstract: >
   AILEE-Core is a Bitcoin-anchored research runtime separating deterministic
   execution, asynchronous observation, context-bound authority, and governed
-  recovery. Version 43.0.0 adds the External Adoption Kit—freezing the v1 wire
-  specification and RFC 8610 CDDL schema (`spec/v1/`), publishing the
-  standalone `ailee-interop==1.0.0` SDK and CLI, providing a 43-vector
-  conformance suite with a zero-SDK 17-mutation auditor, and qualifying live
-  v42 mTLS 1.3 interop and offline two-operator public graph auditing while
-  retaining all historical epistemic boundaries.
+  recovery. Version 44.0.0 builds on the frozen v1 wire contract (`spec/v1/`)
+  with OIDC Trusted Publishing for PyPI (`ailee-interop==1.0.0`), crates.io
+  (`ailee-verify==1.0.0`), and `ghcr.io`, a fail-closed GitHub Pages protocol
+  portal and verifiable public heartbeat, a PR-driven external operator
+  registry, an independent Rust verifier passing all 43 conformance fixtures,
+  and an RFCXML v3 IETF Individual Internet-Draft while retaining all
+  historical epistemic boundaries.
 keywords:
   - Bitcoin
   - Layer-2
