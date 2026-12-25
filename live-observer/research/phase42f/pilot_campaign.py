@@ -163,25 +163,86 @@ def _gen_pub_tp_bundle(campaign: str, iss_dir: Path, exe_keys: dict, exe_spki: s
     return json.loads(subprocess.check_output(['node', str(RESEARCH_DIR / 'phase42e' / 'pub_keys.mjs')], input=json.dumps(cmd_in).encode()))
 
 
-def _post_bare_pair_ts(ts_host: str, ts_port: int, bare_ed: bytes, bare_pq: bytes) -> None:
-    for item in (bare_ed, bare_pq):
-        c = http.client.HTTPConnection(ts_host, int(ts_port), timeout=5.0)
-        try:
-            c.request('POST', '/entries', body=item, headers={'Content-Type': 'application/cose', 'Host': f'{ts_host}:{int(ts_port)}'})
-            r = c.getresponse()
-            r.read()
-            assert r.status == 202, f'POST /entries -> {r.status}'
-        finally:
-            c.close()
+_TS_REQUEST_IN_HOST_A = r'''import http.client
+import json
+import sys
+
+request = json.load(sys.stdin)
+conn = http.client.HTTPConnection(request['host'], int(request['port']), timeout=5.0)
+try:
+    conn.request(
+        request['method'],
+        request['path'],
+        body=bytes.fromhex(request['body_hex']),
+        headers=request['headers'],
+    )
+    response = conn.getresponse()
+    body = response.read()
+    print(json.dumps({'status': response.status, 'body_hex': body.hex()}, separators=(',', ':')))
+finally:
+    conn.close()
+'''
 
 
-def _fetch_latest_sidecar_and_cp(ts_host: str, ts_port: int, bare_entries: list[bytes]) -> tuple[dict, dict]:
-    c = http.client.HTTPConnection(ts_host, int(ts_port), timeout=5.0)
+def _ts_http_request(
+    ts_host: str,
+    ts_port: int,
+    method: str,
+    path: str,
+    *,
+    body: bytes = b'',
+    headers: dict | None = None,
+    fc=None,
+) -> tuple[int, bytes]:
+    request_headers = dict(headers or {})
+    request_headers.setdefault('Host', f'{ts_host}:{int(ts_port)}')
+    if fc is not None and fc.topology_mode == 'ci_isolated_netns':
+        request = {
+            'host': ts_host,
+            'port': int(ts_port),
+            'method': method,
+            'path': path,
+            'body_hex': body.hex(),
+            'headers': request_headers,
+        }
+        proc = subprocess.run(
+            fc.wrap_cmd('host_a', [sys.executable, '-c', _TS_REQUEST_IN_HOST_A]),
+            input=json.dumps(request),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f'host-a transparency request failed: {proc.stderr.strip()}')
+        result = json.loads(proc.stdout)
+        return int(result['status']), bytes.fromhex(result['body_hex'])
+
+    conn = http.client.HTTPConnection(ts_host, int(ts_port), timeout=5.0)
     try:
-        c.request('GET', '/ailee/checkpoint', headers={'Host': f'{ts_host}:{int(ts_port)}'})
-        note_bytes = c.getresponse().read()
+        conn.request(method, path, body=body, headers=request_headers)
+        response = conn.getresponse()
+        return response.status, response.read()
     finally:
-        c.close()
+        conn.close()
+
+
+def _post_bare_pair_ts(ts_host: str, ts_port: int, bare_ed: bytes, bare_pq: bytes, *, fc=None) -> None:
+    for item in (bare_ed, bare_pq):
+        status, _ = _ts_http_request(
+            ts_host,
+            ts_port,
+            'POST',
+            '/entries',
+            body=item,
+            headers={'Content-Type': 'application/cose'},
+            fc=fc,
+        )
+        assert status == 202, f'POST /entries -> {status}'
+
+
+def _fetch_latest_sidecar_and_cp(ts_host: str, ts_port: int, bare_entries: list[bytes], *, fc=None) -> tuple[dict, dict]:
+    status, note_bytes = _ts_http_request(ts_host, ts_port, 'GET', '/ailee/checkpoint', fc=fc)
+    assert status == 200, f'GET /ailee/checkpoint -> {status}'
     lines = note_bytes.decode('utf-8').split('\n\n', 1)[0].split('\n')
     sz = int(lines[1])
     root_hex = base64.b64decode(lines[2]).hex()
@@ -192,21 +253,13 @@ def _fetch_latest_sidecar_and_cp(ts_host: str, ts_port: int, bare_entries: list[
         eid = protocol42e.sha256_hex(item)
         ed_rc = b''
         for _ in range(3):
-            c2 = http.client.HTTPConnection(ts_host, int(ts_port), timeout=5.0)
-            try:
-                c2.request('GET', f'/entries/{eid}', headers={'Host': f'{ts_host}:{int(ts_port)}'})
-                r2 = c2.getresponse()
-                ed_rc = r2.read()
-                if r2.status == 200:
-                    break
-            finally:
-                c2.close()
-        c3 = http.client.HTTPConnection(ts_host, int(ts_port), timeout=5.0)
-        try:
-            c3.request('GET', f'/ailee/pq-receipt/{eid}', headers={'Host': f'{ts_host}:{int(ts_port)}'})
-            pq_info = json.loads(c3.getresponse().read())
-        finally:
-            c3.close()
+            ed_status, ed_rc = _ts_http_request(ts_host, ts_port, 'GET', f'/entries/{eid}', fc=fc)
+            if ed_status == 200:
+                break
+        assert ed_status == 200, f'GET /entries/{eid} -> {ed_status}'
+        pq_status, pq_bytes = _ts_http_request(ts_host, ts_port, 'GET', f'/ailee/pq-receipt/{eid}', fc=fc)
+        assert pq_status == 200, f'GET /ailee/pq-receipt/{eid} -> {pq_status}'
+        pq_info = json.loads(pq_bytes)
         wrapped = json.loads(
             subprocess.check_output(
                 ['node', str(RESEARCH_DIR / 'phase42c' / 'tp_wire.mjs')],
@@ -545,7 +598,7 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
                 coarse_window_seconds=900,
             )
             if pv is not None:
-                _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(pv['bare_ed_hex']), bytes.fromhex(pv['bare_pq_hex']))
+                _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(pv['bare_ed_hex']), bytes.fromhex(pv['bare_pq_hex']), fc=fc)
                 public_ts_entries.extend([bytes.fromhex(pv['bare_ed_hex']), bytes.fromhex(pv['bare_pq_hex'])])
                 public_vertices.append(pv)
                 authorized_openings.append(op)
@@ -607,13 +660,13 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             c_rows = {r['slot_key']: dict(r) for r in ic.execute('SELECT * FROM continuity').fetchall()}
             e_rows = {r['slot_key']: dict(r) for r in ec.execute('SELECT * FROM dispatches').fetchall()}
             ic.close(); ec.close()
-            _, priv_sc_w1 = _fetch_latest_sidecar_and_cp(host_a_ip, priv_ts.port, [bytes.fromhex(c_rows[disp['slot_key']]['bare_ed_hex']) for _, disp, _ in admitted_records])
+            _, priv_sc_w1 = _fetch_latest_sidecar_and_cp(host_a_ip, priv_ts.port, [bytes.fromhex(c_rows[disp['slot_key']]['bare_ed_hex']) for _, disp, _ in admitted_records], fc=fc)
             for sp, disp, _ in admitted_records:
                 b_row = c_rows[disp['slot_key']]
                 export_event(sp, disp, b_row, i_rows[disp['slot_key']], e_rows[disp['slot_key']], priv_sc_w1['entries'][b_row['entry_id']])
 
             w1_id = protocol42e.coarse_window_id(1767225610, 900)
-            cp_pre_b1, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [])
+            cp_pre_b1, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [], fc=fc)
             b1 = protocol42e.build_public_window_batch(
                 publisher_keydir=pub_meta['keydir'], window_id=w1_id, coarse_window_seconds=900, epoch=1,
                 vertices_in_window=[v for v in public_vertices if v['coarse_window_id'] == w1_id],
@@ -621,9 +674,9 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
                 round_id=det_nonce(campaign_mode, 'pub_r1'), anchored_checkpoint_body_sha256=cp_pre_b1['body_sha256'],
                 anchored_ts_tree_size=cp_pre_b1['size'] + 2, anchored_ts_root=cp_pre_b1['root'], declared_manifest_digests=[],
             )
-            _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b1['bare_ed_hex']), bytes.fromhex(b1['bare_pq_hex']))
+            _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b1['bare_ed_hex']), bytes.fromhex(b1['bare_pq_hex']), fc=fc)
             public_ts_entries.extend([bytes.fromhex(b1['bare_ed_hex']), bytes.fromhex(b1['bare_pq_hex'])])
-            cp_b1, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [])
+            cp_b1, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [], fc=fc)
             rnd_b1 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=0, cp_info=cp_b1, tp_bundle_path=pub_tp_public, scenario='pilot_w1', round_id=det_nonce(campaign_mode, 'pub_w1'))
             assert rnd_b1['frozen_record']['evaluation']['qualified'] is True
             batches.append(b1); pub_rounds.append(rnd_b1)
@@ -659,11 +712,11 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             cr_w2 = dict(ic.execute('SELECT * FROM continuity WHERE slot_key=?', (d_w2['slot_key'],)).fetchone())
             er_w2 = dict(ec.execute('SELECT * FROM dispatches WHERE slot_key=?', (d_w2['slot_key'],)).fetchone())
             ic.close(); ec.close()
-            _, priv_sc_w2 = _fetch_latest_sidecar_and_cp(host_a_ip, priv_ts.port, [bytes.fromhex(cr_w2['bare_ed_hex'])])
+            _, priv_sc_w2 = _fetch_latest_sidecar_and_cp(host_a_ip, priv_ts.port, [bytes.fromhex(cr_w2['bare_ed_hex'])], fc=fc)
             export_event(sp_w2, d_w2, cr_w2, ir_w2, er_w2, priv_sc_w2['entries'][cr_w2['entry_id']])
 
             w2_id = protocol42e.coarse_window_id(1767226550, 900)
-            cp_pre_b2, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [])
+            cp_pre_b2, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [], fc=fc)
             b2 = protocol42e.build_public_window_batch(
                 publisher_keydir=pub_meta['keydir'], window_id=w2_id, coarse_window_seconds=900, epoch=2,
                 vertices_in_window=[v for v in public_vertices if v['coarse_window_id'] == w2_id],
@@ -671,9 +724,9 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
                 round_id=det_nonce(campaign_mode, 'pub_r2'), anchored_checkpoint_body_sha256=cp_pre_b2['body_sha256'],
                 anchored_ts_tree_size=cp_pre_b2['size'] + 2, anchored_ts_root=cp_pre_b2['root'], declared_manifest_digests=[],
             )
-            _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b2['bare_ed_hex']), bytes.fromhex(b2['bare_pq_hex']))
+            _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b2['bare_ed_hex']), bytes.fromhex(b2['bare_pq_hex']), fc=fc)
             public_ts_entries.extend([bytes.fromhex(b2['bare_ed_hex']), bytes.fromhex(b2['bare_pq_hex'])])
-            cp_b2, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [])
+            cp_b2, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [], fc=fc)
             fc.delay_witnesses(host_b_ports(), delay_amt(), slot_names=list(protocol42d.HOST_B_WITNESSES))
             rnd_b2 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b1['size'], cp_info=cp_b2, tp_bundle_path=pub_tp_public, scenario='pilot_w2_slow', round_id=det_nonce(campaign_mode, 'pub_w2'), budget_ms=1300, grace_s=4.5)
             fc.heal()
@@ -734,14 +787,14 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
             min_ep = int(ec.execute("SELECT v FROM meta WHERE k='min_accepted_epoch'").fetchone()['v'])
             ic.close(); ec.close()
 
-            _, priv_sc_w3 = _fetch_latest_sidecar_and_cp(host_a_ip, priv_ts.port, [bytes.fromhex(b['bare_ed_hex']) for b in all_bare])
+            _, priv_sc_w3 = _fetch_latest_sidecar_and_cp(host_a_ip, priv_ts.port, [bytes.fromhex(b['bare_ed_hex']) for b in all_bare], fc=fc)
             c_w3_in = c_all[d_w3_in['slot_key']]
             c_w3_out = c_all[d_w3_out['slot_key']]
             export_event(sp_w3_in, d_w3_in, c_w3_in, i_all[d_w3_in['slot_key']], e_all[d_w3_in['slot_key']], priv_sc_w3['entries'][c_w3_in['entry_id']])
             export_event(sp_w3_out, d_w3_out, c_w3_out, i_all[d_w3_out['slot_key']], e_all[d_w3_out['slot_key']], priv_sc_w3['entries'][c_w3_out['entry_id']])
 
             w3_id = protocol42e.coarse_window_id(1767227450, 900)
-            cp_pre_b3, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [])
+            cp_pre_b3, _ = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, [], fc=fc)
             b3 = protocol42e.build_public_window_batch(
                 publisher_keydir=pub_meta['keydir'], window_id=w3_id, coarse_window_seconds=900, epoch=2,
                 vertices_in_window=[v for v in public_vertices if v['coarse_window_id'] == w3_id],
@@ -749,9 +802,9 @@ def execute_pilot(*, campaign_mode: str = 'fixture', topology_req: str = 'auto',
                 round_id=det_nonce(campaign_mode, 'pub_r3'), anchored_checkpoint_body_sha256=cp_pre_b3['body_sha256'],
                 anchored_ts_tree_size=cp_pre_b3['size'] + 2, anchored_ts_root=cp_pre_b3['root'], declared_manifest_digests=[],
             )
-            _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b3['bare_ed_hex']), bytes.fromhex(b3['bare_pq_hex']))
+            _post_bare_pair_ts(host_a_ip, pub_ts.port, bytes.fromhex(b3['bare_ed_hex']), bytes.fromhex(b3['bare_pq_hex']), fc=fc)
             public_ts_entries.extend([bytes.fromhex(b3['bare_ed_hex']), bytes.fromhex(b3['bare_pq_hex'])])
-            cp_b3, pub_sidecar = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, public_ts_entries)
+            cp_b3, pub_sidecar = _fetch_latest_sidecar_and_cp(host_a_ip, pub_ts.port, public_ts_entries, fc=fc)
             rnd_b3 = _run_pub_witness_round(ts_host=host_a_ip, ts_port=pub_ts.port, w_eps=witness_endpoints(), w_sizes=w_sizes, prev_cp_size=cp_b2['size'], cp_info=cp_b3, tp_bundle_path=pub_tp_public, scenario='pilot_w3', round_id=det_nonce(campaign_mode, 'pub_w3'))
             assert rnd_b3['frozen_record']['evaluation']['qualified'] is True
             batches.append(b3); pub_rounds.append(rnd_b3)

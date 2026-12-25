@@ -411,10 +411,13 @@ def execute(campaign_mode: str = 'fixture', topology_req: str = 'auto') -> tuple
             # Either IN_PROGRESS (expected while slow_add_900 executes) or fast completion on very fast CPUs
             if r04_inp['state'] == 'IN_PROGRESS':
                 assert r04_inp['spawn_count'] == 1
+            r04 = r04_inp
+            r04_poll_deadline = time.monotonic() + 60.0
+            while r04['state'] in ('IN_PROGRESS', 'DISPATCH_PENDING_OUTCOME') and time.monotonic() < r04_poll_deadline:
                 r04 = run_issuer(['retry-slot', '--slot-key', r04_try1['slot_key'], '--host', eh, '--port', str(ep), '--poll-in-progress', '--deadline-ms', '5000', *src_flag])
-            else:
-                r04 = r04_inp
-            assert r04['state'] == 'VERIFIED_SUCCESS' and r04['promoted'] is True
+            assert r04['state'] == 'VERIFIED_SUCCESS' and r04['promoted'] is True, (
+                f"s04 retry did not complete: initial={r04_inp!r}, final={r04!r}"
+            )
             run_issuer(['append-bare', '--slot-key', r04['slot_key']])
             run_issuer(['ts-register', '--ts-host', ts_host, '--ts-port', str(ts_port)])
             scenarios['s04_inflight_retries'] = {'passed': True, 'slot_key': r04['slot_key'], 'observed_in_progress': r04_inp['state'] == 'IN_PROGRESS', 'attempts': r04['attempts']}
