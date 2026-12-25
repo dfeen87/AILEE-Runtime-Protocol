@@ -26,23 +26,19 @@ def main():
 
     errors = []
 
-    if args.node and os.path.exists(args.node):
-        expected = metadata.get("node_hash", "")
-        actual = hash_file(args.node)
-        if actual != expected:
-            errors.append(f"Node hash mismatch: expected {expected}, got {actual}")
-
-    if args.service and os.path.exists(args.service):
-        expected = metadata.get("service_hash", "")
-        actual = hash_file(args.service)
-        if actual != expected:
-            errors.append(f"Service hash mismatch: expected {expected}, got {actual}")
-
-    if args.rust_prover and os.path.exists(args.rust_prover):
-        expected = metadata.get("rust_prover_hash", "")
-        actual = hash_file(args.rust_prover)
-        if actual != expected:
-            errors.append(f"Rust prover hash mismatch: expected {expected}, got {actual}")
+    for label, path, key in (
+        ("Node", args.node, "node_hash"),
+        ("Service", args.service, "service_hash"),
+        ("Rust compatibility FFI archive", args.rust_prover, "rust_prover_hash"),
+    ):
+        if path is None:
+            continue
+        actual = hash_file(path)
+        expected = metadata.get(key, "")
+        if actual is None:
+            errors.append(f"{label} missing: {path}")
+        elif actual != expected:
+            errors.append(f"{label} hash mismatch: expected {expected}, got {actual}")
 
     if errors:
         for err in errors:

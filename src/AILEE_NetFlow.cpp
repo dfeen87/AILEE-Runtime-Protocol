@@ -70,10 +70,6 @@ TokenizedBandwidth NetFlowMesh::rewardNode(const RelayNode& node, double bandwid
     t.timestampMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::system_clock::now().time_since_epoch()).count();
 
-    // Generate ZK proof for bandwidth allocation
-    ailee::zk::ZKEngine zkEngine;
-    auto proof = zkEngine.generateProof(node.id.pubkey, std::to_string(t.tokensEarned));
-    t.zkProofHash = proof.proofData;
     return t;
 }
 

@@ -95,14 +95,14 @@ TEST_F(OrchestrationIntegrationTest, MissingBackendReturnsEmptyMetadata) {
     // Pass nullptr as backend
     auto result = run_orchestrator(ctx, nullptr, config, &constraints, &transcript, state_root_hash);
 
-    EXPECT_TRUE(result.should_anchor);
-    EXPECT_TRUE(result.should_attach_proof); // Scheduling still wants to attach, but no backend available
+    EXPECT_FALSE(result.should_anchor);
+    EXPECT_FALSE(result.should_attach_proof);
 
     auto& payload = result.anchor_payload;
     EXPECT_EQ(payload.zk_metadata.constraint_set_id, "");
     EXPECT_EQ(payload.zk_metadata.transcript_id, "");
     EXPECT_EQ(payload.zk_metadata.proof_id, "");
-    EXPECT_EQ(payload.zk_metadata.validation_status, DeterministicZKStatus::OK);
+    EXPECT_EQ(payload.zk_metadata.validation_status, DeterministicZKStatus::BACKEND_UNAVAILABLE);
     EXPECT_EQ(payload.proof_commitment_hash, "");
 }
 
@@ -115,7 +115,7 @@ TEST_F(OrchestrationIntegrationTest, EmptyConstraintsEmptyTranscriptDeterministi
     auto result = run_orchestrator(ctx, &backend, config, &empty_constraints, &empty_transcript, state_root_hash);
 
     EXPECT_TRUE(result.should_anchor);
-    EXPECT_TRUE(result.should_attach_proof);
+    EXPECT_FALSE(result.should_attach_proof);
 
     auto& payload = result.anchor_payload;
     EXPECT_EQ(payload.zk_metadata.constraint_set_id, "");
@@ -211,13 +211,13 @@ TEST_F(OrchestrationIntegrationTest, NullBackendHandledCorrectly) {
 
     auto result = run_orchestrator(ctx, nullptr, config, &constraints, &transcript, state_root_hash);
 
-    EXPECT_TRUE(result.should_anchor);
-    EXPECT_TRUE(result.should_attach_proof);
+    EXPECT_FALSE(result.should_anchor);
+    EXPECT_FALSE(result.should_attach_proof);
 
     auto& payload = result.anchor_payload;
     EXPECT_EQ(payload.zk_metadata.constraint_set_id, "");
     EXPECT_EQ(payload.zk_metadata.transcript_id, "");
     EXPECT_EQ(payload.zk_metadata.proof_id, "");
-    EXPECT_EQ(payload.zk_metadata.validation_status, DeterministicZKStatus::OK);
+    EXPECT_EQ(payload.zk_metadata.validation_status, DeterministicZKStatus::BACKEND_UNAVAILABLE);
     EXPECT_EQ(payload.proof_commitment_hash, "");
 }

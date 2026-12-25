@@ -132,6 +132,7 @@ computedRoot = computeL2StateRoot(snapshot)
 
 # Verify anchor commitment
 assert(snapshot.anchor.l2StateRoot == computedRoot)
+assert(snapshot.anchor.payload == computedRoot + ":" + decimal(anchor.timestampMs) + ":" + anchor.recoveryMetadata)
 assert(SHA256(snapshot.anchor.payload) == snapshot.anchor.hash)
 
 # Verify all peg-outs reference this anchor
@@ -141,20 +142,26 @@ for pegout in snapshot.bridge.pegouts:
 
 ### 2.2 Third-Party Verification Tool
 
-The `ailee_l2_verify` tool provides offline verification:
+The `ailee_l2_verify` tool checks local snapshot consistency.
 
 ```bash
 ./ailee_l2_verify --snapshot /path/to/l2_snapshots.dat
 ```
 
-This tool:
-1. Loads the latest snapshot from disk
-2. Recomputes the L2StateRoot from scratch
-3. Validates the anchor commitment hash
-4. Verifies all peg-outs reference the correct anchor
-5. Returns exit code 0 (success), 1 (error), or 2 (verification failed)
+It loads the latest snapshot, recomputes its state root, checks that the
+anchor payload encodes that root and its declared timestamp and recovery
+metadata, verifies the payload hash, and checks peg-out references. Exit
+codes are 0 for consistent local evidence, 1 for input errors, and 2 for
+rejected evidence or unavailable transition verification. Local
+consistency establishes no Bitcoin inclusion or authority over the snapshot.
 
-**Key Property**: Verification is **purely local** and **deterministic**. No network access, no trusted parties, no proprietary data.
+Both the Rust compatibility FFI and C++ fallback report real ZK proving and
+verification as unavailable. The L2 diff API can compute two snapshot roots
+for inspection. It cannot produce an authenticated change payload.
+Transition verification and application return unavailable, leaving the
+current snapshot untouched. Mock commitments are for explicit local
+qualification only. Proof-backed replay and portable data availability
+require a separate implementation.
 
 ### 2.3 Reproducibility Guarantees
 
@@ -428,8 +435,8 @@ struct StateConsensus {
 | Criterion | Anchored App | AILEE Protocol | ✓ |
 |-----------|--------------|----------------|---|
 | **Deterministic State** | May be opaque | ✓ Fully specified canonical format | ✓ |
-| **Independent Verification** | Trust required | ✓ Anyone can verify with `ailee_l2_verify` | ✓ |
-| **State Replay** | Usually impossible | ✓ Deterministic from snapshot | ✓ |
+| **Independent Verification** | Trust required | Local snapshot consistency via `ailee_l2_verify` | ✓ |
+| **State Replay** | Usually impossible | Authenticated transition replay unavailable | ✓ |
 | **Failure Handling** | Often undefined | ✓ Explicit reorg/crash procedures | ✓ |
 | **Public Spec** | Often proprietary | ✓ Complete specification in this doc | ✓ |
 | **Commitment Format** | May be custom/opaque | ✓ Standard Bitcoin OP_RETURN/Taproot | ✓ |

@@ -46,7 +46,7 @@ struct TokenizedBandwidth {
     std::string nodePubkey;
     double tokensEarned = 0.0;
     uint64_t timestampMs = 0;
-    std::string zkProofHash;
+    std::string zkProofHash; // Reserved for a supported bandwidth proof.
 };
 
 // ----------------- NetFlow Tunnel -----------------
@@ -161,9 +161,6 @@ public:
         t.timestampMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
 
-        ailee::zk::ZKEngine zkEngine;
-        auto proof = zkEngine.generateProof(node.id.pubkey, std::to_string(t.tokensEarned));
-        t.zkProofHash = proof.proofData;
         return t;
     }
 

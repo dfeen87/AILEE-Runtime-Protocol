@@ -2,6 +2,9 @@
 #include "FederatedLearning.h"
 #include "AmbientAI.h"
 #include "crypto_utils.h"
+#include "ailee_rust_ffi.h"
+#include "L2State.h"
+#include "zk_proofs.h"
 
 #include <array>
 #include <openssl/evp.h>
@@ -207,17 +210,77 @@ TEST(FederatedLearningTest, KrumMatchesStandaloneReplayVector) {
     EXPECT_EQ(result.aggregatedModelHash, "9dde914d79a1969f92c1b8182e5c3aa395337551a64ebf2df891cca2c72dbe32");
 }
 
-TEST(FederatedLearningTest, AmbientVerifyComputationProofFailsClosedWhenDisabled) {
+TEST(ProofBoundaryTest, RuntimeDoesNotAuthorizePublicTelemetryCommitments) {
     ambient::TelemetrySample sample;
     sample.node = {"pub-z", "us", "gateway"};
-    sample.privacy.zeroKnowledgeProofEnabled = false;
-    sample.cryptographicVerificationHash = "";
-    EXPECT_FALSE(ambient::verifyComputationProof(sample));
-
     sample.privacy.zeroKnowledgeProofEnabled = true;
-    sample.cryptographicVerificationHash = ambient::computeVerificationHash(sample);
-    EXPECT_TRUE(ambient::verifyComputationProof(sample));
-
-    sample.energy.inputPowerWFp = 99999; // Tamper telemetry after proof
+    sample.cryptographicVerificationHash =
+        ailee::zk::qualificationCommitment(sample.node.pubkey, ambient::computeVerificationHash(sample));
     EXPECT_FALSE(ambient::verifyComputationProof(sample));
+
+    ambient::AmbientNode node(sample.node, {});
+    ambient::MeshCoordinator mesh("proof-boundary");
+    mesh.registerNode(&node);
+    node.ingestTelemetry(sample);
+    EXPECT_FALSE(node.lastProof().has_value());
+    EXPECT_TRUE(mesh.selectNodeForTask() == nullptr);
+    EXPECT_TRUE(mesh.selectNodeForTask(false) == &node);
+    const auto proof = node.verifyComputation("job", "circuit", "result", 1);
+    EXPECT_FALSE(proof.verified);
+    EXPECT_TRUE(proof.proofHash.empty());
+    EXPECT_TRUE(proof.status == ailee::zk::ProofStatus::Unavailable);
+}
+
+TEST(ProofBoundaryTest, FfiClearsOutputAndRejectsFormerProofEncodings) {
+    Halo2ProofOutput sentinel{};
+    Halo2ProofOutput* output = &sentinel;
+    EXPECT_EQ(generate_halo2_proof_ffi("task", "roots", &output), AILEE_HALO2_UNAVAILABLE);
+    EXPECT_TRUE(output == nullptr);
+    output = &sentinel;
+    EXPECT_EQ(generate_halo2_proof_ffi(nullptr, "roots", &output), AILEE_HALO2_INVALID_ARGUMENT);
+    EXPECT_TRUE(output == nullptr);
+    EXPECT_EQ(generate_halo2_proof_ffi("task", "roots", nullptr), AILEE_HALO2_INVALID_ARGUMENT);
+    EXPECT_EQ(verify_halo2_proof_ffi(nullptr, 12, "roots"), AILEE_HALO2_INVALID_ARGUMENT);
+    free_halo2_proof_ffi(output);
+
+    ailee::zk::ZKEngine engine;
+    auto unavailable = engine.generateHalo2Proof("task", "roots");
+    EXPECT_TRUE(unavailable.status == ailee::zk::ProofStatus::Unavailable);
+    EXPECT_TRUE(unavailable.proofData.empty());
+    EXPECT_TRUE(unavailable.commitmentBytes.empty());
+    EXPECT_FALSE(unavailable.verified);
+
+    for (const std::string fabricated : {"halo2_proof_roots", "halo2_proof_mock_roots"}) {
+        EXPECT_EQ(verify_halo2_proof_ffi(
+            reinterpret_cast<const unsigned char*>(fabricated.data()), fabricated.size(), "roots"),
+            AILEE_HALO2_UNAVAILABLE);
+        ailee::zk::Proof proof{fabricated, "roots", std::nullopt, true, std::vector<uint8_t>(96)};
+        EXPECT_TRUE(engine.checkHalo2Proof(proof) == ailee::zk::ProofStatus::Unavailable);
+        EXPECT_FALSE(engine.verifyProof(proof));
+        EXPECT_FALSE(engine.verifyHalo2Proof(proof));
+        EXPECT_FALSE(engine.batchVerify({proof}));
+    }
+    EXPECT_FALSE(engine.batchVerify({}));
+}
+
+TEST(ProofBoundaryTest, UnsupportedL2DiffDoesNotModifyTheSnapshot) {
+    ailee::l2::L2StateSnapshot before;
+    before.snapshotTimestampMs = 123;
+    before.ledger.balances.push_back({"worker", 10});
+    auto target = before;
+    target.snapshotTimestampMs = 456;
+    target.ledger.balances.front().balance = 20;
+
+    auto diff = ailee::l2::calculateStateDiff(before, target, 1);
+    EXPECT_TRUE(diff.serializedChanges.empty());
+    EXPECT_NE(diff.priorStateRoot, diff.newStateRoot);
+    diff.serializedChanges = {1, 2, 3};
+    std::string error;
+    EXPECT_FALSE(diff.verifyDiff("halo2_proof_" + diff.priorStateRoot + ":" + diff.newStateRoot, &error));
+    EXPECT_NE(error.find("unavailable"), std::string::npos);
+    EXPECT_FALSE(ailee::l2::applyStateDiff(before, diff, &error));
+    EXPECT_NE(error.find("unavailable"), std::string::npos);
+    EXPECT_EQ(before.snapshotTimestampMs, 123U);
+    EXPECT_EQ(before.ledger.balances.front().balance, 10U);
+    EXPECT_EQ(ailee::l2::computeL2StateRoot(before), diff.priorStateRoot);
 }

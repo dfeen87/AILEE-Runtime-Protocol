@@ -233,7 +233,7 @@ TEST(BitVMInterpreterTest, TestStepByStepExecution) {
     EXPECT_TRUE(state.stack[0].empty());
 }
 
-TEST(BitVMInterpreterTest, TestVerifyRustProverOutput) {
+TEST(BitVMInterpreterTest, MatchingStackRootDoesNotEstablishProofVerification) {
     BitVMInterpreter interpreter;
 
     std::vector<uint8_t> state_root = {0xab, 0xcd, 0xef};
@@ -246,7 +246,7 @@ TEST(BitVMInterpreterTest, TestVerifyRustProverOutput) {
     rustOutput.state_root = state_root;
     rustOutput.is_valid = true;
 
-    EXPECT_TRUE(interpreter.verifyRustProverOutput(state, rustOutput));
+    EXPECT_FALSE(interpreter.verifyRustProverOutput(state, rustOutput));
 
     // Make them mismatch
     rustOutput.state_root = {0xff, 0xff};

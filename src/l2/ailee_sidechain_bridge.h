@@ -1214,13 +1214,10 @@ bool verifyPegOutSignature(
 
     bool registerAnchorCommitment(const ailee::global_seven::AnchorCommitment& anchor,
                                   const std::string& expectedStateRoot) {
-        if (anchor.l2StateRoot != expectedStateRoot) return false;
-        auto normalize = [](std::string value) {
-            std::transform(value.begin(), value.end(), value.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return value;
+        const ailee::l2::AnchorSnapshot snapshot{
+            anchor.l2StateRoot, anchor.timestampMs, anchor.recoveryMetadata, anchor.payload, anchor.hash
         };
-        if (normalize(ailee::zk::sha256Hex(anchor.payload)) != normalize(anchor.hash)) return false;
+        if (!ailee::l2::validateAnchorCommitment(snapshot, expectedStateRoot, nullptr)) return false;
         anchorCommitments_[anchor.hash] = anchor;
         return true;
     }

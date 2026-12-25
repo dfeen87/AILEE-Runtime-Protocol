@@ -554,70 +554,74 @@ add_library(ailee_rust_ffi_fallback STATIC
 )
 
 # ============================================================================
-# Rust Prover Integration
+# Proof FFI compatibility integration
 # ============================================================================
 
-option(AILEE_USE_RUST_PROVER "Build and link the real Rust Halo2 prover instead of C++ fallback" ON)
+option(AILEE_USE_RUST_PROVER "Link the Rust compatibility FFI instead of the C++ fallback" ON)
 
+set(PROOF_FFI rust)
 if(AILEE_USE_RUST_PROVER)
-    message(STATUS "Integrating Rust Halo2 Prover (disabling C++ fallback)")
+    message(STATUS "Using Rust compatibility FFI. Real ZK verification is unavailable.")
 
     set(RUST_PROVER_LIB_PATH "${CMAKE_BINARY_DIR}/libailee_rust_prover.a")
-
-    add_custom_target(cargo_build_rust_prover ALL
-        COMMAND cargo build --release
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src/rust_prover
-    )
-
-    add_custom_command(
-        TARGET cargo_build_rust_prover POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy
-                ${CMAKE_SOURCE_DIR}/src/rust_prover/target/release/libailee_rust_prover.a
-                ${RUST_PROVER_LIB_PATH}
-    )
-
+    # Keep the archive recipe in its own directory so Make emits it in only one target.
+    add_subdirectory(src/rust_prover)
     add_library(ailee_rust_prover STATIC IMPORTED GLOBAL)
     add_dependencies(ailee_rust_prover cargo_build_rust_prover)
-    set_target_properties(ailee_rust_prover PROPERTIES IMPORTED_LOCATION ${RUST_PROVER_LIB_PATH})
-
-
+    set_target_properties(ailee_rust_prover PROPERTIES IMPORTED_LOCATION "${RUST_PROVER_LIB_PATH}")
+    set(PROOF_FFI_ARCHIVE_ARG --rust-prover-lib "${RUST_PROVER_LIB_PATH}")
+    set(VERIFY_PROOF_FFI_ARCHIVE_ARG --rust-prover "${RUST_PROVER_LIB_PATH}")
 else()
-    message(STATUS "Using C++ Mock Fallback for Rust Prover")
+    set(PROOF_FFI cpp-fallback)
+    message(STATUS "Using C++ compatibility FFI. Real ZK verification is unavailable.")
 endif()
 
 include_directories(${CMAKE_BINARY_DIR})
 
+set(PROOF_FFI_CONFIG "${CMAKE_BINARY_DIR}/proof_ffi.config")
+file(GENERATE OUTPUT "${PROOF_FFI_CONFIG}" CONTENT "${PROOF_FFI}\n")
+set(BUILD_METADATA_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/generate_build_metadata.py")
+
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/build_metadata.hpp
-    COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/generate_build_metadata.py
+    COMMAND python3 "${BUILD_METADATA_SCRIPT}"
             --out-json /dev/null
             --out-hpp ${CMAKE_BINARY_DIR}/build_metadata.hpp
-            --rust-prover-lib ${CMAKE_BINARY_DIR}/libailee_rust_prover.a
-
+            --proof-ffi-provider "${PROOF_FFI}" ${PROOF_FFI_ARCHIVE_ARG}
+    DEPENDS "${BUILD_METADATA_SCRIPT}" "${PROOF_FFI_CONFIG}" ${RUST_PROVER_LIB_PATH}
+    VERBATIM
 )
 
 add_custom_target(generate_metadata_hpp DEPENDS ${CMAKE_BINARY_DIR}/build_metadata.hpp)
 
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/metadata.json
-    COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/generate_build_metadata.py
+    COMMAND python3 "${BUILD_METADATA_SCRIPT}"
             --out-json ${CMAKE_BINARY_DIR}/metadata.json
             --out-hpp /dev/null
-            --node-bin ${CMAKE_BINARY_DIR}/ailee_node
-            --service-bin ${CMAKE_BINARY_DIR}/ailee_service
-            --rust-prover-lib ${CMAKE_BINARY_DIR}/libailee_rust_prover.a
-    DEPENDS ailee_node ailee_service
+            --node-bin $<TARGET_FILE:ailee_node>
+            --service-bin $<TARGET_FILE:ailee_service>
+            --proof-ffi-provider "${PROOF_FFI}" ${PROOF_FFI_ARCHIVE_ARG}
+    DEPENDS ailee_node ailee_service "${BUILD_METADATA_SCRIPT}" "${PROOF_FFI_CONFIG}" ${RUST_PROVER_LIB_PATH}
+    VERBATIM
 )
 
 add_custom_target(generate_metadata ALL DEPENDS ${CMAKE_BINARY_DIR}/metadata.json)
 
+if(AILEE_USE_RUST_PROVER)
+    # Order the targets as well as tracking the archive's timestamp in both metadata rules.
+    add_dependencies(generate_metadata_hpp cargo_build_rust_prover)
+    add_dependencies(generate_metadata cargo_build_rust_prover)
+endif()
+
 add_custom_target(verify_build ALL
     COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/verify_build_hashes.py
             --metadata ${CMAKE_BINARY_DIR}/metadata.json
-            --node ${CMAKE_BINARY_DIR}/ailee_node
-            --service ${CMAKE_BINARY_DIR}/ailee_service
-            --rust-prover ${CMAKE_BINARY_DIR}/libailee_rust_prover.a
+            --node $<TARGET_FILE:ailee_node>
+            --service $<TARGET_FILE:ailee_service>
+            ${VERIFY_PROOF_FFI_ARCHIVE_ARG}
     DEPENDS generate_metadata ailee_node ailee_service
+    VERBATIM
 )
 
 # --- Layer-2 Service Executable ---
@@ -1201,12 +1205,6 @@ if(NOT AILEE_ZMQ_AVAILABLE)
     message(STATUS "    Event listener disabled; RPC polling remains independent")
     message(STATUS "    Ubuntu 22.04: sudo apt-get install libzmq3-dev")
     message(STATUS "")
-endif()
-
-# Add fallback FFI implementation so the codebase compiles
-if(NOT AILEE_USE_RUST_PROVER AND NOT TARGET ailee_rust_ffi_fallback)
-    add_library(ailee_rust_ffi_fallback STATIC src/security/ailee_rust_ffi_fallback.cpp)
-    target_include_directories(ailee_rust_ffi_fallback PUBLIC include)
 endif()
 
 if(BUILD_TESTS)

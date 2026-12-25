@@ -36,11 +36,9 @@ void IslaRuntimeOrchestrator::attach_backend(const ZKBackendConfig& config) {
         throw DeterministicBackendException("Backend type not allowed in current environment.");
     }
 
+    auto backend = make_backend(config);
     active_config_ = config;
-    backend_ = make_backend(active_config_);
-    if (!backend_) {
-        throw DeterministicBackendException("Failed to construct backend");
-    }
+    backend_ = std::move(backend);
 }
 
 void IslaRuntimeOrchestrator::attach_backend(std::unique_ptr<IZKProvingBackend> backend, const ZKBackendConfig& config) {
@@ -48,6 +46,9 @@ void IslaRuntimeOrchestrator::attach_backend(std::unique_ptr<IZKProvingBackend> 
         throw DeterministicBackendException("Backend type not allowed in current environment.");
     }
 
+    if (config.type != ZKBackendType::MOCK) {
+        throw DeterministicBackendException("Requested ZK backend is unavailable");
+    }
     active_config_ = config;
     backend_ = std::move(backend);
 }
@@ -76,6 +77,9 @@ void IslaRuntimeOrchestrator::attach_backend(IZKProvingBackend* backend, const Z
         throw DeterministicBackendException("Backend type not allowed in current environment.");
     }
 
+    if (config.type != ZKBackendType::MOCK) {
+        throw DeterministicBackendException("Requested ZK backend is unavailable");
+    }
     active_config_ = config;
     if (backend) {
         backend_ = std::make_unique<IZKProvingBackendWrapper>(backend);

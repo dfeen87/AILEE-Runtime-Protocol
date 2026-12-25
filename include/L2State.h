@@ -99,8 +99,7 @@ struct L2StateSnapshot {
     std::optional<AnchorSnapshot> anchor;
 };
 
-// Represents a deterministic difference between two L2StateSnapshots,
-// to be broadcasted to decentralized Data Availability layers.
+// Reserved transport envelope for a future authenticated L2 transition.
 struct L2StateDiff {
     std::uint64_t height = 0;
     std::string priorStateRoot;
@@ -109,8 +108,8 @@ struct L2StateDiff {
     std::vector<std::string> proofRefs;
     std::uint64_t timestampMs = 0;
 
-    // Validates the diff by verifying the attached ZK proof
-    bool verifyDiff(const std::string& zkProofData) const;
+    // Reports unavailable until an authenticated transition verifier exists.
+    bool verifyDiff(const std::string& zkProofData, std::string* err = nullptr) const;
 
     nlohmann::json toJson() const;
     static L2StateDiff fromJson(const nlohmann::json& j);
@@ -118,11 +117,11 @@ struct L2StateDiff {
 
 std::string computeL2StateRoot(const L2StateSnapshot& snapshot);
 
-// Calculates the differential changes between two states
+// Computes snapshot roots and metadata only. No change payload is generated.
 L2StateDiff calculateStateDiff(const L2StateSnapshot& oldState, const L2StateSnapshot& newState, std::uint64_t height);
 
-// Applies a validated state diff to advance an L2StateSnapshot
-bool applyStateDiff(L2StateSnapshot& currentState, const L2StateDiff& diff);
+// Reports unavailable and leaves the snapshot untouched.
+bool applyStateDiff(L2StateSnapshot& currentState, const L2StateDiff& diff, std::string* err = nullptr);
 
 
 bool validateAnchorCommitment(const AnchorSnapshot& anchor,
