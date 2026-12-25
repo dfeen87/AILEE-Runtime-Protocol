@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod dual_clock;
 pub mod error;
 pub mod federated;
+pub mod files;
 pub mod graph;
 pub mod transparency;
 pub mod wire;

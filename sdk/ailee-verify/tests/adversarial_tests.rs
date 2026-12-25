@@ -761,6 +761,41 @@ fn t19_analyze_manifests_epoch_flag_role_binding_and_corc_bounds() {
     });
     let err = evaluate_corc_round(&cfg, &req, &votes, &wp, None).unwrap_err().to_string();
     assert!(err.contains("ERR_CORC_BOUNDS"), "got: {err}");
+    let mut hostile = cfg.clone();
+    hostile["roster"] = json!([{"id":"w0", "available":true, "roots":[]}]);
+    hostile["budget"] = json!(u64::MAX);
+    let error = evaluate_corc_round(&hostile, &req, &[], &wp, None).unwrap_err();
+    assert!(error.to_string().contains("ERR_CORC_BOUNDS"));
+
+    hostile["budget"] = json!(1);
+    hostile["roots"] = json!((0..129).map(|i| json!({"id": format!("r{i}"), "eligible": true})).collect::<Vec<_>>());
+    let error = evaluate_corc_round(&hostile, &req, &[], &wp, None).unwrap_err();
+    assert!(error.to_string().contains("ERR_CORC_BOUNDS"));
+
+    hostile["roots"] = json!([{"id":"r0", "eligible": true}, {"id":"r0", "eligible": false}]);
+    let error = evaluate_corc_round(&hostile, &req, &[], &wp, None).unwrap_err();
+    assert!(error.to_string().contains("ERR_CORC_SCHEMA"));
+
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_file_reader_rejects_symlinks_and_limit_violations() {
+    use ailee_verify::files::read_bounded;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let directory = base.join("dir");
+    std::fs::create_dir(&directory).unwrap();
+    let file = directory.join("record");
+    std::fs::write(&file, b"1234").unwrap();
+    assert_eq!(read_bounded(&file, 4, true).unwrap(), b"1234");
+    assert!(read_bounded(&file, 3, true).is_err());
+    symlink(&file, base.join("link")).unwrap();
+    assert!(read_bounded(&base.join("link"), 4, false).is_err());
+    symlink(&directory, base.join("link-dir")).unwrap();
+    assert!(read_bounded(&base.join("link-dir/record"), 4, true).is_err());
 }
 
 #[test]

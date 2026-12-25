@@ -20,19 +20,7 @@ use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics}
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 fn read_cli_file(path: &Path) -> ailee_verify::error::Result<Vec<u8>> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("stat {}: {e}", path.display())))?;
-    need(
-        meta.is_file(),
-        "ERR_SCHEMA",
-        format!("not a regular file: {}", path.display()),
-    )?;
-    need(
-        meta.len() <= MAX_CLI_FILE_BYTES,
-        "ERR_SCHEMA",
-        format!("file exceeds {MAX_CLI_FILE_BYTES}B limit: {}", path.display()),
-    )?;
-    std::fs::read(path)
+    ailee_verify::files::read_bounded(path, MAX_CLI_FILE_BYTES, false)
         .map_err(|e| VerifyError::new("ERR_SCHEMA", format!("read {}: {e}", path.display())))
 }
 

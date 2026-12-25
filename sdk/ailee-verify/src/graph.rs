@@ -784,24 +784,14 @@ const MAX_MULTI_OP_JSON_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BUNDLE_SCAN_DEPTH: usize = 16;
 
 fn read_bounded_regular_file(path: &Path, err_code: &str, max_bytes: u64) -> Result<Vec<u8>> {
-    let meta = std::fs::symlink_metadata(path)
-        .map_err(|e| VerifyError::new(err_code, format!("stat {}: {e}", path.display())))?;
-    need(
-        !meta.file_type().is_symlink(),
-        "ERR_PUBLIC_BUNDLE_PATH",
-        format!("symlink disallowed in public bundle: {}", path.display()),
-    )?;
-    need(
-        meta.file_type().is_file(),
-        "ERR_PUBLIC_BUNDLE_PATH",
-        format!("not a regular file in public bundle: {}", path.display()),
-    )?;
-    need(
-        meta.len() <= max_bytes,
-        "ERR_SCHEMA",
-        format!("public bundle file exceeds {max_bytes}B limit: {}", path.display()),
-    )?;
-    std::fs::read(path).map_err(|e| VerifyError::new(err_code, format!("read {}: {e}", path.display())))
+    crate::files::read_bounded(path, max_bytes, true).map_err(|err| {
+        let code = match err.kind() {
+            std::io::ErrorKind::InvalidInput => "ERR_PUBLIC_BUNDLE_PATH",
+            std::io::ErrorKind::InvalidData => "ERR_SCHEMA",
+            _ => err_code,
+        };
+        VerifyError::new(code, format!("read {}: {err}", path.display()))
+    })
 }
 
 fn reject_symlink_rel_components(root: &Path, rel: &Path) -> Result<()> {
@@ -847,15 +837,7 @@ fn safe_bundle_path(root: &Path, rel: &str, expect_dir: bool) -> Result<PathBuf>
         format!("empty bundle path: {rel:?}"),
     )?;
     reject_symlink_rel_components(root, rel_path)?;
-    let resolved = root
-        .join(rel_path)
-        .canonicalize()
-        .map_err(|e| VerifyError::new("ERR_PUBLIC_BUNDLE_PATH", format!("resolve {rel:?}: {e}")))?;
-    need(
-        resolved.starts_with(root) && resolved != root,
-        "ERR_PUBLIC_BUNDLE_PATH",
-        format!("bundle path escapes root: {rel:?}"),
-    )?;
+    let resolved = root.join(rel_path);
     if expect_dir {
         need(resolved.is_dir(), "ERR_PUBLIC_BUNDLE_PATH", format!("not a directory: {rel:?}"))?;
     } else {
