@@ -123,3 +123,17 @@ def test_restart_with_unresolved_reservation_is_invisible_offline(local):
     assert saved["count"] == status["count"] == 1 and saved["head"] == status["head"]
     assert saved["unresolved_reservations"] == "unknown" and not saved["history_complete"]
     assert not out.exists()
+
+
+def test_operator_maximum_prefix_retains_exact_final_position(local):
+    _, prior = local.retain(local.append("first", "0" * 32))
+    for index in range(1, 16):
+        path = local.append(f"prefix-{index+1}", f"{index:032x}")
+    raw = path.read_bytes()
+    assert len(raw) <= profile.MAX_BYTES
+    head = profile.canonical(raw)["head"].hex()
+    report, latest = local.retain(path, *prior, "--event-index", "16", "--event-digest", head)
+    assert report["event_inclusion"] == "matched" and report["count"] == 16
+    with pytest.raises(profile.PilotError, match="HISTORY_FULL"):
+        local.append("overflow", "f" * 32)
+    assert local.verify(path, *latest)["retained_relation"] == "equal"

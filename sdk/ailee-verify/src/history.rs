@@ -106,15 +106,17 @@ impl<'a> Authority<'a> {
         let signed = message("policy", policy)?;
         let policy_digest = sha256_bytes(&signed);
         let root = bytes(policy, "root", 32)?;
-        let signature = bytes(bundle, "policy_signature", 64)?;
-        if let Some(pins) = trust {
-            pins.check(&signed, signature)?;
-        } else {
+        // Preserve the qualification command's diagnostic order even for multiple faults.
+        if trust.is_none() {
             need(
                 hex::encode(root) == ROOT && hex::encode(policy_digest) == POLICY,
                 "ERR_HISTORY_POLICY",
                 "unrecognized qualification key or policy",
             )?;
+        }
+        let signature = bytes(bundle, "policy_signature", 64)?;
+        if let Some(pins) = trust {
+            pins.check(&signed, signature)?;
         }
         verify_ed25519(root, &signed, signature)?;
         let issuer = bytes(policy, "issuer", 32)?;

@@ -338,3 +338,12 @@ def test_replays_full_16_event_node_history_with_wrapping_and_endianness(tmp_pat
     assert result["count"] == 16
     assert [event["replayed_output_hex"] for event in result["assertions"]] == expected
     assert [event["reported_output_hex"] for event in result["assertions"]] == expected
+
+
+def test_qualification_policy_error_still_precedes_signature_shape(tmp_path):
+    doc = canonical(FIXTURE.read_bytes())
+    doc["policy"]["root"] = bytes(32)
+    doc["policy_signature"] = bytes(32)
+    rejected(
+        tmp_path / "two-faults", encode_cbor(doc), b"ERR_HISTORY_POLICY: unrecognized qualification key or policy\n"
+    )
