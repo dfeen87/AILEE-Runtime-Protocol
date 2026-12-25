@@ -22,7 +22,7 @@ struct OrchestrationContext {
 struct OrchestrationResult {
     AnchorPayload anchor_payload;
     bool should_anchor;
-    bool should_attach_proof;
+    bool should_attach_proof; // An explicit qualification fixture commitment is present.
 };
 
 OrchestrationResult orchestrate_epoch(

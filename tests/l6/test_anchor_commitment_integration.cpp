@@ -201,7 +201,7 @@ TEST(AnchorCommitmentIntegrationTest, NullBackendProducesEmptyCommitment) {
     auto result = run_orchestrator(ctx, nullptr, config, &constraints, &transcript, state_root_hash);
 
     auto& payload = result.anchor_payload;
-    EXPECT_EQ(payload.zk_metadata.validation_status, DeterministicZKStatus::OK);
+    EXPECT_EQ(payload.zk_metadata.validation_status, DeterministicZKStatus::BACKEND_UNAVAILABLE);
     EXPECT_EQ(payload.proof_commitment_hash, "");
 }
 

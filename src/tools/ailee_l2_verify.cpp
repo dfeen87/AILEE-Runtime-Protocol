@@ -6,7 +6,8 @@
 namespace {
 
 void printUsage(const char* exe) {
-    std::cout << "Usage: " << exe << " --snapshot <path>\n";
+    std::cout << "Usage: " << exe << " --snapshot <path>\n"
+              << "Check local snapshot and anchor payload consistency. L2 transition proofs are unavailable.\n";
 }
 
 } // namespace
@@ -21,6 +22,13 @@ int main(int argc, char** argv) {
         } else if (arg == "--help" || arg == "-h") {
             printUsage(argv[0]);
             return 0;
+        } else if (arg == "--diff" || arg == "--proof") {
+            std::cerr << "L2 state transition verification is unavailable.\n";
+            return 2;
+        } else {
+            std::cerr << "Invalid argument: " << arg << "\n";
+            printUsage(argv[0]);
+            return 1;
         }
     }
 
@@ -47,7 +55,7 @@ int main(int argc, char** argv) {
             std::cerr << "Anchor verification failed: " << anchorErr << "\n";
             ok = false;
         } else {
-            std::cout << "Anchor verified: " << snapshot.anchor->hash << "\n";
+            std::cout << "Local anchor commitment matches snapshot: " << snapshot.anchor->hash << "\n";
         }
     } else {
         std::cerr << "No anchor commitment present in snapshot.\n";
@@ -75,7 +83,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    std::cout << "Verification OK.\n";
+    std::cout << "Snapshot consistency checks passed.\n";
     return 0;
 }
 

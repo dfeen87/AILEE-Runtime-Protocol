@@ -10,7 +10,8 @@ enum class DeterministicZKStatus : uint8_t {
     CONSTRAINT_MISMATCH,
     TRANSCRIPT_MISMATCH,
     EMPTY_CONSTRAINTS,
-    EMPTY_TRANSCRIPT
+    EMPTY_TRANSCRIPT,
+    BACKEND_UNAVAILABLE
 };
 
 struct DeterministicZKCheck {

@@ -14,50 +14,37 @@ TEST(ZKBackendActivationTest, FactoryCreatesMockBackend) {
     EXPECT_NE(dynamic_cast<ZKMockBackend*>(backend.get()), nullptr);
 }
 
-TEST(ZKBackendActivationTest, FactoryCreatesHalo2Backend) {
-    ZKBackendConfig config{ZKBackendType::HALO2_NATIVE, "test_circuit", "", "", ""};
-    auto backend = make_backend(config);
-    EXPECT_NE(dynamic_cast<Halo2Backend*>(backend.get()), nullptr);
+TEST(ZKBackendActivationTest, FactoryRejectsUnavailableOrUnknownBackends) {
+    RuntimeEnvironment ci;
+    ci.is_ci = true;
+    for (const auto type : {ZKBackendType::HALO2_NATIVE, ZKBackendType::PLONK_NATIVE,
+                            static_cast<ZKBackendType>(99)}) {
+        ZKBackendConfig config{type, "test_circuit", "", "", ""};
+        EXPECT_TRUE(select_backend_type(ci, config) == type);
+        bool unavailable = false;
+        try { make_backend(config); }
+        catch (const DeterministicBackendException&) { unavailable = true; }
+        EXPECT_TRUE(unavailable);
+    }
 }
 
-TEST(ZKBackendActivationTest, FactoryCreatesPlonkBackend) {
-    ZKBackendConfig config{ZKBackendType::PLONK_NATIVE, "test_circuit", "", "", ""};
-    auto backend = make_backend(config);
-    EXPECT_NE(dynamic_cast<PlonkBackend*>(backend.get()), nullptr);
-}
-
-TEST(ZKBackendActivationTest, Halo2BackendIsDeterministic) {
+TEST(ZKBackendActivationTest, DirectNativeBackendsDoNotAcceptStandInArtifacts) {
     ZKBackendConfig config{ZKBackendType::HALO2_NATIVE, "test_circuit", "", "", ""};
-    Halo2Backend backend;
+    Halo2Backend halo2;
+    PlonkBackend plonk;
     ZKConstraintSet constraints{"constraint_1", 100};
     ZKTranscript transcript{"transcript_1", 10};
+    ZKProofArtifact artifact;
+    artifact.proof_bytes = std::vector<uint8_t>(32, 42);
 
-    auto artifact1 = backend.generate_proof(config, constraints, transcript);
-    auto artifact2 = backend.generate_proof(config, constraints, transcript);
-
-    EXPECT_EQ(artifact1.proof_bytes, artifact2.proof_bytes);
-    EXPECT_EQ(artifact1.metadata.proof_id, artifact2.metadata.proof_id);
-    EXPECT_EQ(artifact1.metadata.constraint_set_id, "constraint_1");
-    EXPECT_EQ(artifact1.metadata.transcript_id, "transcript_1");
-
-    EXPECT_TRUE(backend.verify_proof(config, artifact1, constraints, transcript));
-}
-
-TEST(ZKBackendActivationTest, PlonkBackendIsDeterministic) {
-    ZKBackendConfig config{ZKBackendType::PLONK_NATIVE, "test_circuit", "", "", ""};
-    PlonkBackend backend;
-    ZKConstraintSet constraints{"constraint_1", 100};
-    ZKTranscript transcript{"transcript_1", 10};
-
-    auto artifact1 = backend.generate_proof(config, constraints, transcript);
-    auto artifact2 = backend.generate_proof(config, constraints, transcript);
-
-    EXPECT_EQ(artifact1.proof_bytes, artifact2.proof_bytes);
-    EXPECT_EQ(artifact1.metadata.proof_id, artifact2.metadata.proof_id);
-    EXPECT_EQ(artifact1.metadata.constraint_set_id, "constraint_1");
-    EXPECT_EQ(artifact1.metadata.transcript_id, "transcript_1");
-
-    EXPECT_TRUE(backend.verify_proof(config, artifact1, constraints, transcript));
+    for (auto* backend : {static_cast<IZKProvingBackend*>(&halo2), static_cast<IZKProvingBackend*>(&plonk)}) {
+        bool unavailable = false;
+        try { backend->generate_proof(config, constraints, transcript); }
+        catch (const DeterministicBackendException&) { unavailable = true; }
+        EXPECT_TRUE(unavailable);
+        EXPECT_FALSE(backend->verify_proof(config, artifact, constraints, transcript));
+        EXPECT_FALSE(backend->verify_recursive_proof(config, artifact, constraints, transcript, {}));
+    }
 }
 
 TEST(ZKBackendActivationTest, IslaThrowsOnInvalidActivationCI) {
@@ -85,7 +72,7 @@ TEST(ZKBackendActivationTest, IslaThrowsOnInvalidActivationNonCI) {
     { bool no_throw = true; try { isla.attach_backend(mock_config); } catch(...) { no_throw = false; } EXPECT_TRUE(no_throw); }
 
     ZKBackendConfig halo2_config{ZKBackendType::HALO2_NATIVE, "test_circuit", "", "", ""};
-    { bool no_throw = true; try { isla.attach_backend(halo2_config); } catch(...) { no_throw = false; } EXPECT_TRUE(no_throw); }
+    { bool unavailable = false; try { isla.attach_backend(halo2_config); } catch(const DeterministicBackendException&) { unavailable = true; } EXPECT_TRUE(unavailable); }
 
     // PLONK is NOT allowed in DEV, only PROD
     ZKBackendConfig plonk_config{ZKBackendType::PLONK_NATIVE, "test_circuit", "", "", ""};

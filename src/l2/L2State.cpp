@@ -18,6 +18,7 @@ namespace {
 
 constexpr const char* kSnapshotHeader = "SNAPSHOT v1";
 constexpr const char* kSnapshotEnd = "END_SNAPSHOT";
+constexpr const char* kTransitionUnavailable = "L2 state transition verification and application are unavailable";
 
 std::string quoted(const std::string& value) {
     std::ostringstream oss;
@@ -122,6 +123,12 @@ bool validateAnchorCommitment(const AnchorSnapshot& anchor,
             *err = "Anchor state root mismatch. expected=" + expectedStateRoot +
                    " anchor=" + anchor.l2StateRoot;
         }
+        return false;
+    }
+    const std::string expectedPayload =
+        expectedStateRoot + ":" + std::to_string(anchor.timestampMs) + ":" + anchor.recoveryMetadata;
+    if (anchor.payload != expectedPayload) {
+        if (err) *err = "Anchor payload does not match the snapshot root, timestamp, and recovery metadata";
         return false;
     }
     const std::string computedHash = ailee::zk::sha256Hex(anchor.payload);
@@ -372,21 +379,9 @@ L2StateSnapshot captureSnapshot(const ailee::econ::ILedger& ledger,
     return snapshot;
 }
 
-} // namespace ailee::l2
-
-namespace ailee::l2 {
-
-bool L2StateDiff::verifyDiff(const std::string& zkProofData) const {
-    if (priorStateRoot.empty() || newStateRoot.empty()) return false;
-
-    // For a real DA layer, we verify the zk proof matches the computation of the diff
-    ailee::zk::Proof p;
-    p.proofData = zkProofData;
-    // Public input should commit to both the prior and new state roots to ensure valid transition
-    p.publicInput = priorStateRoot + ":" + newStateRoot;
-
-    ailee::zk::ZKEngine engine;
-    return engine.verifyHalo2Proof(p);
+bool L2StateDiff::verifyDiff(const std::string& /*zkProofData*/, std::string* err) const {
+    if (err) *err = kTransitionUnavailable;
+    return false;
 }
 
 nlohmann::json L2StateDiff::toJson() const {
@@ -450,30 +445,12 @@ L2StateDiff calculateStateDiff(const L2StateSnapshot& oldState, const L2StateSna
     diff.priorStateRoot = computeL2StateRoot(oldState);
     diff.newStateRoot = computeL2StateRoot(newState);
 
-    // In a full implementation, we'd iterate the ledgers/escrows and record only changes.
-    // For now, we simulate a serialized byte payload of changes.
-    std::string mockDiff = "DIFF_DATA:" + diff.priorStateRoot + "->" + diff.newStateRoot;
-    diff.serializedChanges.assign(mockDiff.begin(), mockDiff.end());
-
-    // Proof refs would be generated based on the transactions included
-    // diff.proofRefs.push_back("...");
-
     return diff;
 }
 
-bool applyStateDiff(L2StateSnapshot& currentState, const L2StateDiff& diff) {
-    std::string currentRoot = computeL2StateRoot(currentState);
-    if (currentRoot != diff.priorStateRoot) {
-        return false; // State mismatch, reject the diff
-    }
-
-    // Placeholder for applying differential logic (e.g., updating balances/tasks)
-    // Full logic requires unpacking diff.serializedChanges.
-
-    // Advance timestamp heuristically to denote state change if we don't have exactly the target state
-    currentState.snapshotTimestampMs = diff.timestampMs > 0 ? diff.timestampMs : currentState.snapshotTimestampMs + 1000;
-
-    return true;
+bool applyStateDiff(L2StateSnapshot& /*currentState*/, const L2StateDiff& /*diff*/, std::string* err) {
+    if (err) *err = kTransitionUnavailable;
+    return false;
 }
 
 } // namespace ailee::l2

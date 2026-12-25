@@ -301,7 +301,7 @@ The AILEE Runtime Protocol (formerly AILEE-Core) is a research-grade determinist
 
 Use the default simulation and isolated regtest modes to reproduce the evidence. Legacy endpoints and the Python/TypeScript research mirrors do not establish independently governed transaction authority. Research HTTP mutations default to disabled. Some integrations remain mocks or unavailable verification backends; capability gates fail closed where required. Do not expose the experimental API or dashboard as a production authority service.
 
-Mainnet operation, actual custody, physical trust independence, audited signature implementation and production ZK proof verification require separate external qualification. The observatory is static, read-only and non-custodial, not a live node or public service until separately deployed. Historical releases and design statements below do not supersede these limits.
+Mainnet operation, actual custody, physical trust independence, and audited signature implementation require separate external qualification. Runtime ZK proving and proof verification are unavailable with either FFI build. L2 transition verification and application are also unavailable. The offline L2 tool checks snapshot and local anchor payload consistency. The observatory is static, read-only and non-custodial. See [L2 verification scope](docs/L2_PROTOCOL_SPECIFICATION.md#22-third-party-verification-tool).
 
 ---
 
@@ -809,7 +809,7 @@ The frozen V12 artifact and WNN model illustrate reproducible execution for thei
 - **SPV Verification**: Trust-minimized Bitcoin event verification.
 - **Deterministic Anchoring**: OP_RETURN and Taproot commitment construction.
 - **Federated Bridge**: Multisig quorum-based peg-in/peg-out lifecycle.
-- **Offline Verifier**: `ailee_l2_verify` tool for third-party audits.
+- **Offline Snapshot Checker**: `ailee_l2_verify` checks snapshot roots and local anchor payloads.
 
 ### 🌐 Web & API Integration
 - **REST API**: FastAPI research interface with OpenAPI docs.

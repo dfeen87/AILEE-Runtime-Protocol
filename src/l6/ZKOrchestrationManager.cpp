@@ -38,12 +38,9 @@ OrchestrationResult orchestrate_epoch(
     ZKAnchorMetadata zk_metadata;
     std::string proof_commitment_hash = "";
 
-    if (backend == nullptr) {
-        zk_metadata.constraint_set_id = "";
-        zk_metadata.transcript_id = "";
-        zk_metadata.proof_id = "";
-        zk_metadata.validation_status = DeterministicZKStatus::OK;
-        proof_commitment_hash = "";
+    if (scheduling_says_attach && (!backend || backend_config.type != ZKBackendType::MOCK)) {
+        zk_metadata.validation_status = DeterministicZKStatus::BACKEND_UNAVAILABLE;
+        should_anchor = false;
     } else if (scheduling_says_attach) {
         if (constraints != nullptr && transcript != nullptr) {
             auto artifact = backend->generate_proof(backend_config, *constraints, *transcript);
@@ -97,7 +94,7 @@ OrchestrationResult orchestrate_epoch(
 
     result.anchor_payload = payload;
     result.should_anchor = should_anchor;
-    result.should_attach_proof = scheduling_says_attach;
+    result.should_attach_proof = !proof_commitment_hash.empty();
 
     return result;
 }

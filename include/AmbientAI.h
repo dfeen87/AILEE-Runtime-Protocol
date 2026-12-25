@@ -83,6 +83,7 @@ struct ZKProofStub {
     std::string circuitId;
     bool verified = false;
     uint64_t timestampMs = 0;
+    ailee::zk::ProofStatus status = ailee::zk::ProofStatus::Unavailable;
 };
 
 // ================= Token Incentives & Reputation =================
@@ -211,12 +212,7 @@ public:
                       << " triggered safe mode.\n";
         }
 
-        // Generate ZK proof automatically
-        ailee::zk::ZKEngine zkEngine;
-        auto proof = zkEngine.generateProof(id_.pubkey,
-                                            std::to_string(sample.compute.cpuUtilizationFp));
-        lastProof_ = { "telemetry_circuit", proof.proofData,
-                       zkEngine.verifyProof(proof), sample.protocolTimestampMs };
+        lastProof_.reset();
     }
 
     FederatedUpdate runLocalTraining(const ailee::fl::FLTask& task,
@@ -230,17 +226,12 @@ public:
                                   const std::string& circuitId,
                                   const std::string& resultHash,
                                   uint64_t protocolTimestampMs) {
-        ailee::zk::ZKEngine zkEngine;
-        auto proof = zkEngine.generateProof(taskId, resultHash);
-
-        ZKProofStub p;
-        p.circuitId = circuitId;
-        p.proofHash = proof.proofData;
-        p.verified  = zkEngine.verifyProof(proof);
-        p.timestampMs = protocolTimestampMs;
-
-        lastProof_ = p;
-        return p;
+        std::lock_guard<std::mutex> lock(mu_);
+        ailee::zk::ZKEngine engine;
+        auto proof = engine.generateProof(taskId, resultHash);
+        ZKProofStub result{proof.proofData, circuitId, false, protocolTimestampMs, proof.status};
+        lastProof_ = result;
+        return result;
     }
 
     IncentiveRecord accrueReward(const std::string& taskId, uint64_t rewardTokensFp) const {
@@ -341,7 +332,7 @@ private:
     SafetyPolicy policy_;
     mutable std::mutex mu_;
     std::optional<TelemetrySample> lastSample_;
-    ZKProofStub lastProof_;
+    std::optional<ZKProofStub> lastProof_;
     Reputation rep_{id_, 0, 0, 0};
     std::atomic<bool> safeMode_{false};
     // sessionManager_ is excluded from serialization to avoid
@@ -415,6 +406,7 @@ private:
     std::vector<AmbientNode*> nodes_;
 };
 
+// Deterministic digest of the selected telemetry fields for local consistency checks.
 std::string computeVerificationHash(const TelemetrySample& sample);
 bool verifyComputationProof(const TelemetrySample& sample);
 

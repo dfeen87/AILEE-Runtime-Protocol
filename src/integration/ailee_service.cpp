@@ -92,7 +92,12 @@ json advisory_to_json(const ailee::Advisory& adv) {
 
 int main(int argc, char** argv) {
     std::cout << "AILEE build id: " << AILEE_BUILD_ID << "\n";
-    std::cout << "Rust prover hash: " << AILEE_RUST_PROVER_HASH << "\n";
+    std::cout << "Build proof FFI provider: " << AILEE_PROOF_FFI_PROVIDER << "\n";
+    if (AILEE_RUST_PROVER_HASH[0] != '\0') {
+        std::cout << "Rust compatibility FFI archive hash: " << AILEE_RUST_PROVER_HASH << "\n";
+    }
+    std::cout << "ZK proof backend: " << AILEE_ZK_PROOF_STATUS << "\n";
+    std::cout << "L2 state transition verification and application: " << AILEE_L2_TRANSITION_STATUS << "\n";
 
     httplib::Server svr;
 

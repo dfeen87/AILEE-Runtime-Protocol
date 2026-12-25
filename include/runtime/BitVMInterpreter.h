@@ -82,6 +82,7 @@ public:
     void step(InterpreterState& state) const;
 
     // Wire to Rust Prover outputs
+    // Reserved for an authenticated proof verifier. Currently unavailable.
     bool verifyRustProverOutput(InterpreterState& state, const RustProverOutput& rustOutput) const;
 };
 

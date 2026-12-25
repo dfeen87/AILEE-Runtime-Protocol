@@ -90,12 +90,10 @@ std::string to_string(const TelemetrySample& s) {
 }
 
 // ============================================================================
-// CRYPTOGRAPHIC VERIFICATION (ZK Proof Integration)
+// TELEMETRY DIGEST AND PROOF CAPABILITY
 // ============================================================================
 
-namespace {
-
-std::string canonicalSampleDigestInput(const TelemetrySample& sample) {
+std::string computeVerificationHash(const TelemetrySample& sample) {
     std::ostringstream oss;
     oss << sample.node.pubkey << "|"
         << sample.protocolTimestampMs << "|"
@@ -108,26 +106,8 @@ std::string canonicalSampleDigestInput(const TelemetrySample& sample) {
     return sha256Hex(oss.str());
 }
 
-} // namespace
-
-std::string computeVerificationHash(const TelemetrySample& sample) {
-    ailee::zk::ZKEngine zkEngine;
-    auto proof = zkEngine.generateProof(sample.node.pubkey, canonicalSampleDigestInput(sample));
-    return proof.proofData;
-}
-
-bool verifyComputationProof(const TelemetrySample& sample) {
-    // Fail closed: computation proofs are mandatory and disabled ZKP flags never bypass verification.
-    if (!sample.privacy.zeroKnowledgeProofEnabled) return false;
-    if (sample.cryptographicVerificationHash.empty()) return false;
-    ailee::zk::ZKEngine zkEngine;
-    const std::string inputHash = canonicalSampleDigestInput(sample);
-    ailee::zk::Proof proof{sample.cryptographicVerificationHash,
-                           sample.node.pubkey + ":" + inputHash,
-                           std::nullopt,
-                           false,
-                           {}};
-    return zkEngine.verifyProof(proof);
+bool verifyComputationProof(const TelemetrySample& /*sample*/) {
+    return false; // No configured backend verifies a telemetry computation.
 }
 
 FederatedUpdate AmbientNode::runLocalTraining(const ailee::fl::FLTask& task,
@@ -156,13 +136,8 @@ FederatedUpdate AmbientNode::runLocalTraining(const ailee::fl::FLTask& task,
         bind_ss << "AILEE_FL_DELTA_V1|" << update.taskId << "|" << update.roundNumber << "|"
                 << update.workerId << "|" << update.modelHash << "|" << sha256Hex(deltaBytes) << "|"
                 << update.numSamplesTrained << "|" << update.epsilonSpentFp;
-        const std::string deltaHash = sha256Hex(bind_ss.str());
-        ailee::zk::ZKEngine zkEngine;
-        auto proof = zkEngine.generateProof(task.taskId, deltaHash);
-        update.proofBytes.assign(proof.proofData.begin(), proof.proofData.end());
-        update.proofHash = proof.proofData;
-        update.proofVerified = false;
-
+        update.proofHash = ailee::zk::qualificationCommitment(update.taskId, sha256Hex(bind_ss.str()));
+        update.proofBytes.assign(update.proofHash.begin(), update.proofHash.end());
     }
 
     return update;
@@ -322,7 +297,7 @@ struct SystemHealth {
     uint64_t totalComputePower_GFLOPSFp = 0;
     uint64_t networkEfficiencyFp = 0;
     uint64_t aggregatePrivacyBudgetFp = 0;
-    size_t byzantineNodesDetected = 0;
+    size_t telemetryProofsUnavailable = 0;
 };
 
 SystemHealth analyzeSystemHealth(const std::vector<AmbientNode*>& network) {
@@ -336,7 +311,7 @@ SystemHealth analyzeSystemHealth(const std::vector<AmbientNode*>& network) {
         health.avgLatencyMsFp += s.compute.latencyMsFp;
         health.totalComputePower_GFLOPSFp += s.compute.instantaneousPower_GFLOPSFp;
         health.aggregatePrivacyBudgetFp += s.privacy.epsilonFp;
-        if(!verifyComputationProof(s)) health.byzantineNodesDetected++;
+        if(!verifyComputationProof(s)) health.telemetryProofsUnavailable++;
     }
     health.avgLatencyMsFp /= health.activeNodes;
     health.aggregatePrivacyBudgetFp /= health.activeNodes;
@@ -360,7 +335,7 @@ void validateTelemetrySample(const TelemetrySample& s){
     // Removed latency and input power negative checks because they are now unsigned uint64_t
     if(s.privacy.epsilonFp > 10 * FIXED_POINT_SCALE) throw std::invalid_argument("Privacy epsilon exceeds threshold");
     // Removed epsilon negative check because it is now unsigned uint64_t
-    if(!verifyComputationProof(s)) throw std::invalid_argument("ZK proof verification failed");
+    if(!verifyComputationProof(s)) throw std::invalid_argument("Telemetry computation proof verification unavailable");
 }
 
 } // namespace ambient

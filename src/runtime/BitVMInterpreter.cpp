@@ -372,25 +372,10 @@ void BitVMInterpreter::step(InterpreterState& state) const {
     }
 }
 
-bool BitVMInterpreter::verifyRustProverOutput(InterpreterState& state, const RustProverOutput& rustOutput) const {
-    // Wiring the Rust Prover Outputs to the BitVM interpreter.
-    // In an actual integration, we would initialize the stack with the state_root / proof_root.
-    // This is a minimal stub to show deterministic commitment linkage.
-    if (!state.execution_success) return false;
-
-    // We expect the L2 state root to match what's on the top of the stack if it was a valid challenge-response
-    if (!state.stack.empty()) {
-        auto top = state.stack.back();
-        if (top == rustOutput.state_root) {
-            return true;
-        }
-    }
-
-    // If the stack is empty, we cannot verify roots deterministically here.
-    // Avoid treating rustOutput.is_valid as sufficient proof of equivalence.
-    // (Callers that want "empty stack implies success" should enforce that policy externally.)
-
-    return false;
+bool BitVMInterpreter::verifyRustProverOutput(
+    InterpreterState& /*state*/, const RustProverOutput& /*rustOutput*/
+) const {
+    return false; // An interpreter stack value alone cannot verify a proof.
 }
 
 } // namespace runtime

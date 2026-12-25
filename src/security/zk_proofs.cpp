@@ -1,16 +1,7 @@
-/**
- * zk_proofs.cpp
- *
- * Implements ZK proof generation and verification for AmbientAI.
- * Currently uses DETERMINISTIC_MOCK_PROOF logic.
- */
-
 #include "zk_proofs.h"
-#include <iostream>
-#include <chrono>
-#include <functional>
-#include <openssl/sha.h>
 #include "ailee_rust_ffi.h"
+
+#include <openssl/sha.h>
 
 namespace ailee::zk {
 
@@ -27,71 +18,63 @@ std::string sha256Hex(const std::string& input) {
     return out;
 }
 
-// -----------------------------
-// Generate Proof (DETERMINISTIC_MOCK_PROOF)
-// -----------------------------
+std::string qualificationCommitment(const std::string& taskId, const std::string& computationHash) {
+    return sha256Hex("MOCK_ZK_PROOF:" + taskId + ":" + computationHash);
+}
+
 Proof ZKEngine::generateProof(const std::string& taskId, const std::string& computationHash) {
-    Proof proof;
-    proof.publicInput = taskId + ":" + computationHash;
-
-    // Deterministic proof commitment without timestamp or randomness (DETERMINISTIC_MOCK_PROOF).
-    proof.proofData = sha256Hex("MOCK_ZK_PROOF:" + proof.publicInput);
-    proof.verified = true;
-
-    // Debug
-    std::cout << "[ZK] Generated mock proof for task " << taskId << ": " << proof.proofData << std::endl;
-
-    return proof;
+    return generateHalo2Proof(taskId, computationHash);
 }
 
 Proof ZKEngine::generateHalo2Proof(const std::string& taskId, const std::string& computationHash) {
     Proof proof;
     proof.publicInput = computationHash;
 
-    Halo2ProofOutput* proof_out = nullptr;
-    int res = generate_halo2_proof_ffi(taskId.c_str(), computationHash.c_str(), &proof_out);
+    if (taskId.empty() || computationHash.empty() ||
+        taskId.find('\0') != std::string::npos || computationHash.find('\0') != std::string::npos) {
+        proof.status = ProofStatus::InvalidArgument;
+        return proof;
+    }
 
-    if (res == 0 && proof_out != nullptr) {
-        proof.proofData = std::string(reinterpret_cast<const char*>(proof_out->proof_ptr), proof_out->proof_len);
-        proof.commitmentBytes = std::vector<uint8_t>(proof_out->commitment_ptr, proof_out->commitment_ptr + proof_out->commitment_len);
-        proof.verified = true;
-        free_halo2_proof_ffi(proof_out);
-    } else {
-        proof.verified = false;
-        std::cerr << "Failed to generate Halo2 proof via FFI\n";
+    Halo2ProofOutput* output = nullptr;
+    const int status = generate_halo2_proof_ffi(taskId.c_str(), computationHash.c_str(), &output);
+    free_halo2_proof_ffi(output);
+    if (status == AILEE_HALO2_INVALID_ARGUMENT) {
+        proof.status = ProofStatus::InvalidArgument;
     }
     return proof;
 }
 
-// -----------------------------
-// Verify Proof (DETERMINISTIC_MOCK_PROOF)
-// -----------------------------
+ProofStatus ZKEngine::checkHalo2Proof(const Proof& proof) {
+    if (proof.proofData.empty() || proof.publicInput.empty() ||
+        proof.publicInput.find('\0') != std::string::npos) {
+        return ProofStatus::InvalidArgument;
+    }
+    const int status = verify_halo2_proof_ffi(
+        reinterpret_cast<const unsigned char*>(proof.proofData.data()),
+        proof.proofData.size(), proof.publicInput.c_str());
+    switch (status) {
+    case AILEE_HALO2_VERIFIED:
+        return ProofStatus::Verified;
+    case AILEE_HALO2_REJECTED:
+        return ProofStatus::Rejected;
+    case AILEE_HALO2_INVALID_ARGUMENT:
+        return ProofStatus::InvalidArgument;
+    default:
+        return ProofStatus::Unavailable;
+    }
+}
+
 bool ZKEngine::verifyProof(const Proof& proof) {
-    if (proof.proofData.empty() || proof.publicInput.empty()) return false;
-
-    // DETERMINISTIC_MOCK_PROOF
-    const std::string expected = sha256Hex("MOCK_ZK_PROOF:" + proof.publicInput);
-    bool valid = (proof.proofData == expected);
-
-    // Debug
-    std::cout << "[ZK] Verified proof: " << (valid ? "SUCCESS" : "FAILURE") << std::endl;
-
-    return valid;
+    return verifyHalo2Proof(proof);
 }
 
 bool ZKEngine::verifyHalo2Proof(const Proof& proof) {
-    if (proof.proofData.empty() || proof.publicInput.empty()) {
-        return false;
-    }
-
-    int res = verify_halo2_proof_ffi(reinterpret_cast<const unsigned char*>(proof.proofData.data()), proof.proofData.size(), proof.publicInput.c_str());
-    return res == 1;
+    return checkHalo2Proof(proof) == ProofStatus::Verified;
 }
 
-// -----------------------------
-// Batch verification (optional)
-// -----------------------------
 bool ZKEngine::batchVerify(const std::vector<Proof>& proofs) {
+    if (proofs.empty()) return false;
     for (const auto& proof : proofs) {
         if (!verifyProof(proof)) return false;
     }
