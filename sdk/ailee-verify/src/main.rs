@@ -107,6 +107,17 @@ enum Commands {
         #[arg(long, default_value_t = 1)]
         minimum_confirmations: u64,
     },
+    /// Check synthetic signed history only. No execution replay or operational authority.
+    VerifyExecutionAssertions {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Independently selected 32-digit lowercase hexadecimal history ID.
+        #[arg(long)]
+        history_id: String,
+        /// Explicitly opt into public fixture keys.
+        #[arg(long)]
+        qualification: bool,
+    },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
         #[arg(long)]
@@ -451,6 +462,9 @@ fn main() {
                     .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
                 verify_dual_clock_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
             })
+        }
+        Commands::VerifyExecutionAssertions { bundle, history_id, qualification } => {
+            ailee_verify::history::verify_execution_assertions(&bundle, &history_id, qualification)
         }
         Commands::VerifyFederatedRound { bundle } => {
             read_cli_file(&bundle).and_then(|raw| {

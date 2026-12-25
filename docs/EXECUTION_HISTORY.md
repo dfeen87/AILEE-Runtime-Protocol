@@ -3,7 +3,8 @@
 Phase 0 checkpoint at `65cc4a98af737a5bd1d0c0cc3e92c32fbb268552` (#274).
 This additive, offline qualification path has its own version. Wire Spec v1,
 historical evidence, v45 services, transactions, proof backends and releases
-keep their existing contracts. No network, money, settlement or deployment.
+keep their existing contracts. No network, money, settlement or deployment. The
+[Phase 1 guide](../pilots/execution_history/README.md) includes the local commands.
 
 ## Baseline and reproduction
 
@@ -11,7 +12,7 @@ keep their existing contracts. No network, money, settlement or deployment.
 | --- | --- |
 | Authority | [ApprovalGate](../src/ailee/approval/ApprovalGate.cpp) checks the envelope, policy, epoch, tick, replay, registry, quorum and posture. [RuntimeProtocol](../src/ailee/protocol/RuntimeProtocol.cpp) records an ALCOA entry, with an envelope digest in the operator signature field. The general nonce registry and [research API](../api/routers/v39_governance.py) use process-local sets. [EpochLifecycleManager](../src/ailee/protocol/EpochLifecycleManager.cpp) separately persists consumed nonces and merges them on recovery. |
 | Transactions | [Mempool](../src/l2/Mempool.cpp) verifies a signed envelope, then tracks expiring hashes and a clock floor in memory. The [API](../api/routers/transactions.py) writes transaction metadata after C++ acceptance. This leaves a crash gap between the two stores. |
-| Execution | [WasmEdgeEngine](../src/runtime/WasmEdgeEngine.cpp) disables loading and execution. The [41D worker](../live-observer/research/phase41d/README.md) depends on a separate pinned native VCP build. No hardware quote verification path was identified for these receipts. A TEE, SDK name or signature alone cannot establish the host or run. |
+| Execution | [WasmEdgeEngine](../src/runtime/WasmEdgeEngine.cpp) disables loading and execution. [Orchestrator dispatch](../include/Orchestrator.h) simulates completion on assignment. The [41D worker](../live-observer/research/phase41d/README.md) depends on a separate pinned native VCP build. No hardware quote verification path was identified for these receipts. A TEE, SDK name or signature alone cannot establish the host or run. |
 | Receipts and history | [42B](../live-observer/research/phase42b/IDEMPOTENCY_SPEC.md) describes persisted dispatch, one slot per nonce, verbatim retries and indeterminate holds. [42C](../live-observer/research/phase42c/TRANSPARENCY_CONTRACT.md) separates inclusion, consistency, witnessed heads and completeness. [Interop](../sdk/ailee-interop/ailee_interop/) supplies bounded CBOR, role key IDs, slot and idempotency digests and Merkle primitives. |
 | Independent checks | [Rust](../sdk/ailee-verify/src/) already checks wire, graph, RFC 9162, checkpoint, dual-clock, FL and Bitcoin evidence. Header linkage, PoW, transaction commitment and inclusion remain conditional on an independently pinned tip for mainnet interpretation. No independent consensus, freshness or exact time follows. FL arithmetic replay does not replay arbitrary Wasm. [Proof limits](L2_PROTOCOL_SPECIFICATION.md) remain in force. |
 

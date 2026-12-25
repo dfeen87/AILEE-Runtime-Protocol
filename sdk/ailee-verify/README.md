@@ -39,3 +39,21 @@ FL replay checks deterministic round arithmetic and reports signature and fixtur
 The supported round strategies are sample-weighted FedAvg, single-winner Krum, coordinate median, and coordinate mean with one value removed at each end when at least three workers participate. Krum uses a configured fault bound and requires at least 2f + 3 workers. Workers are sorted by ID before calculations. Model hashes are SHA-256 of consecutive IEEE-754 binary32 weights serialized little-endian. Epsilon limits account for the maximum reported worker epsilon in a round, in units of 1e-4. This accounting records worker declarations.
 
 `verify-dual-clock` reports checkpoint consistency separately from inclusion under an independently trusted mainnet tip. Pass the tip as `--trusted-mainnet-tip`. Each settled checkpoint requires a `bitcoin_anchor_proof` bound to its transaction, block, local commitment, and confirmations to obtain the conditional mainnet verdict.
+
+### Execution history pilot in this source tree
+
+The unreleased `verify-execution-assertions` command uses a separate,
+qualification-only format. From this crate directory, after building the
+local checkout, run
+
+```sh
+./target/debug/ailee-verify verify-execution-assertions --qualification \
+  --history-id 0123456789abcdef0123456789abcdef \
+  --bundle tests/fixtures/execution-history-v1/two-events.cbor
+```
+
+The command checks fixture signatures, policy and signed history links.
+The fixture keys are public. Even an authenticated result leaves execution,
+proof, completeness and operational authority unverified. The
+[pilot guide](../../pilots/execution_history/README.md) describes how to generate
+the synthetic test vector and the limits of this assessment.

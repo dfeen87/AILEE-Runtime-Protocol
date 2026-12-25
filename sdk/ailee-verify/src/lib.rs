@@ -7,5 +7,6 @@ pub mod error;
 pub mod federated;
 pub mod files;
 pub mod graph;
+pub mod history;
 pub mod transparency;
 pub mod wire;
