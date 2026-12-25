@@ -3,11 +3,20 @@ title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
 version: 44.0.0
+doi: "10.5281/zenodo.25637669"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25637669"
+    description: "Zenodo Technical Report & Reproducibility Supplement (Phases 40A-43, v40.0.0-v43.0.0)"
+  - type: url
+    value: "https://github.com/dfeen87/AILEE-Runtime-Protocol"
+    description: "Official GitHub repository"
 authors:
   - family-names: Feeney
     given-names: Don Michael
     name-suffix: Jr.
     affiliation: Independent Research
+    orcid: "https://orcid.org/0009-0003-1350-4160"
 repository-code: https://github.com/dfeen87/AILEE-Runtime-Protocol
 url: https://github.com/dfeen87/AILEE-Runtime-Protocol
 license: MIT
@@ -41,3 +50,28 @@ keywords:
   - Evidence Provenance
   - Cryptographic Resilience
   - Scientific Reproducibility
+preferred-citation:
+  type: report
+  title: "Evidence Without Authority on Untrusted Networks: Layered Transparency, Continuity, and Federated Idempotency in the AILEE Runtime Protocol"
+  authors:
+    - family-names: Feeney
+      given-names: Don Michael
+      name-suffix: Jr.
+      orcid: "https://orcid.org/0009-0003-1350-4160"
+  year: 2026
+  month: 12
+  date-published: "2026-12-25"
+  doi: "10.5281/zenodo.25637669"
+  url: "https://doi.org/10.5281/zenodo.25637669"
+references:
+  - type: report
+    title: "Beyond the Blockchain Clock: Dual-Clock Governance and Verifiable Execution Evidence in Distributed Systems (The AILEE Runtime Protocol and Network Observatory)"
+    authors:
+      - family-names: Feeney
+        given-names: Don Michael
+        name-suffix: Jr.
+        orcid: "https://orcid.org/0009-0003-1350-4160"
+    year: 2026
+    month: 12
+    doi: "10.5281/zenodo.25607861"
+    url: "https://doi.org/10.5281/zenodo.25607861"

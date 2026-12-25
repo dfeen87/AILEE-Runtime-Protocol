@@ -7,6 +7,7 @@
 [![CMake](https://img.shields.io/badge/CMake-3.10+-blue.svg)](https://cmake.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python-green.svg)](https://fastapi.tiangolo.com/)
 [![CI](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/workflows/ci.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25637669.svg)](https://doi.org/10.5281/zenodo.25637669)
 
 
 **[Documentation](docs/)** | **[Quick Start](#quick-start)** | **[API Reference](docs/API_QUICKSTART.md)** | **[Architecture](docs/ARCHITECTURE_CONCEPTUAL.md)** | **[Contributing](docs/CONTRIBUTING.md)**
@@ -1011,16 +1012,27 @@ AILEE-Core is **NOT**:
 
 ### Citation
 
-If you use or build upon this work in academic research, please cite:
+If you use or build upon this work in academic research, please cite the Phases 40A–43 technical report & reproducibility supplement (and optionally the baseline Paper 1):
 
 ```bibtex
-@software{ailee_core,
-  author = {Feeney, Don Michael},
-  title = {AILEE-Core: Bitcoin-Anchored Layer-2 Orchestration Framework},
-  year = {2025},
-  publisher = {GitHub},
-  url = {https://github.com/dfeen87/AILEE-Protocol-Core-For-Bitcoin},
-  license = {MIT}
+@techreport{feeney2026evidence,
+  author      = {Feeney, Don Michael, Jr.},
+  title       = {Evidence Without Authority on Untrusted Networks: Layered Transparency, Continuity, and Federated Idempotency in the AILEE Runtime Protocol},
+  year        = {2026},
+  month       = dec,
+  note        = {Technical Report (Phases 40A--43, evidence cutoff v40.0.0--v43.0.0) and Reproducibility Supplement},
+  doi         = {10.5281/zenodo.25637669},
+  url         = {https://doi.org/10.5281/zenodo.25637669}
+}
+
+@techreport{feeney2026beyond,
+  author      = {Feeney, Don Michael, Jr.},
+  title       = {Beyond the Blockchain Clock: Dual-Clock Governance and Verifiable Execution Evidence in Distributed Systems (The AILEE Runtime Protocol and Network Observatory)},
+  year        = {2026},
+  month       = dec,
+  note        = {Research brief, v39.0.0 / v39.1.0},
+  doi         = {10.5281/zenodo.25607861},
+  url         = {https://doi.org/10.5281/zenodo.25607861}
 }
 ```
 ---
