@@ -1,5 +1,7 @@
-//! Offline authentication for a single public qualification profile.
-//! This code does not execute Wasm or accept trust roots from the publisher.
+//! Offline authentication and optional deterministic replay of a public qualification profile.
+//! Both commands authenticate the whole prefix before any Wasm is interpreted.
+
+mod wasm;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -79,7 +81,14 @@ fn supported_node(version: &str) -> bool {
         && parts.next().is_none()
 }
 
+struct CheckedEvent<'a> {
+    input: &'a [u8],
+    reported: &'a [u8],
+    report: Value,
+}
+
 struct Authority<'a> {
+    artifact: &'a [u8],
     policy_digest: [u8; 32],
     issuer: &'a [u8],
     executor: &'a [u8],
@@ -106,13 +115,14 @@ impl<'a> Authority<'a> {
             INVALID,
             "overlapping key roles",
         )?;
-        let artifact = bytes(bundle, "artifact", 41)?;
+        let artifact = bytes(bundle, "artifact", wasm::MODULE_BYTES)?;
         need(
             sha256_bytes(artifact) == bytes(policy, "artifact_sha256", 32)?,
             INVALID,
             "artifact outside signed catalog",
         )?;
         Ok(Self {
+            artifact,
             policy_digest,
             issuer,
             executor,
@@ -121,14 +131,14 @@ impl<'a> Authority<'a> {
         })
     }
 
-    fn check_event(
+    fn check_event<'b>(
         &self,
-        event: &Cbor,
+        event: &'b Cbor,
         history_id: &str,
         seq: usize,
         previous: &[u8; 32],
         seen: &mut BTreeSet<String>,
-    ) -> Result<Value> {
+    ) -> Result<CheckedEvent<'b>> {
         fields(event, &["grant", "receipt", "signature"])?;
         let grant = field(event, "grant")?;
         fields(grant, &["request", "signature"])?;
@@ -204,11 +214,20 @@ impl<'a> Authority<'a> {
             &message("receipt", receipt)?,
             bytes(event, "signature", 64)?,
         )?;
-        Ok(json!({
-            "sequence": seq, "nonce": nonce, "input_hex": hex::encode(input),
-            "reported_output_hex": hex::encode(output), "node_version": version
-        }))
+        Ok(CheckedEvent {
+            input,
+            reported: output,
+            report: json!({
+                "sequence": seq, "nonce": nonce, "input_hex": hex::encode(input),
+                "reported_output_hex": hex::encode(output), "node_version": version
+            }),
+        })
     }
+}
+
+enum Check {
+    Assertions,
+    Replay,
 }
 
 /// Verify a supplied prefix only. The caller must opt into the public fixture
@@ -217,6 +236,25 @@ pub fn verify_execution_assertions(
     path: &Path,
     expected_id: &str,
     qualification: bool,
+) -> Result<Value> {
+    verify_prefix(path, expected_id, qualification, Check::Assertions)
+}
+
+/// Authenticate all supplied assertions and independently evaluate each call.
+/// A match concerns these bytes only. It cannot establish a historical host or time.
+pub fn verify_execution_replay(
+    path: &Path,
+    expected_id: &str,
+    qualification: bool,
+) -> Result<Value> {
+    verify_prefix(path, expected_id, qualification, Check::Replay)
+}
+
+fn verify_prefix(
+    path: &Path,
+    expected_id: &str,
+    qualification: bool,
+    check: Check,
 ) -> Result<Value> {
     need(
         qualification,
@@ -261,9 +299,9 @@ pub fn verify_execution_assertions(
     let authority = Authority::from_bundle(&bundle)?;
     let mut seen = BTreeSet::new();
     let mut head = [0u8; 32];
-    let mut reports = Vec::with_capacity(events.len());
+    let mut checked = Vec::with_capacity(events.len());
     for (index, event) in events.iter().enumerate() {
-        reports.push(authority.check_event(event, expected_id, index + 1, &head, &mut seen)?);
+        checked.push(authority.check_event(event, expected_id, index + 1, &head, &mut seen)?);
         head = sha256_bytes(&message("event", event)?);
     }
     need(
@@ -271,9 +309,30 @@ pub fn verify_execution_assertions(
         INVALID,
         "incorrect history head",
     )?;
+    // Use the same authenticated in-memory bytes. Never reopen the path,
+    // interpret presentation JSON or emit a partial success on a later error.
+    if matches!(check, Check::Replay) {
+        let module = wasm::Module::parse(authority.artifact)?;
+        for (index, event) in checked.iter_mut().enumerate() {
+            let actual = module.execute(event.input)?;
+            if actual != event.reported {
+                return Err(VerifyError::new(
+                    "ERR_REPLAY_OUTPUT_MISMATCH",
+                    format!(
+                        "event {} signed output {} differs from replayed output {}",
+                        index + 1,
+                        hex::encode(event.reported),
+                        hex::encode(actual)
+                    ),
+                ));
+            }
+            event.report["replayed_output_hex"] = json!(hex::encode(actual));
+        }
+    }
+    let reports: Vec<_> = checked.into_iter().map(|event| event.report).collect();
     let policy = field(&bundle, "policy")?;
     let root_id = cose_key_thumbprint(ED_ALG, bytes(policy, "root", 32)?)?;
-    Ok(json!({
+    let mut report = json!({
         "mode": "qualification",
         "profile": text(policy, "profile")?,
         "operation": text(policy, "operation")?,
@@ -300,5 +359,13 @@ pub fn verify_execution_assertions(
         "witness_evidence": "missing",
         "bitcoin_evidence": "missing",
         "time_evidence": "missing"
-    }))
+    });
+    if matches!(check, Check::Replay) {
+        report["assessment"] = json!("matched_fixture_replay");
+        report["replay"] = json!("matched");
+        report["replay_engine"] = json!("ailee-wasm-i32/1");
+        report["replay_verified"] = json!(true);
+        report["historical_execution_verified"] = json!(false);
+    }
+    Ok(report)
 }

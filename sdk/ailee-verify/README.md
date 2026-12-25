@@ -42,18 +42,22 @@ The supported round strategies are sample-weighted FedAvg, single-winner Krum, c
 
 ### Execution history pilot in this source tree
 
-The unreleased `verify-execution-assertions` command uses a separate,
-qualification-only format. From this crate directory, after building the
-local checkout, run
+The two unreleased commands below use a separate qualification format.
+From the crate directory after building this checkout, run
 
 ```sh
+pilot_history_id=0123456789abcdef0123456789abcdef
+vectors=tests/fixtures/execution-history-v1
 ./target/debug/ailee-verify verify-execution-assertions --qualification \
-  --history-id 0123456789abcdef0123456789abcdef \
-  --bundle tests/fixtures/execution-history-v1/two-events.cbor
+  --history-id "$pilot_history_id" --bundle "$vectors/two-events.cbor"
+./target/debug/ailee-verify verify-execution-replay --qualification \
+  --history-id "$pilot_history_id" --bundle "$vectors/two-events.cbor"
 ```
 
-The command checks fixture signatures, policy and signed history links.
-The fixture keys are public. Even an authenticated result leaves execution,
-proof, completeness and operational authority unverified. The
-[pilot guide](../../pilots/execution_history/README.md) describes how to generate
-the synthetic test vector and the limits of this assessment.
+The first command authenticates fixture signatures, policy and prefix links.
+The second also interprets the exact pinned Wasm and compares every output.
+Only the second can return `replay_verified: true`. The public test keys
+convey no operational authority. Neither verdict establishes historical
+execution, exact time, proof or completeness. Both commands run offline
+without Node or Python. See the [pilot guide](../../pilots/execution_history/README.md)
+for the signed false output and altered module controls.

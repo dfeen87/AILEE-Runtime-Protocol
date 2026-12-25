@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -21,9 +22,9 @@ FIXTURE = SDK / "tests/fixtures/execution-history-v1/two-events.cbor"
 HISTORY = "0123456789abcdef0123456789abcdef"
 
 
-def verify(path):
+def verify(path, command="verify-execution-assertions"):
     return subprocess.run(
-        [VERIFY, "verify-execution-assertions", "--qualification", "--history-id", HISTORY, "--bundle", path],
+        [VERIFY, command, "--qualification", "--history-id", HISTORY, "--bundle", path],
         capture_output=True,
         timeout=10,
         check=False,
@@ -44,10 +45,11 @@ def accepted(path):
 
 def rejected(path, raw, error=b"ERR_"):
     path.write_bytes(raw)
-    result = verify(path)
-    assert result.returncode != 0
-    assert not result.stdout
-    assert result.stderr.startswith(error), result.stderr
+    for command in ("verify-execution-assertions", "verify-execution-replay"):
+        result = verify(path, command)
+        assert result.returncode != 0
+        assert not result.stdout
+        assert result.stderr.startswith(error), result.stderr
 
 
 def test_worker_rejects_hex_aliases_and_unpinned_code():
@@ -86,6 +88,9 @@ def test_real_cli_restart_and_limited_prefix(tmp_path):
     report = accepted(second)
     assert report["count"] == 2
     assert [e["reported_output_hex"] for e in report["assertions"]] == ["2a000000", "00000000"]
+    replay = verify(second, "verify-execution-replay")
+    assert replay.returncode == 0, replay.stderr
+    assert json.loads(replay.stdout)["replay_verified"] is True
     if report["assertions"][0]["node_version"] == "24.3.0":
         assert second.read_bytes() == FIXTURE.read_bytes()
     result = run(2, "0000000000000000", conflict)
@@ -142,6 +147,7 @@ def test_even_resigned_policies_cannot_change_trust(tmp_path, bundle, field, val
         "limits",
         "aliased_keys",
         "artifact",
+        "local_index",
         "input",
         "input_hash",
         "grant_sig",
@@ -179,6 +185,10 @@ def test_bad_binding_never_authenticates(tmp_path, bundle, mutation):
         bundle["policy_signature"] = producer._sign("root", "policy", policy)
     elif mutation == "artifact":
         bundle["artifact"] = bundle["artifact"][:-2] + b"\x6c\x0b"  # replace i32.add with i32.mul
+        assert encode_cbor(bundle) == FIXTURE.with_name("altered-module.cbor").read_bytes()
+    elif mutation == "local_index":
+        # Still interpretable within the private grammar, outside the policy catalog.
+        bundle["artifact"] = bundle["artifact"][:-3] + b"\x00\x6a\x0b"
     elif mutation == "input":
         grant["request"]["input"] = bytes(8)
     elif mutation == "input_hash":
@@ -222,6 +232,8 @@ def test_bad_binding_never_authenticates(tmp_path, bundle, mutation):
     else:
         pytest.fail(mutation)
     error = b"ERR_HISTORY_MISSING" if mutation in ("empty", "missing_artifact") else b"ERR_"
+    if mutation == "too_many":
+        error = b"ERR_CBOR_ARRAY_LIMIT"
     reject_both(tmp_path, bundle, error)
 
 
@@ -258,6 +270,11 @@ def test_authenticated_lie_is_never_execution_verification(tmp_path, bundle):
     report = accepted(path)
     assert report["replay"] == "not_performed"
     assert report["assertions"][-1]["reported_output_hex"] == b"lie!".hex()
+    assert path.read_bytes() == FIXTURE.with_name("signed-false-output.cbor").read_bytes()
+    replay = verify(path, "verify-execution-replay")
+    assert replay.returncode != 0 and not replay.stdout
+    assert replay.stderr.startswith(b"ERR_REPLAY_OUTPUT_MISMATCH: event 2")
+    assert b"6c696521" in replay.stderr and b"00000000" in replay.stderr
 
 
 def test_rejects_noncanonical_and_unbounded_cbor(tmp_path):
@@ -275,3 +292,49 @@ def test_rejects_noncanonical_and_unbounded_cbor(tmp_path):
         with pytest.raises(ValueError):
             canonical(bad)
         rejected(tmp_path / "invalid.cbor", bad)
+
+
+def test_checks_every_event_after_authenticating_the_whole_prefix(tmp_path, bundle):
+    first, last = bundle["events"]
+    body = first["receipt"]
+    body["output"] = bytes(4)
+    body["output_sha256"] = sha256_bytes(body["output"])
+    first["signature"] = producer._sign("executor", "receipt", body)
+    last["receipt"]["previous"] = digest("event", first)
+    sign_last(bundle)
+    path = tmp_path / "false-first.cbor"
+    path.write_bytes(encode_cbor(bundle))
+    assert accepted(path)["count"] == 2
+    replay = verify(path, "verify-execution-replay")
+    assert replay.returncode != 0 and not replay.stdout
+    assert replay.stderr.startswith(b"ERR_REPLAY_OUTPUT_MISMATCH: event 1")
+
+    # A bad tail or head must prevent *any* replay verdict, even on the first event.
+    correct_head = bundle["head"]
+    bundle["head"] = bytes(32)
+    rejected(path, encode_cbor(bundle), b"ERR_HISTORY_INVALID: incorrect history head")
+    bundle["head"] = correct_head
+    last["signature"] = bytes(64)
+    bundle["head"] = digest("event", last)
+    rejected(path, encode_cbor(bundle), b"ERR_SIGNATURE_INVALID")
+
+
+def test_replays_full_16_event_node_history_with_wrapping_and_endianness(tmp_path):
+    state = tmp_path / "state.db"
+    producer.initialize(state, HISTORY, qualification=True)
+    expected = []
+    for x in (0, 0x01020304, 0x7FFFFFFF, 0xFFFFFFFF):
+        for y in (0, 1, 0x80000000, 0xFFFFFFFF):
+            data = struct.pack("<II", x, y)
+            expected.append(struct.pack("<I", (x + y) & 0xFFFFFFFF).hex())
+            grant = producer.issue(HISTORY, f"{len(expected):032x}", data, qualification=True)
+            raw = producer.submit(state, HISTORY, grant, qualification=True)
+    path = tmp_path / "full.cbor"
+    path.write_bytes(raw)
+    replay = verify(path, "verify-execution-replay")
+    assert replay.returncode == 0, replay.stderr
+    result = json.loads(replay.stdout)
+    assert result["replay_verified"] is True
+    assert result["count"] == 16
+    assert [event["replayed_output_hex"] for event in result["assertions"]] == expected
+    assert [event["reported_output_hex"] for event in result["assertions"]] == expected

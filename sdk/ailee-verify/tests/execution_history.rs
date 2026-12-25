@@ -9,14 +9,19 @@ const FIXTURE: &str = "tests/fixtures/execution-history-v1/two-events.cbor";
 const HISTORY_ID: &str = "0123456789abcdef0123456789abcdef";
 
 fn run(path: &Path, id: &str, opt_in: bool) -> Output {
+    invoke("verify-execution-assertions", path, id, opt_in)
+}
+
+fn replay(path: &Path, id: &str, opt_in: bool) -> Output {
+    invoke("verify-execution-replay", path, id, opt_in)
+}
+
+fn invoke(command: &str, path: &Path, id: &str, opt_in: bool) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ailee-verify"));
-    cmd.args([
-        "verify-execution-assertions",
-        "--history-id",
-        id,
-        "--bundle",
-    ])
-    .arg(path);
+    cmd.env_clear()
+        .env("PATH", "")
+        .args([command, "--history-id", id, "--bundle"])
+        .arg(path);
     if opt_in {
         cmd.arg("--qualification");
     }
@@ -69,6 +74,8 @@ fn authenticates_only_the_supplied_qualification_prefix() {
         assert_eq!(v[key], "missing");
     }
     assert_eq!(v["replay"], "not_performed");
+    assert!(v.get("replay_verified").is_none());
+    assert!(v["assertions"][0].get("replayed_output_hex").is_none());
     assert!(v.get("verified").is_none());
 }
 
@@ -104,4 +111,84 @@ fn refuses_symlink_to_valid_evidence() {
     let path = temp.path().join("alias.cbor");
     std::os::unix::fs::symlink(Path::new(FIXTURE).canonicalize().unwrap(), &path).unwrap();
     rejects(run(&path, HISTORY_ID, true), "ERR_HISTORY_READ");
+    rejects(replay(&path, HISTORY_ID, true), "ERR_HISTORY_READ");
+}
+
+#[test]
+fn deterministic_replay_matches_only_the_supplied_calls() {
+    let path = Path::new(FIXTURE);
+    let output = replay(path, HISTORY_ID, true);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let again = replay(path, HISTORY_ID, true);
+    assert!(again.status.success());
+    assert_eq!(output.stdout, again.stdout);
+    let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(v["assessment"], "matched_fixture_replay");
+    assert_eq!(v["mode"], "qualification");
+    assert_eq!(v["public_test_keys"], true);
+    assert_eq!(v["replay_verified"], true);
+    assert_eq!(v["replay_engine"], "ailee-wasm-i32/1");
+    assert_eq!(v["count"], 2);
+    assert_eq!(v["assertions"][0]["replayed_output_hex"], "2a000000");
+    assert_eq!(v["assertions"][1]["replayed_output_hex"], "00000000");
+    assert_eq!(v["assertions"].as_array().unwrap().len(), 2);
+    for event in v["assertions"].as_array().unwrap() {
+        assert_eq!(event["reported_output_hex"], event["replayed_output_hex"]);
+    }
+    for key in [
+        "historical_execution_verified",
+        "execution_verified",
+        "proof_verified",
+        "operational_authority",
+        "history_complete",
+    ] {
+        assert_eq!(v[key], false);
+    }
+    for key in ["time_evidence", "witness_evidence", "bitcoin_evidence"] {
+        assert_eq!(v[key], "missing");
+    }
+    assert!(v.get("verified").is_none());
+}
+
+#[test]
+fn valid_fixture_signatures_cannot_rescue_a_false_output() {
+    let path = Path::new("tests/fixtures/execution-history-v1/signed-false-output.cbor");
+    let assertion = run(path, HISTORY_ID, true);
+    assert!(assertion.status.success());
+    let v: Value = serde_json::from_slice(&assertion.stdout).unwrap();
+    assert_eq!(v["assertions"][1]["reported_output_hex"], "6c696521");
+    assert_eq!(v["replay"], "not_performed");
+    assert!(v.get("replay_verified").is_none());
+    rejects(replay(path, HISTORY_ID, true),
+        "ERR_REPLAY_OUTPUT_MISMATCH: event 2 signed output 6c696521 differs from replayed output 00000000");
+}
+
+#[test]
+fn replay_rejects_changed_code_before_evaluation() {
+    let path = Path::new("tests/fixtures/execution-history-v1/altered-module.cbor");
+    for result in [run(path, HISTORY_ID, true), replay(path, HISTORY_ID, true)] {
+        rejects(
+            result,
+            "ERR_HISTORY_INVALID: artifact outside signed catalog",
+        );
+    }
+}
+
+#[test]
+fn replay_shares_the_assertion_preconditions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("evidence.cbor");
+    rejects(
+        replay(Path::new(FIXTURE), HISTORY_ID, false),
+        "ERR_HISTORY_QUALIFICATION_REQUIRED",
+    );
+    rejects(
+        replay(Path::new(FIXTURE), &"f".repeat(32), true),
+        "ERR_HISTORY_INVALID",
+    );
+    rejects(replay(&path, HISTORY_ID, true), "ERR_HISTORY_MISSING");
+    std::fs::write(&path, [0xff]).unwrap();
+    rejects(replay(&path, HISTORY_ID, true), "ERR_CBOR");
+    std::fs::write(&path, [0; 32769]).unwrap();
+    rejects(replay(&path, HISTORY_ID, true), "ERR_HISTORY_READ");
 }

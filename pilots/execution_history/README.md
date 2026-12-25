@@ -1,37 +1,91 @@
-# Signed execution assertions • qualification profile 1
+# Signed execution assertions and Wasm replay • qualification profile 1
 
-This offline pilot runs a single synthetic integer addition with the local
-Node WebAssembly API. The independent Rust command checks what the public
-fixture keys signed and whether the supplied events form a linked prefix.
-**No execution replay, proof, operational authority, history completeness
-or wall-clock evidence is established.** The signing seeds are publicly
-derivable. Anyone can produce an authenticated false result. See the
-[design and threat model](../../docs/EXECUTION_HISTORY.md).
+The local producer runs a synthetic integer addition in Node WebAssembly.
+The standalone Rust verifier can authenticate the supplied history and
+independently interpret the bundled Wasm on each signed input. A replay
+match means the supplied bytes reproduce the reported results.
+
+**The fixture keys are public.** Anyone can sign a false result. Replay
+cannot establish where, when or whether a past run occurred. Both commands
+leave operational authority, ZK proof and history completeness unverified.
+See the [design and threat model](../../docs/EXECUTION_HISTORY.md).
 
 ## Verify a portable prefix
 
-Use this checkout's source build. Its crate version remains unchanged.
-The pilot command is unreleased. From the repository root with Rust 1.93.1
-and the locked dependencies already cached, run
+Use this checkout's unreleased commands. The crate version is unchanged.
+From the repository root with Rust 1.93.1 and locked dependencies cached,
+run the two checks on the same file. The verifier needs neither Python
+nor Node. Select the expected ID independently of the file under test.
 
 ```sh
 cargo +1.93.1 build --locked --offline --manifest-path sdk/ailee-verify/Cargo.toml
 verify=./sdk/ailee-verify/target/debug/ailee-verify
+vectors=sdk/ailee-verify/tests/fixtures/execution-history-v1
 pilot_history_id=0123456789abcdef0123456789abcdef
 "$verify" verify-execution-assertions --qualification --history-id "$pilot_history_id" \
-  --bundle sdk/ailee-verify/tests/fixtures/execution-history-v1/two-events.cbor
+  --bundle "$vectors/two-events.cbor"
+"$verify" verify-execution-replay --qualification --history-id "$pilot_history_id" \
+  --bundle "$vectors/two-events.cbor"
 ```
 
-The binary only needs the file and the locally chosen ID. Never derive the
-expected ID from the file under test. The two-event vector records 17 + 25
-and wrapping −1 + 1, with reported outputs `2a000000` and `00000000`.
-Its head is `27a2118ed805e7d7cf3b0808a43a20fae6c9567fde4d5a3c5e46036c9fde16e9`.
-An exit of zero means `authenticated_fixture_assertions` only. The report
-keeps `execution_verified`, `proof_verified`, `operational_authority` and
-`history_complete` false. A missing file, required field or receipt gives
-`ERR_HISTORY_MISSING`. Invalid, malformed, untrusted, unreadable or
-unsupported evidence also exits nonzero with its own diagnostic. No
-qualification flag means refusal.
+The two-event vector records 17 + 25 and wrapping −1 + 1. The expected
+outputs are `2a000000` and `00000000`. The head is
+`27a2118ed805e7d7cf3b0808a43a20fae6c9567fde4d5a3c5e46036c9fde16e9`.
+
+| File | Assertion command | Replay command |
+| --- | --- | --- |
+| `two-events.cbor` | Authenticates both assertions | Matches both outputs |
+| `signed-false-output.cbor` | Authenticates both assertions | Rejects the second result with `ERR_REPLAY_OUTPUT_MISMATCH` |
+| `altered-module.cbor` | Rejects changed artifact | Rejects before execution with `ERR_HISTORY_INVALID` |
+
+To reproduce the distinction, run the commands below with the same variables.
+The first succeeds. The last two intentionally exit nonzero with diagnostics
+on stderr and no partial success on stdout.
+
+```sh
+"$verify" verify-execution-assertions --qualification --history-id "$pilot_history_id" \
+  --bundle "$vectors/signed-false-output.cbor"
+"$verify" verify-execution-replay --qualification --history-id "$pilot_history_id" \
+  --bundle "$vectors/signed-false-output.cbor"
+"$verify" verify-execution-replay --qualification --history-id "$pilot_history_id" \
+  --bundle "$vectors/altered-module.cbor"
+```
+
+The false receipt signs `6c696521` and its SHA-256 digest, with the head
+updated. Replay produces `00000000`. The altered module replaces `i32.add`
+with `i32.mul`. Both commands require explicit `--qualification`. A missing
+file, required bundle field or receipt yields `ERR_HISTORY_MISSING`.
+Malformed or unsupported evidence also fails closed with its own diagnostic.
+
+## What replay checks
+
+Both commands validate canonical bytes, the pinned policy, exact artifact
+digest, grant and receipt signatures, input and output digests, all event
+links and the final head. The assertion command stops there and returns
+`authenticated_fixture_assertions` with `replay: "not_performed"`.
+
+The replay command then uses those same authenticated in-memory bytes. The
+[Rust interpreter](../../sdk/ailee-verify/src/history/wasm.rs) checks the
+Wasm header and the type, function, export and code sections. It accepts
+only one pinned 41-byte module with a single exported `add(i32,i32) -> i32`
+function. The profile requires single-byte canonical integer encodings.
+There are no imports, WASI, guest memory, extra locals, control flow,
+floating point, custom sections or fallback engines.
+
+Each event gets two fresh little-endian i32 arguments, a two-word operand
+stack and at most four instructions including `end`. The interpreter reads
+the actual `local.get` indices and applies `i32.add` modulo 2³². It checks
+all four result bytes. At most 16 events means at most 64 instructions.
+The signed producer timeout is a separate setting. Replay uses deterministic
+instruction and size limits.
+
+Only a complete match returns `matched_fixture_replay` and
+`replay_verified: true`. Compare `reported_output_hex` and
+`replayed_output_hex` on each assertion. The signed `engine` and
+`node_version` describe the producer's claim. `replay_engine` identifies
+the independent evaluator. `execution_verified` and
+`historical_execution_verified` remain false. A valid prefix can omit a
+suffix. Witness, Bitcoin and time evidence remain missing.
 
 ## Produce a prefix
 
@@ -56,7 +110,7 @@ python3 -m pilots.execution_history run --qualification \
   --history-id "$pilot_history_id" --state "$work/state.sqlite" \
   --nonce 00000000000000000000000000000002 --input-hex ffffffff01000000 \
   --out "$work/two.cbor"
-./sdk/ailee-verify/target/debug/ailee-verify verify-execution-assertions \
+./sdk/ailee-verify/target/debug/ailee-verify verify-execution-replay \
   --qualification --history-id "$pilot_history_id" --bundle "$work/two.cbor"
 ```
 
@@ -124,4 +178,4 @@ cargo +1.93.1 test --locked --offline --manifest-path sdk/ailee-verify/Cargo.tom
 
 The cross-language tests also accept `AILEE_VERIFY_BIN` for a separately
 built command. They exercise process exits, retries, tampering and the
-deliberately false, correctly signed output that future replay must reject.
+deliberately false, correctly signed output that replay must reject.

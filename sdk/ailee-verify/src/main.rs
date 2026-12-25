@@ -118,6 +118,17 @@ enum Commands {
         #[arg(long)]
         qualification: bool,
     },
+    /// Authenticate and independently replay the bounded synthetic Wasm prefix offline.
+    VerifyExecutionReplay {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Independently selected 32-digit lowercase hexadecimal history ID.
+        #[arg(long)]
+        history_id: String,
+        /// Explicitly opt into public fixture keys.
+        #[arg(long)]
+        qualification: bool,
+    },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
         #[arg(long)]
@@ -465,6 +476,9 @@ fn main() {
         }
         Commands::VerifyExecutionAssertions { bundle, history_id, qualification } => {
             ailee_verify::history::verify_execution_assertions(&bundle, &history_id, qualification)
+        }
+        Commands::VerifyExecutionReplay { bundle, history_id, qualification } => {
+            ailee_verify::history::verify_execution_replay(&bundle, &history_id, qualification)
         }
         Commands::VerifyFederatedRound { bundle } => {
             read_cli_file(&bundle).and_then(|raw| {

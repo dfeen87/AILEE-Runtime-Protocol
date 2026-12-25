@@ -4,7 +4,7 @@ Phase 0 checkpoint at `65cc4a98af737a5bd1d0c0cc3e92c32fbb268552` (#274).
 This additive, offline qualification path has its own version. Wire Spec v1,
 historical evidence, v45 services, transactions, proof backends and releases
 keep their existing contracts. No network, money, settlement or deployment. The
-[Phase 1 guide](../pilots/execution_history/README.md) includes the local commands.
+[Pilot guide](../pilots/execution_history/README.md) includes the local commands.
 
 ## Baseline and reproduction
 
@@ -75,3 +75,33 @@ exercise verification logic and convey zero operational authority.
 4. Phases 4–5 require versioned adversarial vectors, resource measurements,
    clean offline operator reproduction, review of adoption risks, and a
    separate release decision. No existing evidence is promoted by this work.
+
+## Phase 2 checkpoint
+
+From Phase 1 commit `fdf382fb007a750481100c8c7aa9a8fe01a278f7`, the
+standalone Rust command `verify-execution-replay` adds bounded evaluation
+after full prefix authentication. The assertion-only command and positive
+vector retain their Phase 1 behavior and bytes. No package version, lockfile
+or external Wasm runtime change is required.
+
+Local qualification used Rust 1.93.1 and Node 24.3.0 on macOS. The installed
+verifier ran outside the checkout with an empty PATH. The guide includes
+[commands and expected verdicts](../pilots/execution_history/README.md).
+The two supplied receipts replayed exactly. The signed false output passed
+authentication and failed replay at event 2. Changing the module to multiply
+failed the catalog check. A 16-event Node history matched Rust through i32
+overflow. Private interpreter tests cover every truncation and all 10,455
+single-byte module substitutions. Two local-index substitutions change the
+arithmetic while remaining interpretable. The catalog excludes both.
+
+The result applies only to reproducibility under this fixed profile.
+Public signing keys, store rollback, omitted suffixes and absent witnesses
+remain open trust boundaries. Operator-controlled key pins, retained heads,
+consistency and external time bounds belong to subsequent review phases.
+
+Local runs passed all 40 Rust tests in each of debug and release, 68 pilot
+cases against both debug and installed binaries, and 16 Python SDK tests.
+Both SDKs passed 43 frozen vectors and the independent audit rejected all
+17 mutations. The regenerated positive CBOR matched SHA-256
+`af520b9aa768f28903c127604699a9db3e028508c6cf5dd62bc6bd26f01c94dd`.
+The Phase 1 assertion report was byte-identical for that vector.
