@@ -564,22 +564,8 @@ if(AILEE_USE_RUST_PROVER)
     message(STATUS "Using Rust compatibility FFI. Real ZK verification is unavailable.")
 
     set(RUST_PROVER_LIB_PATH "${CMAKE_BINARY_DIR}/libailee_rust_prover.a")
-    set(RUST_PROVER_SOURCE_DIR "${CMAKE_SOURCE_DIR}/src/rust_prover")
-    set(RUST_PROVER_TARGET_DIR "${CMAKE_BINARY_DIR}/rust-prover-target")
-    add_custom_command(
-        OUTPUT "${RUST_PROVER_LIB_PATH}"
-        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RUST_PROVER_TARGET_DIR}"
-                cargo build --release --locked
-        COMMAND ${CMAKE_COMMAND} -E copy
-                "${RUST_PROVER_TARGET_DIR}/release/libailee_rust_prover.a"
-                "${RUST_PROVER_LIB_PATH}"
-        WORKING_DIRECTORY "${RUST_PROVER_SOURCE_DIR}"
-        DEPENDS "${RUST_PROVER_SOURCE_DIR}/Cargo.toml"
-                "${RUST_PROVER_SOURCE_DIR}/Cargo.lock"
-                "${RUST_PROVER_SOURCE_DIR}/src/lib.rs"
-        VERBATIM
-    )
-    add_custom_target(cargo_build_rust_prover DEPENDS "${RUST_PROVER_LIB_PATH}")
+    # Keep the archive recipe in its own directory so Make emits it in only one target.
+    add_subdirectory(src/rust_prover)
     add_library(ailee_rust_prover STATIC IMPORTED GLOBAL)
     add_dependencies(ailee_rust_prover cargo_build_rust_prover)
     set_target_properties(ailee_rust_prover PROPERTIES IMPORTED_LOCATION "${RUST_PROVER_LIB_PATH}")
@@ -621,6 +607,12 @@ add_custom_command(
 )
 
 add_custom_target(generate_metadata ALL DEPENDS ${CMAKE_BINARY_DIR}/metadata.json)
+
+if(AILEE_USE_RUST_PROVER)
+    # Order the targets as well as tracking the archive's timestamp in both metadata rules.
+    add_dependencies(generate_metadata_hpp cargo_build_rust_prover)
+    add_dependencies(generate_metadata cargo_build_rust_prover)
+endif()
 
 add_custom_target(verify_build ALL
     COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/verify_build_hashes.py
