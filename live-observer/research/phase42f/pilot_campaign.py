@@ -312,7 +312,6 @@ def _run_pub_witness_round(
         pb64 = json.loads(proof_bytes)
         req_b = ('\n'.join([f'old {old_w}'] + list(pb64)) + '\n\n').encode('utf-8') + note_bytes
         ip, port = w_eps[wid]
-        host_role = 'host_a' if wid in protocol42d.HOST_A_WITNESSES else 'host_b'
         status, response = _ts_http_request(
             ip,
             port,
@@ -321,7 +320,7 @@ def _run_pub_witness_round(
             body=req_b,
             headers={'Content-Type': 'text/plain; charset=utf-8'},
             fc=fc,
-            host_role=host_role,
+            host_role='host_a',
         )
         return wid, status, response.decode('utf-8')
 
@@ -341,7 +340,6 @@ def _run_pub_witness_round(
     def _ask(wid: str):
         ip, port = w_eps[wid]
         try:
-            host_role = 'host_a' if wid in protocol42d.HOST_A_WITNESSES else 'host_b'
             status, raw = _ts_http_request(
                 ip,
                 port,
@@ -350,7 +348,7 @@ def _run_pub_witness_round(
                 body=wire_b,
                 headers={'Content-Type': 'application/json'},
                 fc=fc,
-                host_role=host_role,
+                host_role='host_a',
             )
             arr = time.monotonic_ns()
             return wid, status, raw, arr
