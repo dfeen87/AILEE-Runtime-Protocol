@@ -1,0 +1,162 @@
+name: Phase 43 external adoption kit qualification
+
+on:
+  pull_request:
+    paths:
+      - 'spec/v1/**'
+      - 'sdk/ailee-interop/**'
+      - 'conformance/v1/**'
+      - 'docs/operator-guide/**'
+      - 'README.md'
+      - '.github/workflows/phase43-external-adoption.yml'
+      - 'scripts/check-metadata.sh'
+      - 'tests/test_metadata_check.py'
+      - 'tests/test_v37_api.py'
+      - 'tests/test_v39_mutation_gates.py'
+  push:
+    branches: [main]
+    paths:
+      - 'spec/v1/**'
+      - 'sdk/ailee-interop/**'
+      - 'conformance/v1/**'
+      - 'docs/operator-guide/**'
+      - 'README.md'
+      - '.github/workflows/phase43-external-adoption.yml'
+      - 'scripts/check-metadata.sh'
+      - 'tests/test_metadata_check.py'
+      - 'tests/test_v37_api.py'
+      - 'tests/test_v39_mutation_gates.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-and-independent-audit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install sdk/ailee-interop out-of-repo in isolated venv and run standalone tests & CLI
+        run: |
+          set -euo pipefail
+          out_sdk="$RUNNER_TEMP/out-of-repo-sdk"
+          out_work="$RUNNER_TEMP/out-of-repo-work"
+          rm -rf "$out_sdk" "$out_work" "$RUNNER_TEMP/ailee-43-out-venv"
+          cp -R ./sdk/ailee-interop "$out_sdk"
+          mkdir -p "$out_work"
+          python -m venv "$RUNNER_TEMP/ailee-43-out-venv"
+          "$RUNNER_TEMP/ailee-43-out-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/ailee-43-out-venv/bin/python" -m pip install "$out_sdk[dev]"
+          (
+            cd "$out_work"
+            "$RUNNER_TEMP/ailee-43-out-venv/bin/ailee-interop" --help
+            "$RUNNER_TEMP/ailee-43-out-venv/bin/ailee-interop" keygen --role issuer --node-id urn:ci:issuer --out-dir "$out_work/kg"
+            "$RUNNER_TEMP/ailee-43-out-venv/bin/pytest" -v "$out_sdk/tests"
+          )
+      - name: Run 43-fixture conformance and full SDK unit/CLI suite in workspace venv
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/ailee-43-sdk-venv"
+          "$RUNNER_TEMP/ailee-43-sdk-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/ailee-43-sdk-venv/bin/python" -m pip install './sdk/ailee-interop[dev]'
+          "$RUNNER_TEMP/ailee-43-sdk-venv/bin/ailee-interop" conformance --conformance-dir ./conformance/v1
+          "$RUNNER_TEMP/ailee-43-sdk-venv/bin/pytest" -v sdk/ailee-interop/tests
+      - name: Run zero-SDK independent conformance fixture and 17-mutation audit in separate venv
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/ailee-43-audit-venv"
+          "$RUNNER_TEMP/ailee-43-audit-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r live-observer/research/phase40j/requirements.txt
+          "$RUNNER_TEMP/ailee-43-audit-venv/bin/python" conformance/v1/independent_fixture_audit.py --conformance-dir ./conformance/v1 --mutations
+      - name: Verify immutability of protected Phase 40-42F, 40A Worker/D1, and authoritative 43.0.0 metadata
+        run: |
+          set -euo pipefail
+          bash scripts/check-metadata.sh
+          python -m venv "$RUNNER_TEMP/ailee-43-meta-venv"
+          "$RUNNER_TEMP/ailee-43-meta-venv/bin/python" -m pip install -e '.[dev]'
+          "$RUNNER_TEMP/ailee-43-meta-venv/bin/pytest" -q tests/test_metadata_check.py tests/test_v37_api.py tests/test_v39_mutation_gates.py
+          git fetch --no-tags origin main || true
+          BASE_REF="v42.0.0"
+          if git rev-parse --verify origin/main >/dev/null 2>&1; then
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              BASE_REF="$(git merge-base origin/main HEAD)"
+            else
+              BASE_REF="v42.0.0"
+            fi
+          fi
+          changed=$(git diff --name-status "$BASE_REF"..HEAD)
+          echo "$changed"
+          if echo "$changed" | grep -E '^[A-Z0-9]+[[:space:]]+(live-observer/|\.github/workflows/(phase4[0-2]|live-observer|v42|ci\.yml|formal-41e))'; then
+            echo "ERROR: Protected historical phase, 40A deployment, or prior workflow modified!"
+            exit 1
+          fi
+
+  live-v42-interop-and-two-operator-sim:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: dfeen87/Ambient-AI-VCP-System
+          ref: 3a194bb34ab5f3aa2e2a36e6d30b1ff919594047
+          path: vcp-43
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install WasmEdge 0.13.5, locked 40J/41D binaries, and isolated SDK venv
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.93.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.93.1
+          sdk="$RUNNER_TEMP/ailee-wasmedge"
+          archive="$RUNNER_TEMP/WasmEdge-0.13.5-ubuntu20.04_x86_64.tar.gz"
+          curl -fsSL https://github.com/WasmEdge/WasmEdge/releases/download/0.13.5/WasmEdge-0.13.5-ubuntu20.04_x86_64.tar.gz -o "$archive"
+          echo "0a27084e3a8d19e4075229dc6a7a389d8b1df83ac18a4156e3e45872126d350d  $archive" | sha256sum -c -
+          mkdir -p "$sdk"
+          tar -xzf "$archive" --strip-components=1 -C "$sdk"
+          export WASMEDGE_DIR="$sdk" WASMEDGE_INCLUDE_DIR="$sdk/include" WASMEDGE_LIB_DIR="$sdk/lib" LD_LIBRARY_PATH="$sdk/lib"
+          cargo build --locked --manifest-path live-observer/research/phase40j/rust/Cargo.toml --target-dir "$RUNNER_TEMP/ailee-43-pq"
+          bash live-observer/research/phase41d/build_native.sh "$GITHUB_WORKSPACE/vcp-43" "$RUNNER_TEMP/ailee-43-native"
+          python -m venv "$RUNNER_TEMP/ailee-43-sdk-venv"
+          "$RUNNER_TEMP/ailee-43-sdk-venv/bin/python" -m pip install './sdk/ailee-interop[dev]'
+      - name: Export Phase 42F public-only bundle & run live v42 interop + two-operator sim
+        run: |
+          set -euo pipefail
+          export AILEE_MLDSA_BIN="$RUNNER_TEMP/ailee-43-pq/debug/ailee-phase40j-pq-lab"
+          export AILEE_41D_WORKER="$RUNNER_TEMP/ailee-43-native/debug/examples/ailee_phase41d_worker"
+          export AILEE_41D_AUTH="$RUNNER_TEMP/ailee-43-native/debug/examples/ailee_phase41d_auth"
+          export AILEE_41D_WASMEDGE_LIB="$RUNNER_TEMP/ailee-wasmedge/lib"
+          export AILEE_VCP_UPSTREAM_DIR="$GITHUB_WORKSPACE/vcp-43"
+          export LD_LIBRARY_PATH="$AILEE_41D_WASMEDGE_LIB:${LD_LIBRARY_PATH:-}"
+
+          "$RUNNER_TEMP/ailee-43-sdk-venv/bin/python" live-observer/research/phase42f/pilot_campaign.py \
+            --topology local_unprivileged_wire_proxy \
+            --bundle-dir "$RUNNER_TEMP/ailee-43-42f-full" \
+            --check
+          mkdir -p "$RUNNER_TEMP/ailee-43-42f-public-only/public_evidence_bundle"
+          cp "$RUNNER_TEMP/ailee-43-42f-full/PILOT_MANIFEST.json" "$RUNNER_TEMP/ailee-43-42f-public-only/"
+          cp "$RUNNER_TEMP/ailee-43-42f-full/public_evidence_bundle/public_graph.json" "$RUNNER_TEMP/ailee-43-42f-public-only/public_evidence_bundle/"
+          cp "$RUNNER_TEMP/ailee-43-42f-full/public_evidence_bundle/public_context.json" "$RUNNER_TEMP/ailee-43-42f-public-only/public_evidence_bundle/"
+          export PHASE42F_PUBLIC_BUNDLE_DIR="$RUNNER_TEMP/ailee-43-42f-public-only"
+
+          "$RUNNER_TEMP/ailee-43-sdk-venv/bin/pytest" -v \
+            conformance/v1/test_live_v42_interop.py \
+            conformance/v1/test_two_operator_graph_sim.py
+          (
+            cd vcp-43
+            git diff --quiet
+            git diff --cached --quiet
+          )

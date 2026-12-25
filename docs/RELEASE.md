@@ -1,6 +1,18 @@
 # Release Process (Draft)
 
-## Release candidate: 42.0.0
+## Release candidate: 43.0.0
+
+The v43 candidate publishes the Phase 43 External Adoption Kit (`spec/v1/`,
+`sdk/ailee-interop/` pinned at `1.0.0`, `conformance/v1/`, `docs/operator-guide/`),
+hardened via the 16-point adversarial audit (`conformance/v1/HARDENING_AUDIT_43.md`).
+Require the normal C++/Python builds, all prior Phase 41F/42A–42F qualification
+gates, Phase 43 out-of-repo SDK & independent 17-mutation conformance gates, and
+authoritative `43.0.0` metadata regression checks on the exact versioned head.
+Merge, tag, release, and live deployment remain separate author-controlled
+actions. Preserve all historical phase evidence and the live 40A Worker/D1
+deployment unchanged.
+
+## Historical release candidate: 42.0.0
 
 The v42 candidate contains Phase 41F continuity recovery and the Phase 42A–42F
 federated runtime and evidence stack. Require the normal builds, the full 41F

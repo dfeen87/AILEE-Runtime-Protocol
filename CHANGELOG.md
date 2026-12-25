@@ -14,6 +14,40 @@ This change improves alignment between documentation and current implementation 
 
 ---
 
+## v43.0.0 — External Adoption & Interoperability Kit
+
+### Added
+- Frozen normative Wire Specification v1 (`spec/v1/WIRE_SPEC_V1.md`), RFC 8610
+  schema (`spec/v1/schema.cddl`, 62 definitions), complete error matrix
+  (`spec/v1/ERROR_CODES.md`), and epistemic boundaries (`spec/v1/EPISTEMIC_BOUNDARIES.md`).
+- Standalone external interoperability SDK and operator CLI
+  (`sdk/ailee-interop/`, intentionally pinned to `ailee-interop==1.0.0` tracking
+  `spec/v1` independently of repo release `43.0.0`) with zero imports from
+  `live-observer/research/`.
+- Frozen 43-vector conformance fixture suite across 6 layers (`conformance/v1/`),
+  zero-SDK independent fixture & 17-mutation auditor, bidirectional Python/Rust
+  ML-DSA-65 + live mTLS 1.3 Phase 42A/42B interop tests, two-operator public
+  graph simulation (`local_two_operator_conformance_sim`), Phase 42F public-bundle
+  backward-compatibility verification, and `conformance/v1/HARDENING_AUDIT_43.md`.
+- Opt-in External Operator Guide (`docs/operator-guide/`) and isolated CI
+  qualification workflow (`.github/workflows/phase43-external-adoption.yml`).
+
+### Changed
+- Reconciled authoritative repository current-version metadata and regression
+  checks to `43.0.0` while locking `ailee-interop==1.0.0` (`spec/v1`) and
+  preserving all historical release records (`v40.0.0`, `v41.0.0`, `v42.0.0`),
+  archived phase evidence, protocol identifiers, pinned upstream VCP sources,
+  and live 40A Worker/D1 deployment configuration.
+
+### Qualification and scope
+The exact versioned head still requires hosted CI. Conformance qualifies
+bounded single-executor-scoped durable at-most-once execution and offline
+public graph checks (`private_workload_verified = false`,
+`independence_proven = false` always). No merge, git tag, GitHub release, or
+live deployment is included in this candidate.
+
+---
+
 ## v42.0.0 — Federated Runtime and Evidence Hardening
 
 ### Added

@@ -1,0 +1,599 @@
+; AILEE Runtime Protocol — Frozen Wire Specification v1 CDDL (RFC 8610)
+; Normative schema definitions for wire envelopes, receipts, public graph,
+; openings, dependency manifests, and verification verdicts.
+
+hex32 = tstr .regexp "^[0-9a-f]{32}$"
+hex64 = tstr .regexp "^[0-9a-f]{64}$"
+ed25519-pub-hex = tstr .regexp "^[0-9a-f]{64}$"
+mldsa65-pub-hex = tstr .regexp "^[0-9a-f]{3904}$"
+bytes32 = bstr .size 32
+ed25519-sig = bstr .size 64
+mldsa65-sig = bstr .size 3309
+
+protocol-version-wire =
+    "ailee-vcp-wire/42a-v1"
+  / "ailee-vcp-wire/42b-v1"
+  / "ailee-vcp-wire/42d-v1"
+
+profile-id =
+    "ailee-hybrid-ed25519-mldsa65-v1"
+  / "ambient-vcp-v4-hybrid-auth"
+
+outcome-class =
+    "VERIFIED_SUCCESS"
+  / "VERIFIED_EXECUTION_FAILURE"
+  / "TERMINAL_HOLD"
+
+executor-active-state =
+    "ADMITTED_PRE_SPAWN"
+  / "WORKER_ARMED"
+  / "EXECUTING"
+
+; --- Outer Wire Frame (CBOR map inside 4-byte u32be length prefix) ---
+
+wire-frame = {
+  "auth": wire-auth,
+  "msg_type": wire-msg-type,
+  "payload_cbor": bstr .size (1..65536),
+  "profile_id": profile-id,
+  "protocol_version": protocol-version-wire,
+  "wire_schema": "ailee-42a-wire-frame-v1",
+}
+
+wire-msg-type =
+    "NodeHello"
+  / "NodeHelloAck"
+  / "GrantEnvelopePreview"
+  / "EnvelopeAck"
+  / "DispatchGrant"
+  / "StatusQuery"
+  / "DispatchStatus"
+  / "ExecutionReceipt"
+  / "GovernedEpochAdvance"
+  / "EpochAdvanceAck"
+  / "WireReject"
+
+wire-auth =
+    cose-pair-auth
+  / vcp-hybrid-auth
+  / epoch-advance-auth
+  / pre-auth-none
+
+cose-pair-auth = {
+  "kind": "cose_pair_v1",
+  "pair": [bstr, bstr], ; [ed25519_cose_sign1, mldsa65_cose_sign1]
+}
+
+vcp-hybrid-auth = {
+  "bundle": vcp-hybrid-bundle,
+  "kind": "vcp_hybrid_v1",
+}
+
+epoch-advance-auth = {
+  "kind": "epoch_advance_v1",
+  "recovery_pair": [bstr, bstr],
+  "replacement_pop_pair": [bstr, bstr],
+}
+
+pre-auth-none = {
+  "kind": "none",
+}
+
+vcp-hybrid-bundle = {
+  "algorithm": "hybrid_ed25519_ml_dsa65",
+  "ed25519_sig": ed25519-sig,
+  "epoch": uint .ge 1,
+  "expires_at": uint .ge 1,
+  "mldsa65_sig": mldsa65-sig,
+  "nonce": tstr .size (1..128),
+  "signer_key_id": tstr .size (1..64),
+}
+
+; --- Inner Signed Payloads (decode_cbor with allow_tag18 = false) ---
+
+boundary-42a = {
+  "dispatch_executed": false,
+  "execution_authorized": false,
+  "external_authority": false,
+  "settlement": false,
+  "zero_rtt_allowed": false,
+}
+
+node-hello = {
+  "announced_epoch": uint .ge 1,
+  ? "boundary": boundary-42a,
+  ? "capabilities": [+ tstr],
+  "epoch": uint .ge 1,
+  "msg_type": "NodeHello",
+  "nonce": hex32,
+  "profile_id": "ailee-hybrid-ed25519-mldsa65-v1",
+  "protocol_version": protocol-version-wire,
+  "receiver_node_id": tstr,
+  "sender_ed25519_pub_hex": ed25519-pub-hex,
+  "sender_mldsa65_pub_sha256": hex64,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+}
+
+node-hello-ack = {
+  "accepted_protocol_version": protocol-version-wire,
+  ? "accepted_profiles": [+ profile-id],
+  ? "boundary": boundary-42a,
+  "epoch": uint .ge 1,
+  ? "executor_epoch": uint .ge 1,
+  ? "executor_min_epoch": uint .ge 1,
+  "hello_digest": hex64,
+  ? "hello_nonce": hex32,
+  "msg_type": "NodeHelloAck",
+  "nonce": hex32,
+  "profile_id": "ambient-vcp-v4-hybrid-auth",
+  "protocol_version": protocol-version-wire,
+  ? "quarantined": bool,
+  "receiver_node_id": tstr,
+  "sender_ed25519_pub_hex": ed25519-pub-hex,
+  "sender_mldsa65_pub_sha256": hex64,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+}
+
+idempotency-tuple-preview = {
+  "canonical_request_digest": hex64,
+  "epoch": uint .ge 1,
+  "executor": tstr,
+  "issuer": tstr,
+  "nonce": hex32,
+}
+
+grant-envelope-preview = {
+  "boundary": boundary-42a,
+  "epoch": uint .ge 1,
+  "hello_digest": hex64,
+  "idempotency_key": idempotency-tuple-preview,
+  "msg_type": "GrantEnvelopePreview",
+  "nonce": hex32,
+  "preview_request_cbor": bstr,
+  "profile_id": "ailee-hybrid-ed25519-mldsa65-v1",
+  "protocol_version": "ailee-vcp-wire/42a-v1",
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+}
+
+envelope-ack = {
+  "boundary": boundary-42a,
+  "cose_pair_digest": hex64,
+  "epoch": uint .ge 1,
+  "idempotency_key": idempotency-tuple-preview,
+  "msg_type": "EnvelopeAck",
+  "nonce": hex32,
+  "preview_digest": hex64,
+  "profile_id": "ambient-vcp-v4-hybrid-auth",
+  "protocol_version": "ailee-vcp-wire/42a-v1",
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+  "status": "WIRE_CONTRACT_VALIDATED_NO_EXECUTION",
+}
+
+canonical-request = {
+  "execution_timeout_ms": uint .ge 1 .le 30000,
+  "fuel_limit": uint .ge 1 .le 1000000000,
+  "input_digest": hex64,
+  "max_output_bytes": uint .ge 1 .le 4096,
+  "memory_limit_bytes": uint .ge 4096 .le 16777216,
+  "profile_id": "ailee-hybrid-ed25519-mldsa65-v1",
+  "protocol_version": "ailee-vcp-wire/42b-v1" / "ailee-vcp-wire/42d-v1",
+  "wasm_module_sha256": hex64,
+}
+
+dispatch-grant = {
+  ? "advisory_utc_ns": uint,
+  "canonical_request_bytes": bstr,
+  "canonical_request_digest": hex64,
+  "epoch": uint .ge 1,
+  "idempotency_key": hex64,
+  "input_bytes": bstr .size (0..8),
+  "msg_type": "DispatchGrant",
+  "nonce": tstr .size (1..128),
+  "profile_id": "ailee-hybrid-ed25519-mldsa65-v1",
+  "protocol_version": "ailee-vcp-wire/42b-v1" / "ailee-vcp-wire/42d-v1",
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+  ? "sequence_no": uint .ge 1,
+  "slot_key": hex64,
+}
+
+status-query = {
+  "ailee_grant_pair_digest": hex64,
+  "epoch": uint .ge 1,
+  "grant_epoch": uint .ge 1,
+  "grant_nonce": tstr .size (1..128),
+  "idempotency_key": hex64,
+  "msg_type": "StatusQuery",
+  "nonce": tstr .size (1..128),
+  "profile_id": "ailee-hybrid-ed25519-mldsa65-v1",
+  "protocol_version": "ailee-vcp-wire/42b-v1" / "ailee-vcp-wire/42d-v1",
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+  "slot_key": hex64,
+}
+
+dispatch-status = {
+  "ailee_grant_pair_digest": hex64,
+  "epoch": uint .ge 1,
+  "executor_state": executor-active-state,
+  "grant_nonce": tstr .size (1..128),
+  "idempotency_key": hex64,
+  "msg_type": "DispatchStatus",
+  "nonce": tstr .size (1..128),
+  "profile_id": "ambient-vcp-v4-hybrid-auth",
+  "protocol_version": "ailee-vcp-wire/42b-v1" / "ailee-vcp-wire/42d-v1",
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+  "slot_key": hex64,
+  "spawn_count": uint .le 1,
+  "state": "IN_PROGRESS",
+}
+
+execution-receipt = {
+  ? "advisory_utc_ns": uint,
+  "ailee_grant_pair_digest": hex64,
+  "canonical_request_digest": hex64,
+  "epoch": uint .ge 1,
+  ? "exec_deadline_mono_ms": uint,
+  ? "exec_elapsed_mono_ms": uint,
+  ? "execution_time_ms": uint,
+  "gas_used": uint / null,
+  "idempotency_key": hex64,
+  "msg_type": "ExecutionReceipt",
+  "nonce": tstr .size (1..128),
+  "outcome": outcome-class,
+  ? "output_digest": hex64,
+  "output_hex": tstr / null,
+  "profile_id": "ambient-vcp-v4-hybrid-auth",
+  ? "promotion_allowed": bool,
+  "protocol_version": "ailee-vcp-wire/42b-v1" / "ailee-vcp-wire/42d-v1",
+  "reason": tstr,
+  "receiver_node_id": tstr,
+  "sender_ed25519_pub_hex": ed25519-pub-hex,
+  ? "sender_mldsa65_pub_hex": mldsa65-pub-hex,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+  ? "sequence_no": uint .ge 1,
+  "slot_key": hex64,
+  ? "spawn_count": uint .le 1,
+}
+
+governed-epoch-advance = {
+  "expected_count": uint,
+  "msg_type": "GovernedEpochAdvance",
+  "new_epoch": uint .ge 2,
+  "new_tls_spki_sha256": hex64,
+  "old_epoch": uint .ge 1,
+  "profile_id": "ailee-hybrid-ed25519-mldsa65-v1",
+  "protocol_version": "ailee-vcp-wire/42d-v1",
+  "quarantine_head_digest": hex64,
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+}
+
+epoch-advance-ack = {
+  "advisory_utc_ns": uint,
+  "min_accepted_epoch": uint .ge 2,
+  "msg_type": "EpochAdvanceAck",
+  "profile_id": "ambient-vcp-v4-hybrid-auth",
+  "protocol_version": "ailee-vcp-wire/42d-v1",
+  "receiver_node_id": tstr,
+  "sender_ed25519_pub_hex": ed25519-pub-hex,
+  "sender_mldsa65_pub_hex": mldsa65-pub-hex,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+}
+
+wire-reject-pre-auth = {
+  "authority_granted": false,
+  "detail": tstr,
+  "error_code": tstr,
+  "msg_type": "WireReject",
+  "pre_auth": true,
+  "protocol_version": protocol-version-wire,
+  "wire_schema": "ailee-42a-wire-frame-v1",
+}
+
+; Normative minimal key set for IDEMPOTENCY_CONFLICT (exact 14 keys, zero receipt leakage)
+idempotency-conflict-reject = {
+  "authority_granted": false,
+  "detail": tstr,
+  "epoch": uint .ge 1,
+  "error_code": "IDEMPOTENCY_CONFLICT",
+  "idempotency_key": hex64,
+  "msg_type": "WireReject",
+  "nonce": tstr .size (1..128),
+  "pre_auth": false,
+  "profile_id": "ambient-vcp-v4-hybrid-auth",
+  "protocol_version": protocol-version-wire,
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+  "slot_key": hex64,
+}
+
+wire-reject-signed = {
+  "authority_granted": false,
+  "detail": tstr,
+  "epoch": uint .ge 1,
+  "error_code": tstr,
+  "idempotency_key": tstr,
+  "msg_type": "WireReject",
+  "nonce": tstr .size (1..128),
+  "pre_auth": bool,
+  "profile_id": profile-id,
+  "protocol_version": protocol-version-wire,
+  "receiver_node_id": tstr,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+  "slot_key": tstr,
+}
+
+wire-reject-42d = {
+  "advisory_utc_ns": uint,
+  "code": tstr,
+  "detail": tstr,
+  "epoch": uint .ge 1,
+  "msg_type": "WireReject",
+  "nonce": tstr .size (1..128),
+  "profile_id": "ambient-vcp-v4-hybrid-auth",
+  "protocol_version": "ailee-vcp-wire/42d-v1",
+  "receiver_node_id": tstr,
+  "sender_ed25519_pub_hex": ed25519-pub-hex,
+  "sender_mldsa65_pub_hex": mldsa65-pub-hex,
+  "sender_node_id": tstr,
+  "sender_tls_spki_sha256": hex64,
+}
+
+wire-reject = wire-reject-pre-auth / idempotency-conflict-reject / wire-reject-signed / wire-reject-42d
+
+; --- COSE_Sign1 & RFC 9942 Receipt Wrappers ---
+
+bare-cose-sign1 = #6.18([
+  ph: bstr,
+  uh: {},
+  payload: bstr,
+  sig: ed25519-sig / mldsa65-sig,
+])
+
+rfc9942-vdp = {
+  -1: [bstr], ; CBOR-encoded [tree_size, leaf_index, [+ bytes32]]
+}
+
+rfc9942-inclusion-receipt = #6.18([
+  ph: bstr,
+  uh: {396: rfc9942-vdp},
+  payload: null,
+  sig: ed25519-sig / mldsa65-sig,
+])
+
+header-394-transparent-copy = #6.18([
+  ph: bstr,
+  uh: {394: [+ bstr]}, ; verbatim bare ph/payload/sig preserved
+  payload: bstr,
+  sig: ed25519-sig / mldsa65-sig,
+])
+
+; --- Public Evidence Graph, Openings, Dependency Manifests & Verdicts ---
+
+opt-in-decision = {
+  "coarse_window_seconds": uint .ge 1,
+  "epoch": uint .ge 1,
+  "idempotency_key": hex64,
+  "public_graph_scope": "ailee-42e-public-graph-v1" / "PRIVATE_UNPUBLISHED",
+  "publish_opt_in": bool,
+  "schema": "ailee-42e-opt-in-decision-v1",
+}
+
+public-commitments = {
+  "commit_grant_ref": hex64,
+  "commit_io_pair": hex64,
+  "commit_private_continuity_ref": hex64,
+  "commit_workload_spec": hex64,
+}
+
+public-vertex = {
+  "coarse_window_id": uint,
+  "coarse_window_seconds": uint .ge 1,
+  "commitments": public-commitments,
+  "declared_manifest_digests": [* hex64],
+  "epoch": uint .ge 1,
+  "outcome_class": outcome-class,
+  "public_event_id": hex64,
+  "schema": "ailee-42e-public-vertex-v1",
+}
+
+outcome-counts = {
+  "TERMINAL_HOLD": uint,
+  "VERIFIED_EXECUTION_FAILURE": uint,
+  "VERIFIED_SUCCESS": uint,
+}
+
+public-window-batch = {
+  "anchored_ts_root": hex64,
+  "anchored_ts_tree_size": uint,
+  "coarse_window_id": uint,
+  "coarse_window_seconds": uint .ge 1,
+  "declared_manifest_digests": [* hex64],
+  "epoch": uint .ge 1,
+  "outcome_counts": outcome-counts,
+  "prev_window_batch_digest": hex64,
+  "round_id": tstr,
+  "schema": "ailee-42e-window-batch-v1",
+  "vertex_ids": [* hex64], ; strictly sorted lexicographically by raw 32B ID
+  "window_batch_root": hex64,
+  "witness_admission_verdict": tstr,
+}
+
+graph-edge = {
+  "edge_type": tstr,
+  "from": hex64,
+  ? "to": hex64,
+  ? "round_id": tstr,
+  ? "verdict": tstr,
+}
+
+graph-edges = {
+  "batch_digest": hex64,
+  "edges": [* graph-edge],
+  "schema": "ailee-42e-graph-edges-v1",
+}
+
+public-evidence-bundle = {
+  "coarse_window_seconds": uint .ge 1,
+  "dependency_analyses": [* any],
+  "public_receipts_sidecar": { "entries": { * hex64 => any } },
+  "public_ts_entries_hex": [* tstr],
+  "public_witness_rounds": [* any],
+  "reported_public_verdict": public-verification-verdict,
+  "schema": "ailee-42e-public-graph-v1",
+  "vertices": [* any],
+  "window_batches": [* any],
+}
+
+public-context = {
+  "executor_pub": {
+    "ed_raw_hex": ed25519-pub-hex,
+    "pq_raw_hex": mldsa65-pub-hex,
+    ? "signer_key_id": tstr,
+  },
+  "graph_publisher": { "ed_raw_hex": ed25519-pub-hex, "pq_raw_hex": mldsa65-pub-hex },
+  "issuer_pub": { "ed_raw_hex": ed25519-pub-hex, "pq_raw_hex": mldsa65-pub-hex },
+  "public_trust_bundle": any,
+  "schema": "ailee-42e-public-context-v1",
+}
+
+committed-field-opening = {
+  "commitment": hex64,
+  "salt_hex": hex64,
+  "value": any,
+}
+
+selective-opening = {
+  "all_commitments": public-commitments,
+  "public_event_id": hex64,
+  "revealed_fields": { + ("grant_ref" / "workload_spec" / "io_pair" / "continuity_ref") => committed-field-opening },
+  "schema": "ailee-42e-selective-opening-v1",
+  "unrevealed_fields": [* ("grant_ref" / "workload_spec" / "io_pair" / "continuity_ref")],
+  "vertex_salt_hex": hex64,
+}
+
+authorized-opening = {
+  "fields": {
+    "continuity_ref": committed-field-opening,
+    "grant_ref": committed-field-opening,
+    "io_pair": committed-field-opening,
+    "workload_spec": committed-field-opening,
+  },
+  "opt_in_decision": {
+    "pair_hex": [tstr, tstr],
+    "payload_cbor_hex": tstr,
+    "payload_obj": opt-in-decision,
+  },
+  "outcome_class": outcome-class,
+  "private_record": { + tstr => any },
+  "public_event_id": hex64,
+  "schema": "ailee-42e-authorized-opening-v1",
+  "vertex_salt_hex": hex64,
+}
+
+dependency-manifest = {
+  "coarse_window_id": uint,
+  "declared_asn": uint,
+  "declared_operator_id": tstr,
+  "declared_pki_ca": tstr,
+  "declared_provider": tstr,
+  "declared_region": tstr,
+  "declared_runtime_lineage": tstr,
+  "declared_trust_root": tstr,
+  "ed25519_pub_hex": ed25519-pub-hex,
+  "epoch": uint .ge 1,
+  "mldsa65_pub_hex": mldsa65-pub-hex,
+  "role_id": tstr,
+  "role_kind": "issuer" / "executor" / "receipt_service" / "witness" / "publisher",
+  "schema": "ailee-42e-dependency-manifest-v1",
+}
+
+dependency-report = {
+  "epistemic_notice": tstr,
+  "independence_proven": false, ; NORMATIVE: MUST ALWAYS BE FALSE
+  "overlap_status": "OVERLAP_WARNINGS_PRESENT" / "NO_DECLARED_OR_OBSERVED_OVERLAP_DETECTED",
+  "schema": "ailee-42e-dependency-report-v1",
+  "total_expected_roles": uint,
+  "verified_manifest_count": uint,
+  "warning_codes": [* tstr],
+  "warnings": [* { + tstr => any }],
+}
+
+public-verification-verdict = {
+  "independence_proven": false,      ; NORMATIVE: MUST ALWAYS BE FALSE
+  "private_workload_verified": false,; NORMATIVE: MUST BE FALSE IN PUBLIC-ONLY MODE
+  "public_relationships_valid": bool,
+}
+
+opening-verification-verdict = {
+  "independence_proven": false,      ; NORMATIVE: MUST ALWAYS BE FALSE
+  "opening_kind": "selective" / "full",
+  "private_workload_verified": bool, ; false for selective, true only for verified full opening
+  "public_event_id": hex64,
+  "public_relationships_valid": bool,
+}
+
+vcp-hybrid-bundle-json = {
+  "algorithm": "hybrid_ed25519_ml_dsa65",
+  "ed25519_sig_hex": tstr .regexp "^[0-9a-f]{128}$",
+  "epoch": uint .ge 1,
+  "expires_at": uint .ge 1,
+  "mldsa65_sig_hex": tstr .regexp "^[0-9a-f]{6618}$",
+  "nonce": tstr .size (1..128),
+  "signer_key_id": tstr .size (1..64),
+}
+
+dependency-manifest-envelope = {
+  "manifest_digest": hex64,
+  ? "pair_hex": [tstr, tstr],
+  "payload_cbor_hex": tstr,
+  "payload_obj": dependency-manifest,
+  "role_id": tstr,
+  "sig_format": "ailee_cose" / "vcp_hybrid_bundle",
+  ? "vcp_bundle": vcp-hybrid-bundle-json,
+}
+
+dependency-analysis-case = {
+  "epoch": uint .ge 1,
+  ? "expected_roles": { * tstr => any },
+  "manifests": [* dependency-manifest-envelope],
+  ? "name": tstr,
+  ? "observed_endpoint_prefixes": { * tstr => tstr },
+  ? "observed_rounds": [* any],
+  "report": dependency-report,
+}
+
+multi-operator-public-bundle = {
+  "combined_dependency_analyses": [* dependency-analysis-case],
+  "cross_operator_links": [+ {
+    "epoch": uint .ge 1,
+    "from_vertex_id": hex64,
+    "pair_hex": [tstr, tstr],
+    "payload_cbor_hex": tstr,
+    "source_operator": tstr,
+    "target_operator": tstr,
+    "to_vertex_id": hex64,
+  }],
+  "independence_proven": false, ; NORMATIVE: MUST ALWAYS BE FALSE
+  "operators": { + tstr => { "bundle_subdir": tstr } },
+  "private_workload_verified": false, ; NORMATIVE: MUST ALWAYS BE FALSE
+  "schema": "ailee-43-multi-operator-public-bundle-v1",
+  ? "topology_mode": "local_two_operator_conformance_sim",
+}
+
+verification-verdict = public-verification-verdict / opening-verification-verdict

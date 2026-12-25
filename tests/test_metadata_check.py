@@ -1,4 +1,5 @@
-"""Regression for the actual metadata checker, with isolated source fixtures."""
+"""Regression for the actual metadata checker, historical pins, SDK v1 pin, and Phase 43 spec parity."""
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,7 +28,7 @@ class MetadataCheckTests(unittest.TestCase):
                 for name in FILES:
                     path = root / name
                     text = path.read_text(encoding="utf-8")
-                    path.write_text(text.replace("42.0.0", consistent_version), encoding="utf-8")
+                    path.write_text(text.replace("43.0.0", consistent_version), encoding="utf-8")
             if replacement is not None:
                 (root / RUNTIME).write_text(replacement, encoding="utf-8")
             if other is not None:
@@ -42,10 +43,10 @@ class MetadataCheckTests(unittest.TestCase):
     def test_real_repository_with_duplicate_matching_versions(self):
         result = self.check_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("All version numbers match: 42.0.0", result.stdout)
+        self.assertIn("All version numbers match: 43.0.0", result.stdout)
 
     def test_consistent_but_historical_version_rejected(self):
-        result = self.check_script(consistent_version="41.0.0")
+        result = self.check_script(consistent_version="42.0.0")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Version mismatch detected", result.stdout)
 
@@ -60,8 +61,10 @@ class MetadataCheckTests(unittest.TestCase):
         phase42a = (ROOT / "live-observer/research/phase42a/transport.py").read_text(encoding="utf-8")
 
         for text in (changelog, readme):
+            self.assertIn("v42.0.0", text)
             self.assertIn("v41.0.0", text)
             self.assertIn("v40.0.0", text)
+        self.assertIn("Historical release candidate: 42.0.0", release)
         self.assertIn("Historical release candidate: 41.0.0", release)
         self.assertIn("Historical release candidate: 40.0.0", release)
         self.assertIn("a48d1cbc8f2295895fc4fec31a829018cee80ea3", phase41a)
@@ -71,8 +74,41 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertIn("vcp-exec-receipt-v1", phase41d)
         self.assertIn("ambient-vcp-v4-hybrid-auth", phase42a)
 
+    def test_sdk_pinned_at_v1_independent_of_repo_release(self):
+        sdk_pyproject = (ROOT / "sdk/ailee-interop/pyproject.toml").read_text(encoding="utf-8")
+        sdk_init = (ROOT / "sdk/ailee-interop/ailee_interop/__init__.py").read_text(encoding="utf-8")
+        wire_spec = (ROOT / "spec/v1/WIRE_SPEC_V1.md").read_text(encoding="utf-8")
+        self.assertRegex(sdk_pyproject, r'(?m)^version = "1\.0\.0"$')
+        self.assertIn('__version__ = "1.0.0"', sdk_init)
+        self.assertIn("anchored to `v42.0.0`", wire_spec)
+
+    def test_phase43_spec_cddl_and_error_code_parity(self):
+        err_doc = (ROOT / "spec/v1/ERROR_CODES.md").read_text(encoding="utf-8")
+        codes = set()
+        for py in list((ROOT / "sdk/ailee-interop/ailee_interop").glob("*.py")) + [ROOT / "conformance/v1/independent_fixture_audit.py"]:
+            codes.update(re.findall(r"\b(?:ERR_[A-Z0-9_]+|HOLD_[A-Z0-9_]+|IDEMPOTENCY_CONFLICT|INCOMPLETE_HISTORY_HOLD)\b", py.read_text(encoding="utf-8")))
+        missing = sorted(c for c in codes if c not in err_doc)
+        self.assertEqual(missing, [], f"Error codes missing from spec/v1/ERROR_CODES.md: {missing}")
+
+        cddl = (ROOT / "spec/v1/schema.cddl").read_text(encoding="utf-8")
+        defs = re.findall(r"^([a-zA-Z0-9_-]+)\s*=", cddl, flags=re.M)
+        self.assertGreaterEqual(len(defs), 57)
+        self.assertEqual(len(defs), len(set(defs)), "Duplicate CDDL definitions in schema.cddl")
+        for pat in re.findall(r'\.regexp\s+"((?:[^"\\]|\\.)*)"', cddl):
+            re.compile(pat)
+        stripped = re.sub(r";[^\n]*", "", cddl)
+        stripped = re.sub(r'"(?:[^"\\]|\\.)*"', '""', stripped)
+        stack = []
+        pairs = {"{": "}", "[": "]", "(": ")"}
+        for ch in stripped:
+            if ch in pairs:
+                stack.append(pairs[ch])
+            elif ch in pairs.values():
+                self.assertTrue(stack and stack.pop() == ch, f"Unbalanced CDDL delimiter {ch}")
+        self.assertEqual(stack, [], f"Unclosed CDDL delimiter: {stack}")
+
     def test_conflicting_runtime_versions_rejected(self):
-        result = self.check_script('state.version = "38.0.0";\nstate.version = "42.0.0";\n')
+        result = self.check_script('state.version = "38.0.0";\nstate.version = "43.0.0";\n')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CONFLICTING", result.stdout)
 
@@ -87,18 +123,18 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertIn("NOT_FOUND_OR_INVALID", result.stdout)
 
     def test_lockfile_root_package_drift_rejected(self):
-        result = self.check_script(other=("package-lock.json", '"version": "42.0.0"', '"version": "38.0.0"'))
+        result = self.check_script(other=("package-lock.json", '"version": "43.0.0"', '"version": "38.0.0"'))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CONFLICTING", result.stdout)
 
     def test_cmake_fallback_drift_rejected(self):
-        result = self.check_script(other=("CMakeLists.txt", 'set(AILEE_PROTOCOL_VERSION "42.0.0")', 'set(AILEE_PROTOCOL_VERSION "38.0.0")'))
+        result = self.check_script(other=("CMakeLists.txt", 'set(AILEE_PROTOCOL_VERSION "43.0.0")', 'set(AILEE_PROTOCOL_VERSION "38.0.0")'))
         self.assertNotEqual(result.returncode, 0)
 
     def test_runtime_header_drift_rejected(self):
-        result = self.check_script(other=("include/ailee/protocol/RuntimeProtocol.hpp", 'version{"42.0.0"}', 'version{"38.0.0"}'))
+        result = self.check_script(other=("include/ailee/protocol/RuntimeProtocol.hpp", 'version{"43.0.0"}', 'version{"38.0.0"}'))
         self.assertNotEqual(result.returncode, 0)
 
     def test_legacy_status_drift_rejected(self):
-        result = self.check_script(other=("api/routers/v37.py", '"version": "42.0.0"', '"version": "38.0.0"'))
+        result = self.check_script(other=("api/routers/v37.py", '"version": "43.0.0"', '"version": "38.0.0"'))
         self.assertNotEqual(result.returncode, 0)
