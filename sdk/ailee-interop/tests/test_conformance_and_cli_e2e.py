@@ -314,6 +314,8 @@ def test_cli_verify_wire_and_verify_opening_and_public_bundle(tmp_path: Path) ->
     assert vpb_out["public_relationships_valid"] is True
     assert vpb_out["private_workload_verified"] is False
     assert vpb_out["independence_proven"] is False
+    assert vpb_out["canary_scan_performed"] is False
+    assert vpb_out["canary_leaks"] is None
 
     vo = subprocess.run(
         [
@@ -331,6 +333,28 @@ def test_cli_verify_wire_and_verify_opening_and_public_bundle(tmp_path: Path) ->
     assert vo_out["opening_kind"] == "full"
     assert vo_out["private_workload_verified"] is True
     assert vo_out["independence_proven"] is False
+
+    # Scan original serialized bytes so duplicate JSON keys cannot hide a leaked canary.
+    canary = "RAW_PUBLIC_JSON_CANARY_43_TEST"
+    canaries_p = tmp_path / "canaries.txt"
+    canaries_p.write_text(canary + "\n", encoding="utf-8")
+    original_graph = pg_p.read_bytes()
+    graph_json = original_graph.rstrip()
+    assert graph_json.endswith(b"}")
+    pg_p.write_bytes(
+        graph_json[:-1]
+        + b',"shadowed_canary":"'
+        + canary.encode("utf-8")
+        + b'","shadowed_canary":"redacted"}\n'
+    )
+    leaked = subprocess.run(
+        [sys.executable, "-m", "ailee_interop.cli", "verify-public-bundle", "--bundle-dir", str(bdir), "--canaries-file", str(canaries_p)],
+        capture_output=True,
+        text=True,
+    )
+    assert leaked.returncode != 0
+    assert "ERR_PUBLIC_LEAKAGE_DETECTED" in leaked.stderr
+    pg_p.write_bytes(original_graph)
 
 
 def test_cli_conformance_all_43_vectors(tmp_path: Path) -> None:

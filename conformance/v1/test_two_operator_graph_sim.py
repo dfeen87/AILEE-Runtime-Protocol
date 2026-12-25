@@ -576,7 +576,31 @@ def run_two_operator_simulation() -> dict:
         assert pub_verdict["cross_operator_links_verified"] == 1
         assert pub_verdict["private_workload_verified"] is False
         assert pub_verdict["independence_proven"] is False
+        assert pub_verdict["canary_scan_performed"] is True
         assert pub_verdict["canary_leaks"] == 0
+
+        # An adjacent private audit file must not be opened or included in the public canary scan.
+        private_decoy = clean_pub / "private_audit_bundle"
+        private_decoy.mkdir()
+        (private_decoy / "private.json").write_text(all_canaries[0], encoding="utf-8")
+        isolated_pub = subprocess.run(
+            [sys.executable, "-m", "ailee_interop.cli", "verify-public-bundle", "--bundle-dir", str(clean_pub), "--canaries-file", str(canaries_file)],
+            cwd=str(clean_pub),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        isolated_verdict = json.loads(isolated_pub.stdout)
+        assert isolated_verdict["public_relationships_valid"] is True
+        assert isolated_verdict["canary_scan_performed"] is True
+        assert isolated_verdict["canary_leaks"] == 0
+
+        traversal_bundle = copy.deepcopy(multi_bundle)
+        traversal_bundle["operators"]["operator-alpha"]["bundle_subdir"] = "../ops/alpha"
+        (clean_pub / "multi_operator_bundle.json").write_bytes(raw_json(traversal_bundle))
+        with pytest.raises(ValueError, match="ERR_PUBLIC_BUNDLE_PATH"):
+            verify_public_bundle(clean_pub, forbidden_canaries=all_canaries)
+        (clean_pub / "multi_operator_bundle.json").write_bytes(raw_json(multi_bundle))
 
         cli_sh = subprocess.run(
             [sys.executable, "-m", "ailee_interop.cli", "analyze-manifests", "--input", str(manifests_shared_in)],
@@ -659,8 +683,19 @@ def test_backward_compat_phase42f_public_bundle_cli(tmp_path: Path) -> None:
         shutil.copyfile(manifest_src, clean_dir / "PILOT_MANIFEST.json")
     assert not (clean_dir / "private_audit_bundle").exists()
 
+    canaries_file = tmp_path / "phase42f-canaries.txt"
+    canaries_file.write_text("PHASE42F_PUBLIC_ONLY_SCAN_SENTINEL_43\n", encoding="utf-8")
     proc = subprocess.run(
-        [sys.executable, "-m", "ailee_interop.cli", "verify-public-bundle", "--bundle-dir", str(clean_dir)],
+        [
+            sys.executable,
+            "-m",
+            "ailee_interop.cli",
+            "verify-public-bundle",
+            "--bundle-dir",
+            str(clean_dir),
+            "--canaries-file",
+            str(canaries_file),
+        ],
         cwd=str(clean_dir),
         capture_output=True,
         text=True,
@@ -670,4 +705,5 @@ def test_backward_compat_phase42f_public_bundle_cli(tmp_path: Path) -> None:
     assert out["public_relationships_valid"] is True
     assert out["private_workload_verified"] is False
     assert out["independence_proven"] is False
+    assert out["canary_scan_performed"] is True
     assert out["canary_leaks"] == 0

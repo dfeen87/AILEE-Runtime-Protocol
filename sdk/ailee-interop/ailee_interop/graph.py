@@ -73,6 +73,33 @@ def _need(cond: bool, msg: str) -> None:
         raise ValueError(msg)
 
 
+def _canary_scan(raw_files: list[bytes], forbidden_canaries: list[str] | None) -> dict[str, Any]:
+    canaries = [tok for tok in (forbidden_canaries or []) if tok]
+    if not canaries:
+        return {"canary_scan_performed": False, "canary_leaks": None}
+    serialized_lower = b"\n".join(raw_files).decode("utf-8", errors="strict").lower()
+    for tok in canaries:
+        _need(tok.lower() not in serialized_lower, f"ERR_PUBLIC_LEAKAGE_DETECTED: {tok[:24]}")
+    return {"canary_scan_performed": True, "canary_leaks": 0}
+
+
+def _safe_bundle_path(root: Path, relative: str | Path, *, directory: bool = False) -> Path:
+    """Resolve an explicitly named public bundle path without following symlink escapes."""
+    rel = Path(relative)
+    _need(bool(rel.parts) and not rel.is_absolute() and ".." not in rel.parts, "ERR_PUBLIC_BUNDLE_PATH: path must stay within bundle")
+    current = root
+    for part in rel.parts:
+        current = current / part
+        _need(not current.is_symlink(), "ERR_PUBLIC_BUNDLE_PATH: symlinks are not allowed")
+    resolved = current.resolve(strict=True)
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("ERR_PUBLIC_BUNDLE_PATH: path escapes bundle") from exc
+    _need(resolved.is_dir() if directory else resolved.is_file(), "ERR_PUBLIC_BUNDLE_PATH: unexpected path type")
+    return resolved
+
+
 def coarse_window_id(advisory_utc_s: int, coarse_window_seconds: int = DEFAULT_COARSE_WINDOW_SECONDS) -> int:
     """Bucket advisory UTC seconds into coarse window index."""
     if coarse_window_seconds <= 0:
@@ -638,10 +665,7 @@ def verify_public_graph_data(
         _need(rv.get("private_workload_verified") is False, "ERR_EPISTEMIC_VIOLATION: private_workload_verified must be false")
         _need(rv.get("independence_proven") is False, "ERR_EPISTEMIC_VIOLATION: independence_proven must be false")
 
-    if forbidden_canaries:
-        serialized_lower = (raw_json(public_bundle) + raw_json(public_ctx)).decode("utf-8").lower()
-        for tok in forbidden_canaries:
-            _need(tok.lower() not in serialized_lower, f"ERR_PUBLIC_LEAKAGE_DETECTED: {tok[:24]}")
+    canary_result = _canary_scan([raw_json(public_bundle), raw_json(public_ctx)], forbidden_canaries)
 
     vertices = public_bundle["vertices"]
     vertex_by_id: dict[str, dict[str, Any]] = {}
@@ -832,7 +856,7 @@ def verify_public_graph_data(
         "window_batch_count": len(batches),
         "public_ts_leaf_count": len(ts_entries),
         "dependency_reports_verified": dep_reports_checked,
-        "canary_leaks": 0,
+        **canary_result,
     }
 
 
@@ -843,21 +867,27 @@ def verify_public_bundle(
 ) -> dict[str, Any]:
     """Verify either a single-operator/42F public bundle or a multi-operator merged public graph offline."""
     root = Path(bundle_dir).resolve()
-    multi_path = root / "multi_operator_bundle.json"
-    if multi_path.exists():
+    multi_candidate = root / "multi_operator_bundle.json"
+    if multi_candidate.exists():
+        multi_path = _safe_bundle_path(root, "multi_operator_bundle.json")
         return _verify_multi_operator_bundle(root, multi_path, forbidden_canaries=forbidden_canaries)
 
-    manifest_path = root / "PILOT_MANIFEST.json"
-    graph_path = root / "public_evidence_bundle" / "public_graph.json"
-    ctx_path = root / "public_evidence_bundle" / "public_context.json"
-    if not graph_path.exists():
-        graph_path = root / "public_graph.json"
-        ctx_path = root / "public_context.json"
+    manifest_candidate = root / "PILOT_MANIFEST.json"
+    manifest_path = _safe_bundle_path(root, "PILOT_MANIFEST.json") if manifest_candidate.exists() else None
+    nested_graph = root / "public_evidence_bundle" / "public_graph.json"
+    if nested_graph.exists():
+        graph_path = _safe_bundle_path(root, "public_evidence_bundle/public_graph.json")
+        ctx_path = _safe_bundle_path(root, "public_evidence_bundle/public_context.json")
+    else:
+        graph_path = _safe_bundle_path(root, "public_graph.json")
+        ctx_path = _safe_bundle_path(root, "public_context.json")
 
     graph_bytes = graph_path.read_bytes()
     ctx_bytes = ctx_path.read_bytes()
-    if manifest_path.exists():
-        manifest = json.loads(manifest_path.read_bytes())
+    manifest_bytes: bytes | None = None
+    if manifest_path is not None:
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = json.loads(manifest_bytes)
         expected = manifest.get("file_sha256", {})
         if "public_evidence_bundle/public_graph.json" in expected:
             _need(sha256_hex(graph_bytes) == expected["public_evidence_bundle/public_graph.json"], "public_graph sha256 mismatch")
@@ -866,7 +896,9 @@ def verify_public_bundle(
 
     public_graph = json.loads(graph_bytes)
     public_ctx = json.loads(ctx_bytes)
-    return verify_public_graph_data(public_graph, public_ctx, forbidden_canaries=forbidden_canaries)
+    result = verify_public_graph_data(public_graph, public_ctx)
+    result.update(_canary_scan([x for x in (manifest_bytes, graph_bytes, ctx_bytes) if x is not None], forbidden_canaries))
+    return result
 
 
 def _verify_multi_operator_bundle(
@@ -875,15 +907,14 @@ def _verify_multi_operator_bundle(
     *,
     forbidden_canaries: list[str] | None = None,
 ) -> dict[str, Any]:
-    multi = json.loads(multi_path.read_bytes())
+    multi_bytes = multi_path.read_bytes()
+    canary_result = _canary_scan([multi_bytes], forbidden_canaries)
+    multi = json.loads(multi_bytes)
     _need(multi.get("schema") == "ailee-43-multi-operator-public-bundle-v1", "ERR_SCHEMA: multi-operator schema")
     _need(multi.get("private_workload_verified") is False, "ERR_EPISTEMIC_VIOLATION: private_workload_verified must be false")
     _need(multi.get("independence_proven") is False, "ERR_EPISTEMIC_VIOLATION: independence_proven must be false")
 
     all_canaries = list(forbidden_canaries or [])
-    raw_dir_bytes = b"".join(p.read_bytes() for p in sorted(root.rglob("*.json")) if p.is_file()).decode("utf-8").lower()
-    for tok in all_canaries:
-        _need(tok.lower() not in raw_dir_bytes, f"ERR_PUBLIC_LEAKAGE_DETECTED: {tok[:24]}")
 
     operators = multi["operators"]
     _need(len(operators) >= 2, "multi-operator bundle requires >= 2 operators")
@@ -900,11 +931,16 @@ def _verify_multi_operator_bundle(
     combined_prefixes: dict[str, str] = {}
 
     for op_id, op_entry in sorted(operators.items()):
-        sub_dir = root / op_entry["bundle_subdir"]
+        _need(type(op_entry) is dict and type(op_entry.get("bundle_subdir")) is str, "ERR_PUBLIC_BUNDLE_PATH: invalid operator bundle path")
+        sub_rel = Path(op_entry["bundle_subdir"])
+        _need(not sub_rel.is_absolute() and ".." not in sub_rel.parts, "ERR_PUBLIC_BUNDLE_PATH: path must stay within bundle")
+        sub_dir = _safe_bundle_path(root, sub_rel, directory=True)
+        _safe_bundle_path(sub_dir, "public_graph.json")
+        _safe_bundle_path(sub_dir, "public_context.json")
         res = verify_public_bundle(sub_dir, forbidden_canaries=all_canaries)
         _need(res["public_relationships_valid"] is True, f"operator {op_id} public graph failed")
-        pg = json.loads((sub_dir / "public_graph.json").read_bytes())
-        pc = json.loads((sub_dir / "public_context.json").read_bytes())
+        pg = json.loads(_safe_bundle_path(sub_dir, "public_graph.json").read_bytes())
+        pc = json.loads(_safe_bundle_path(sub_dir, "public_context.json").read_bytes())
 
         pub_ed = decode_hex(pc["graph_publisher"]["ed_raw_hex"], expected_bytes=ED25519_PUB_BYTES)
         pub_pq = decode_hex(pc["graph_publisher"]["pq_raw_hex"], expected_bytes=MLDSA65_PUB_BYTES)
@@ -994,7 +1030,7 @@ def _verify_multi_operator_bundle(
         "public_vertex_count": total_vertices,
         "window_batch_count": total_batches,
         "public_ts_leaf_count": total_ts_leaves,
-        "canary_leaks": 0,
+        **canary_result,
     }
 
 
