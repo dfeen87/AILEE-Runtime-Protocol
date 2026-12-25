@@ -1,0 +1,30 @@
+[package]
+name = "ailee-verify"
+# Intentionally pinned to 1.0.0 tracking frozen spec/v1 wire contract independently of repo releases.
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Spec v1"
+readme = "README.md"
+repository = "https://github.com/dfeen87/AILEE-Runtime-Protocol"
+homepage = "https://github.com/dfeen87/AILEE-Runtime-Protocol"
+keywords = ["ailee", "cbor", "ed25519", "ml-dsa", "transparency"]
+categories = ["cryptography", "command-line-utilities"]
+
+[[bin]]
+name = "ailee-verify"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22.1"
+clap = { version = "4.6.7", features = ["derive"] }
+ed25519-dalek = "2.2.0"
+fips204 = "0.5.1"
+hex = "0.4.3"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.10.9"
+thiserror = "2.0.18"
+
+[dev-dependencies]
+tempfile = "3.27.0"

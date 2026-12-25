@@ -1,0 +1,44 @@
+name: Open operator registry verification
+
+on:
+  pull_request:
+    paths:
+      - 'operators/**'
+      - '.github/workflows/operator-registry-verify.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'operators/**'
+      - '.github/workflows/operator-registry-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-operators-registry:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install Rust toolchain & build ailee-verify
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.93.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.93.1
+          cargo build --locked --manifest-path sdk/ailee-verify/Cargo.toml --target-dir "$RUNNER_TEMP/ailee-verify-target"
+      - name: Install sdk/ailee-interop in isolated venv & verify operators registry (Python + Rust)
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/op-reg-venv"
+          "$RUNNER_TEMP/op-reg-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/op-reg-venv/bin/python" -m pip install './sdk/ailee-interop[dev]'
+          "$RUNNER_TEMP/op-reg-venv/bin/python" operators/verify_registry.py \
+            --operators-dir ./operators \
+            --rust-bin "$RUNNER_TEMP/ailee-verify-target/debug/ailee-verify"
+          "$RUNNER_TEMP/op-reg-venv/bin/pytest" -v operators/test_registry.py

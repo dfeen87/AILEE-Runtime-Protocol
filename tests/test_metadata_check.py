@@ -77,9 +77,11 @@ class MetadataCheckTests(unittest.TestCase):
     def test_sdk_pinned_at_v1_independent_of_repo_release(self):
         sdk_pyproject = (ROOT / "sdk/ailee-interop/pyproject.toml").read_text(encoding="utf-8")
         sdk_init = (ROOT / "sdk/ailee-interop/ailee_interop/__init__.py").read_text(encoding="utf-8")
+        rust_cargo = (ROOT / "sdk/ailee-verify/Cargo.toml").read_text(encoding="utf-8")
         wire_spec = (ROOT / "spec/v1/WIRE_SPEC_V1.md").read_text(encoding="utf-8")
         self.assertRegex(sdk_pyproject, r'(?m)^version = "1\.0\.0"$')
         self.assertIn('__version__ = "1.0.0"', sdk_init)
+        self.assertRegex(rust_cargo, r'(?m)^version = "1\.0\.0"$')
         self.assertIn("anchored to `v42.0.0`", wire_spec)
 
     def test_phase43_spec_cddl_and_error_code_parity(self):

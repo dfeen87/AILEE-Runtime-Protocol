@@ -7,6 +7,7 @@ name = "ailee-interop"
 # Intentionally pinned to 1.0.0 (frozen spec/v1 wire contract), independent of repo release cadence.
 version = "1.0.0"
 description = "Standalone external interoperability SDK and conformance CLI for AILEE Runtime Protocol Wire Spec v1"
+readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [

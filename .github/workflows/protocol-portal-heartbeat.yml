@@ -1,0 +1,68 @@
+name: Protocol Portal & Fail-Closed Public Heartbeat
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'portal/**'
+      - 'spec/v1/**'
+      - 'conformance/v1/**'
+      - 'operators/**'
+      - '.github/workflows/protocol-portal-heartbeat.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install Rust toolchain & build independent Rust verifier (ailee-verify)
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.93.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.93.1
+          cargo build --locked --release --manifest-path sdk/ailee-verify/Cargo.toml --target-dir "$RUNNER_TEMP/rust-target"
+      - name: Build static portal & run fail-closed dual Python + Rust verification
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/portal-venv"
+          "$RUNNER_TEMP/portal-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/portal-venv/bin/python" -m pip install './sdk/ailee-interop[dev]'
+          export PATH="$RUNNER_TEMP/portal-venv/bin:$PATH"
+          curl -fsSL https://dfeen87.github.io/AILEE-Runtime-Protocol/heartbeat/index.json -o "$RUNNER_TEMP/prev_history.json" || true
+          "$RUNNER_TEMP/portal-venv/bin/python" portal/build_portal.py \
+            --out-dir "$RUNNER_TEMP/portal_site" \
+            --rust-bin "$RUNNER_TEMP/rust-target/release/ailee-verify" \
+            --history-in "$RUNNER_TEMP/prev_history.json" \
+            --observer-url "${{ vars.AILEE_PUBLIC_OBSERVER_URL }}"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/portal_site
+
+  deploy:
+    needs: build-and-verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
