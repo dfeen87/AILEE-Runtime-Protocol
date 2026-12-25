@@ -141,6 +141,8 @@ enum Commands {
         /// Lowercase SHA-256 of trust.cbor obtained independently of the publisher.
         #[arg(long)]
         trust_sha256: String,
+        #[command(flatten)]
+        checks: ailee_verify::history::HistoryChecks,
     },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
@@ -493,8 +495,8 @@ fn main() {
         Commands::VerifyExecutionReplay { bundle, history_id, qualification } => {
             ailee_verify::history::verify_execution_replay(&bundle, &history_id, qualification)
         }
-        Commands::VerifyOperatorHistory { bundle, history_id, trust, trust_sha256 } => {
-            ailee_verify::history::verify_operator_history(&bundle, &history_id, &trust, &trust_sha256)
+        Commands::VerifyOperatorHistory { bundle, history_id, trust, trust_sha256, checks } => {
+            ailee_verify::history::verify_operator_history(&bundle, &history_id, &trust, &trust_sha256, &checks)
         }
         Commands::VerifyFederatedRound { bundle } => {
             read_cli_file(&bundle).and_then(|raw| {

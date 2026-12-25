@@ -129,6 +129,16 @@ def execute(args: argparse.Namespace) -> dict:
         write_new(args.out, grant)
         return {"grant_sha256": sha256_bytes(grant).hex()}
 
+    if args.command == "status":
+        with producer._transaction(args.state) as db:
+            _, history, pending = producer._load(db, scope.history_id, scope)
+        return {
+            "scope": "local_snapshot_only",
+            "count": len(history["events"]),
+            "head": history["head"].hex(),
+            "reservation": "unresolved_hold" if pending is not None else "no_pending_in_snapshot",
+        }
+
     executor = producer.Executor(scope, load_key(args.executor_key, scope.executor))
     if args.command == "init":
         producer.initialize_store(args.state, scope.history_id, executor, signature)
@@ -162,6 +172,8 @@ def main() -> int:
     grant.add_argument("--nonce", required=True)
     grant.add_argument("--input-hex", required=True)
     grant.add_argument("--out", type=Path, required=True)
+    status = commands.add_parser("status", parents=[common], allow_abbrev=False)
+    status.add_argument("--state", type=Path, required=True)
     executor = argparse.ArgumentParser(parents=[common], add_help=False)
     executor.add_argument("--executor-key", type=Path, required=True)
     executor.add_argument("--state", type=Path, required=True)

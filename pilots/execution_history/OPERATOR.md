@@ -81,3 +81,54 @@ The initial report should show `matched_offline_operator_replay`,
 Missing files yield `ERR_HISTORY_MISSING` in Rust. Wrong trust pins or
 scope yield `ERR_OPERATOR_TRUST`. Invalid signatures, malformed data and
 mismatched outputs are fatal. A nonzero exit never carries a success report.
+
+## Remember and compare prefixes
+
+Continue the example in the same shell. Keep each checkpoint and its
+reported digest in verifier-controlled storage outside the evidence.
+Retain a digest separately so that substituting an older file fails.
+Choose which head to retain after checking the report. A new checkpoint
+never overwrites an existing path.
+
+```sh
+check_prefix --bundle "$work/one.cbor" --checkpoint-out "$work/prior.cbor" > "$work/first.json"
+prior_pin=$(read_field checkpoint_digest < "$work/first.json")
+first_event=$(read_field head < "$work/first.json")
+append_call 22222222222222222222222222222222 ffffffff01000000 two
+check_extension() {
+  check_prefix --bundle "$work/two.cbor" --previous "$work/prior.cbor" \
+    --previous-digest "$prior_pin" --event-index 1 --event-digest "$first_event" "$@"
+}
+check_extension --checkpoint-out "$work/next.cbor"
+op status --trust "$trust" --trust-sha256 "$pin" --state "$work/operator.db"
+```
+
+A checkpoint is deterministic CBOR (maximum 512 bytes) with exactly
+`version = ailee-history-checkpoint/1`, `history_id`, `policy_digest`,
+`count` (integer 1–16) and `head`. Both digests are 32-byte strings.
+Use the existing domain-separated digest function with kind `checkpoint`
+for the whole map and kind `event` for a signed event. An event digest
+is also the head through that one-based position. The verifier checks
+the full chain from genesis and compares the prior head at its exact
+count. Inclusion uses the same authenticated, replayed bytes.
+
+| Observation | Scope of the result |
+| --- | --- |
+| No prior supplied | `unpinned` validates the submitted prefix alone |
+| Same count and head | `equal` covers the retained prefix |
+| Longer with matching head at the prior count | `extension` covers that prefix and validates the additional events |
+| Shorter or divergent | `ERR_HISTORY_ROLLBACK` or `ERR_HISTORY_FORK` |
+| Wrong expected event or position | `ERR_HISTORY_INCLUSION` |
+
+A missing member of a requested pair or a missing file fails closed.
+A bad checkpoint pin, scope or count also fails. Save only the result of
+a successful command. Disk errors can leave a partial new file.
+Never discard a valid prior just because a newer file exists.
+
+`complete_through_retained_head` refers only to the pinned prefix.
+A fork after that position and a withheld suffix can be invisible.
+An exported prefix omits pending reservations. The verifier reports
+`unknown` even when every included event matches. The local `status`
+command reads the sealed journal and distinguishes an unresolved hold
+from a snapshot with no pending grant. This local observation has no
+freshness guarantee and is never an offline completeness certificate.

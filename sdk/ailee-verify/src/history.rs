@@ -1,6 +1,8 @@
 //! Public qualification and separately pinned offline operator profiles.
 //! Authenticate the whole prefix before any Wasm is interpreted.
 
+mod checkpoint;
+pub use checkpoint::HistoryChecks;
 mod operator;
 mod wasm;
 
@@ -231,6 +233,12 @@ impl<'a> Authority<'a> {
     }
 }
 
+struct VerifiedPrefix {
+    report: Value,
+    policy_digest: [u8; 32],
+    heads: Vec<[u8; 32]>,
+}
+
 enum Check {
     Assertions,
     Replay,
@@ -244,6 +252,7 @@ pub fn verify_execution_assertions(
     qualification: bool,
 ) -> Result<Value> {
     verify_prefix(path, expected_id, qualification, Check::Assertions, None)
+        .map(|prefix| prefix.report)
 }
 
 /// Authenticate all supplied assertions and independently evaluate each call.
@@ -253,7 +262,7 @@ pub fn verify_execution_replay(
     expected_id: &str,
     qualification: bool,
 ) -> Result<Value> {
-    verify_prefix(path, expected_id, qualification, Check::Replay, None)
+    verify_prefix(path, expected_id, qualification, Check::Replay, None).map(|prefix| prefix.report)
 }
 
 /// Replay under a locally selected operator policy. No fixture fallback.
@@ -262,9 +271,12 @@ pub fn verify_operator_history(
     expected_id: &str,
     trust: &Path,
     trust_sha256: &str,
+    checks: &HistoryChecks,
 ) -> Result<Value> {
     let pins = operator::Trust::read(trust, trust_sha256, expected_id)?;
-    let mut report = verify_prefix(path, expected_id, false, Check::Replay, Some(&pins))?;
+    let mut prefix = verify_prefix(path, expected_id, false, Check::Replay, Some(&pins))?;
+    prefix.check_history(expected_id, checks)?;
+    let mut report = prefix.report;
     report["trust_sha256"] = json!(trust_sha256);
     report["locally_pinned_policy"] = json!(true);
     report["independence_proven"] = json!(false);
@@ -291,7 +303,7 @@ fn verify_prefix(
     qualification: bool,
     check: Check,
     trust: Option<&operator::Trust>,
-) -> Result<Value> {
+) -> Result<VerifiedPrefix> {
     need(
         qualification != trust.is_some(),
         "ERR_HISTORY_QUALIFICATION_REQUIRED",
@@ -326,10 +338,16 @@ fn verify_prefix(
     let authority = Authority::from_bundle(&bundle, trust)?;
     let mut seen = BTreeSet::new();
     let mut head = [0u8; 32];
+    let mut heads = Vec::with_capacity(events.len());
     let mut checked = Vec::with_capacity(events.len());
     for (index, event) in events.iter().enumerate() {
-        checked.push(authority.check_event(event, expected_id, index + 1, &head, &mut seen)?);
+        let mut entry = authority.check_event(event, expected_id, index + 1, &head, &mut seen)?;
         head = sha256_bytes(&message("event", event)?);
+        if !qualification {
+            entry.report["event_digest"] = json!(hex::encode(head));
+            heads.push(head);
+        }
+        checked.push(entry);
     }
     need(
         bytes(&bundle, "head", 32)? == head,
@@ -398,5 +416,9 @@ fn verify_prefix(
         report["replay_verified"] = json!(true);
         report["historical_execution_verified"] = json!(false);
     }
-    Ok(report)
+    Ok(VerifiedPrefix {
+        report,
+        policy_digest: authority.policy_digest,
+        heads,
+    })
 }
