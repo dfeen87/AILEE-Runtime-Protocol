@@ -57,6 +57,16 @@ with the concurrent shutdown stress fixture returning fail-closed ERR_OP_BUSY.
 The stress regression now explicitly checks lease retention and then complete
 bounded drainage. No claim that a clean combined 159-test sweep has run yet.
 
+## Native regression qualification
+
+The v48 network workflow includes a separate Ubuntu native-regression job.
+It builds the node and recovery probe, selects the exact two native-dependent
+test IDs (including the integration-marked mempool test), and rejects missing,
+duplicate, skipped, failed or errored JUnit cases. Dependency-light historical
+jobs can still report missing-binary skips; the native job must actually pass
+both tests. The original protected CI workflow and Phase 43 immutability gate
+remain byte-identical to the base. Hosted results are pending.
+
 ## Nonclaims
 
 A and B are independently *scoped* histories with independent cryptographic
