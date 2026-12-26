@@ -105,6 +105,8 @@ PROFILE_SPECS: dict[str, tuple[str, bool, list[dict[str, Any]], str]] = {
 }
 
 _HEX_LOWER_RE: dict[int, re.Pattern[str]] = {
+    8: re.compile(r"[0-9a-f]{8}"),
+    16: re.compile(r"[0-9a-f]{16}"),
     32: re.compile(r"[0-9a-f]{32}"),
     64: re.compile(r"[0-9a-f]{64}"),
     160: re.compile(r"[0-9a-f]{160}"),
@@ -753,7 +755,7 @@ def atomic_write_new(path: Path, raw: bytes) -> None:
     except FileExistsError as exc:
         raise InterchangeError("ERR_INTERCHANGE_FILE", "output path already exists") from exc
     except OSError as exc:
-        raise InterchangeError("ERR_INTERCHANGE_FILE", f"write failed: {exc}") from exc
+        raise InterchangeError("ERR_INTERCHANGE_FILE", "write failed") from exc
     finally:
         try:
             tmp_path.unlink()

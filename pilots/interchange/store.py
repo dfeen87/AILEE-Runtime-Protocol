@@ -24,11 +24,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from pilots.execution_history import profile as h
 
 from .contract import (
+    EXPECTED_EPOCH,
     MAX_CHECKPOINT_BYTES,
     MAX_ENROLLED_PEERS,
     MAX_PEER_STORE_BYTES,
     MAX_TRUST_BYTES,
     InterchangeError,
+    decision_digest,
     decode_strict_cbor,
     encode_strict_cbor,
     is_bstr32,
@@ -36,6 +38,7 @@ from .contract import (
     is_strict_int,
     load_v46_trust_bytes,
     local_policy_sha256,
+    make_checkpoint,
     read_regular_file,
     require,
     validate_peer_label,
@@ -135,6 +138,22 @@ def _transaction(directory: Path):
         "ERR_INTERCHANGE_STATE_CORRUPT",
         "unsafe or oversized peer_store.db",
     )
+    # Verify inode identity with O_NOFOLLOW right before SQLite opens the path.
+    try:
+        fd = os.open(db_path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except FileNotFoundError as exc:
+        raise InterchangeError("ERR_INTERCHANGE_STATE_MISSING", "peer_store.db missing") from exc
+    except OSError as exc:
+        raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", "cannot open peer_store.db") from exc
+    try:
+        finfo = os.fstat(fd)
+    finally:
+        os.close(fd)
+    require(
+        (finfo.st_dev, finfo.st_ino) == (info.st_dev, info.st_ino) and stat.S_ISREG(finfo.st_mode),
+        "ERR_INTERCHANGE_STATE_CORRUPT",
+        "peer_store.db changed during open",
+    )
     # mode=rw refuses to auto-create a missing database.
     uri = db_path.absolute().as_uri() + "?mode=rw"
     try:
@@ -231,6 +250,40 @@ def _load_pin_row(db: sqlite3.Connection, seal_pub: bytes, pin_key: str) -> dict
         "ERR_INTERCHANGE_STATE_CORRUPT",
         "peer_pin differs from pinned trust.cbor",
     )
+    require(is_strict_int(rec["epoch"], EXPECTED_EPOCH, EXPECTED_EPOCH), "ERR_INTERCHANGE_STATE_CORRUPT", "bad pin epoch")
+    try:
+        validate_peer_label(rec["peer_label"])
+    except InterchangeError as exc:
+        raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", f"bad pin peer_label: {exc.detail}") from exc
+    require(
+        type(rec["require_witness"]) is bool and type(rec["require_bitcoin"]) is bool,
+        "ERR_INTERCHANGE_STATE_CORRUPT",
+        "bad pin policy flags",
+    )
+    w_hex = rec["witness_key_hex"]
+    if w_hex is not None:
+        require(is_hex(w_hex, 64), "ERR_INTERCHANGE_STATE_CORRUPT", "bad pin witness_key_hex")
+        w_pub = bytes.fromhex(w_hex)
+        require(
+            w_pub not in _FIXTURE_KEYS and w_pub not in (scope.root, scope.issuer, scope.executor, seal_pub),
+            "ERR_INTERCHANGE_STATE_CORRUPT",
+            "pin witness_key overlaps role or store key",
+        )
+    require(
+        not rec["require_witness"] or w_hex is not None,
+        "ERR_INTERCHANGE_STATE_CORRUPT",
+        "pin require_witness missing witness_key_hex",
+    )
+    tip = rec["trusted_mainnet_tip"]
+    min_conf = rec["minimum_confirmations"]
+    if tip is None:
+        require(min_conf is None and not rec["require_bitcoin"], "ERR_INTERCHANGE_STATE_CORRUPT", "bad pin bitcoin fields")
+    else:
+        require(
+            is_hex(tip, 64) and is_strict_int(min_conf, 1, _U64_MAX),
+            "ERR_INTERCHANGE_STATE_CORRUPT",
+            "bad pin bitcoin tip or confirmations",
+        )
     return rec
 
 
@@ -289,6 +342,48 @@ def _load_state_row(db: sqlite3.Connection, seal_pub: bytes, pin_key: str) -> tu
             "ERR_INTERCHANGE_STATE_CORRUPT",
             "populated peer_state fields invalid",
         )
+        # Validate sealed checkpoint and recorded verdict integrity (defense-in-depth).
+        try:
+            cp = decode_strict_cbor(
+                state["checkpoint_cbor"], max_bytes=MAX_CHECKPOINT_BYTES, max_array_items=0, max_map_entries=16
+            )
+            require(type(cp) is dict and set(cp.keys()) == {"version", "history_id", "policy_digest", "count", "head"}, "ERR_INTERCHANGE_STATE_CORRUPT", "bad stored checkpoint")
+            _, want_cp_raw, want_cp_digest = make_checkpoint(cp["history_id"], cp["policy_digest"], count, state["head"])
+            require(
+                state["checkpoint_cbor"] == want_cp_raw and want_cp_digest.hex() == state["checkpoint_digest"],
+                "ERR_INTERCHANGE_STATE_CORRUPT",
+                "stored checkpoint mismatch",
+            )
+        except InterchangeError as exc:
+            raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", f"corrupt stored checkpoint: {exc.detail}") from exc
+
+        def _no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            out: dict[str, Any] = {}
+            for k, v in pairs:
+                if k in out:
+                    raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", "duplicate key in stored verdict")
+                out[k] = v
+            return out
+
+        try:
+            verdict = json.loads(state["recorded_verdict_json"].decode("utf-8", errors="strict"), object_pairs_hook=_no_dups)
+        except InterchangeError:
+            raise
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", "corrupt stored verdict JSON") from exc
+        require(
+            type(verdict) is dict
+            and "verified" not in verdict
+            and verdict.get("local_execution_authorized") is False
+            and verdict.get("package_sha256") == state["package_sha256"]
+            and verdict.get("checkpoint_digest") == state["checkpoint_digest"]
+            and verdict.get("count") == count
+            and verdict.get("head") == state["head"].hex()
+            and verdict.get("local_policy_sha256") == state["local_policy_sha256"].hex()
+            and decision_digest(verdict) == state["decision_sha256"],
+            "ERR_INTERCHANGE_STATE_CORRUPT",
+            "stored verdict failed consistency checks",
+        )
     return row_version, raw, sig, state
 
 
@@ -299,8 +394,20 @@ def _verify_all_rows(db: sqlite3.Connection, seal_pub: bytes, meta: dict[str, An
     require(pin_keys == expected and state_keys == expected, "ERR_INTERCHANGE_STATE_CORRUPT", "enrolled pin set mismatch")
     pins: dict[str, dict[str, Any]] = {}
     states: dict[str, tuple[int, bytes, bytes, dict[str, Any]]] = {}
+    local_trust_set = set(meta["local_trust_sha256s"])
+    local_role_set = set(meta["local_role_keys"])
+    require(seal_pub not in local_role_set, "ERR_INTERCHANGE_STATE_CORRUPT", "store key overlaps local role")
     for pk in meta["enrolled_pins"]:
-        pins[pk] = _load_pin_row(db, seal_pub, pk)
+        pin = _load_pin_row(db, seal_pub, pk)
+        peer_keys = {pin["root"], pin["issuer"], pin["executor"]}
+        if pin["witness_key_hex"] is not None:
+            peer_keys.add(bytes.fromhex(pin["witness_key_hex"]))
+        require(
+            bytes.fromhex(pin["trust_sha256"]) not in local_trust_set and local_role_set.isdisjoint(peer_keys),
+            "ERR_INTERCHANGE_STATE_CORRUPT",
+            "enrolled peer overlaps registered local trust",
+        )
+        pins[pk] = pin
         states[pk] = _load_state_row(db, seal_pub, pk)
     return pins, states
 
@@ -329,18 +436,31 @@ def init_recipient(directory: Path) -> dict[str, Any]:
         "enrolled_pins": [],
     }
     meta_raw, meta_sig = _sign(key, _META_DOMAIN, meta, max_bytes=131_072, max_array_items=1024)
-    uri = db_path.absolute().as_uri() + "?mode=rw"
-    with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=5)) as db:
-        db.execute("PRAGMA trusted_schema=OFF")
-        require(db.execute("PRAGMA journal_mode").fetchone() == ("delete",), "ERR_INTERCHANGE_STATE_CORRUPT", "unsafe journal mode")
-        db.execute("PRAGMA synchronous=EXTRA")
-        db.execute("PRAGMA fullfsync=ON")
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute(_META_SCHEMA)
-            db.execute(_PINS_SCHEMA)
-            db.execute(_STATES_SCHEMA)
-            db.execute("INSERT INTO store_meta VALUES (1, ?, ?)", (meta_raw, meta_sig))
+    try:
+        uri = db_path.absolute().as_uri() + "?mode=rw"
+        with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=5)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            require(db.execute("PRAGMA journal_mode").fetchone() == ("delete",), "ERR_INTERCHANGE_STATE_CORRUPT", "unsafe journal mode")
+            db.execute("PRAGMA synchronous=EXTRA")
+            db.execute("PRAGMA fullfsync=ON")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(_META_SCHEMA)
+                db.execute(_PINS_SCHEMA)
+                db.execute(_STATES_SCHEMA)
+                db.execute("INSERT INTO store_meta VALUES (1, ?, ?)", (meta_raw, meta_sig))
+    except InterchangeError:
+        raise
+    except (OSError, sqlite3.Error) as exc:
+        raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", "failed to initialize peer store") from exc
+    try:
+        dir_fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        pass
     return {"initialized": True, "recipient_seal_key_id": sha256_bytes(pub).hex(), "store_version": STORE_VERSION}
 
 
@@ -592,6 +712,8 @@ def cas_advance_peer_state(
     another writer updated the peer state concurrently.
     """
     key, seal_pub = _load_seal_key(directory)
+    require(prior.row_version < _U64_MAX, "ERR_INTERCHANGE_SIZE", "row_version exhausted")
+    require(is_strict_int(count, 1, h.MAX_EVENTS) and count > prior.state["count"], "ERR_HISTORY_ROLLBACK", "CAS count must strictly advance")
     new_version = prior.row_version + 1
     verdict_bytes = json.dumps(verdict, sort_keys=True, separators=(",", ":")).encode("utf-8")
     new_state = {

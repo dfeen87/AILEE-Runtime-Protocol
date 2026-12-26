@@ -57,8 +57,10 @@ def export_package(
                     _, history, pending = producer._load(db, scope.history_id, scope)
         except InterchangeError:
             raise
+        except FileNotFoundError as exc:
+            raise InterchangeError("ERR_INTERCHANGE_STATE_MISSING", "local state file missing") from exc
         except Exception as exc:
-            raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", f"cannot read local state: {exc}") from exc
+            raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", "cannot read local state") from exc
         local_reservation_state = "unresolved_hold" if pending is not None else "no_pending_in_snapshot"
         require(len(history["events"]) > 0, "ERR_INTERCHANGE_EMPTY_HISTORY", "cannot export empty history")
         bundle_raw = encode_strict_cbor(

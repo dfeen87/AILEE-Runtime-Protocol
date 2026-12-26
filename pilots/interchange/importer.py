@@ -8,6 +8,8 @@ import re
 import stat
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -52,9 +54,9 @@ def _resolve_verifier(verifier_bin: Path | None, package_path: Path) -> Path:
     except OSError as exc:
         raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", f"verifier binary unavailable: {exc}") from exc
     require(
-        stat.S_ISREG(info.st_mode) and os.access(verifier_bin, os.X_OK),
+        stat.S_ISREG(info.st_mode) and os.access(verifier_bin, os.X_OK) and not (info.st_mode & stat.S_IWOTH),
         "ERR_INTERCHANGE_VERIFIER_BIN",
-        "verifier binary must be an executable regular file",
+        "verifier binary must be a non-world-writable executable regular file",
     )
     require(
         verifier_bin.resolve() != package_path.resolve(),
@@ -70,6 +72,116 @@ def _write_temp(directory: Path, name: str, raw: bytes) -> Path:
         stream.write(raw)
         stream.flush()
     return path
+
+
+def _read_bounded_pipe(
+    stream: Any, limit: int, out: list[bytes], flags: dict[str, bool], on_overflow: Any
+) -> None:
+    buf = bytearray()
+    try:
+        while True:
+            chunk = stream.read(min(8192, limit + 1 - len(buf)))
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > limit:
+                flags["overflow"] = True
+                on_overflow()
+                break
+    except OSError:
+        flags["io_error"] = True
+    finally:
+        out.append(bytes(buf))
+
+
+def _reject_verifier_float(_: str) -> Any:
+    raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", "floats forbidden in verifier output")
+
+
+def _reject_verifier_constant(_: str) -> Any:
+    raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", "non-finite constants forbidden in verifier output")
+
+
+def _reject_verifier_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", f"duplicate verifier JSON key: {k}")
+        out[k] = v
+    return out
+
+
+def _run_verifier_bounded(cmd: list[str], cwd: Path) -> tuple[int, bytes, bytes]:
+    deadline = time.monotonic() + VERIFIER_TIMEOUT_S
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            env={"PATH": ""},
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+    except OSError as exc:
+        raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", f"verifier execution failed: {exc}") from exc
+
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    out_flags: dict[str, bool] = {}
+    err_flags: dict[str, bool] = {}
+    def _kill_on_overflow() -> None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    t_out = threading.Thread(
+        target=_read_bounded_pipe,
+        args=(proc.stdout, MAX_VERIFIER_STDOUT_BYTES, out_chunks, out_flags, _kill_on_overflow),
+        daemon=True,
+    )
+    t_err = threading.Thread(
+        target=_read_bounded_pipe,
+        args=(proc.stderr, MAX_VERIFIER_STDERR_BYTES, err_chunks, err_flags, _kill_on_overflow),
+        daemon=True,
+    )
+    t_out.start()
+    t_err.start()
+    try:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(cmd, VERIFIER_TIMEOUT_S)
+        rc = proc.wait(timeout=remaining)
+        t_out.join(timeout=max(0.1, deadline - time.monotonic()))
+        t_err.join(timeout=max(0.1, deadline - time.monotonic()))
+        if t_out.is_alive() or t_err.is_alive():
+            raise subprocess.TimeoutExpired(cmd, VERIFIER_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        proc.wait(timeout=5)
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
+        if out_flags.get("overflow"):
+            raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stdout too large") from exc
+        if err_flags.get("overflow"):
+            raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stderr too large") from exc
+        raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", "verifier subprocess timed out") from exc
+    except BaseException:
+        proc.kill()
+        proc.wait(timeout=5)
+        raise
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            proc.stderr.close()
+
+    stdout = out_chunks[0] if out_chunks else b""
+    stderr = err_chunks[0] if err_chunks else b""
+    require(not out_flags.get("overflow") and len(stdout) <= MAX_VERIFIER_STDOUT_BYTES, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stdout too large")
+    require(not err_flags.get("overflow") and len(stderr) <= MAX_VERIFIER_STDERR_BYTES, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stderr too large")
+    return rc, stdout, stderr
 
 
 def _invoke_verifier(
@@ -124,31 +236,24 @@ def _invoke_verifier(
                     str(pin["minimum_confirmations"]),
                 ]
             )
-        try:
-            proc = subprocess.run(
-                cmd,
-                env={"PATH": ""},
-                cwd=tmp_dir,
-                capture_output=True,
-                timeout=VERIFIER_TIMEOUT_S,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", f"verifier execution failed: {exc}") from exc
+        rc, stdout, stderr = _run_verifier_bounded(cmd, tmp_dir)
 
-    stdout = proc.stdout[: MAX_VERIFIER_STDOUT_BYTES + 1]
-    stderr = proc.stderr[: MAX_VERIFIER_STDERR_BYTES + 1]
-    require(len(stderr) <= MAX_VERIFIER_STDERR_BYTES, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stderr too large")
-    if proc.returncode != 0:
+    if rc != 0:
         require(not stdout, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier wrote stdout on failure")
         err_text = stderr.decode("utf-8", errors="replace").strip()
         match = _NORMATIVE_ERR_RE.match(err_text)
         code = match.group(1) if match else "ERR_INTERCHANGE_VERIFIER_MISMATCH"
         raise InterchangeError(code, err_text)
-    require(len(stdout) <= MAX_VERIFIER_STDOUT_BYTES, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stdout too large")
     try:
-        report = json.loads(stdout.decode("utf-8", errors="strict"))
-    except (UnicodeDecodeError, ValueError) as exc:
+        report = json.loads(
+            stdout.decode("utf-8", errors="strict"),
+            object_pairs_hook=_reject_verifier_dups,
+            parse_float=_reject_verifier_float,
+            parse_constant=_reject_verifier_constant,
+        )
+    except InterchangeError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier output is not valid JSON") from exc
     require(type(report) is dict, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier output must be JSON object")
     _check_verifier_report(report, pkg, snap, use_witness=use_witness, use_bitcoin=use_bitcoin, event_index=event_index, event_digest=event_digest)
@@ -202,6 +307,22 @@ def _check_verifier_report(
     )
     assertions = report.get("assertions")
     require(type(assertions) is list and len(assertions) == pkg.event_count, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "bad assertions count")
+    for idx, item in enumerate(assertions, 1):
+        require(type(item) is dict, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "assertion entry must be object")
+        require(
+            type(item.get("sequence")) is int
+            and item["sequence"] == idx
+            and is_hex(item.get("nonce"), 32)
+            and is_hex(item.get("input_hex"), 16)
+            and is_hex(item.get("reported_output_hex"), 8)
+            and is_hex(item.get("replayed_output_hex"), 8)
+            and item["reported_output_hex"] == item["replayed_output_hex"]
+            and type(item.get("node_version")) is str
+            and is_hex(item.get("event_digest"), 64),
+            "ERR_INTERCHANGE_VERIFIER_MISMATCH",
+            "assertion entry failed integrity assertions",
+        )
+    require(assertions[-1]["event_digest"] == pkg.head.hex(), "ERR_INTERCHANGE_VERIFIER_MISMATCH", "final assertion digest differs from head")
     if pkg.catalog_mode:
         require(report.get("operation") == "catalog" and report.get("artifact_sha256") is None, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "catalog header mismatch")
         for item in assertions:
@@ -228,8 +349,11 @@ def _check_verifier_report(
     else:
         require(report.get("witness_evidence") == "missing", "ERR_INTERCHANGE_VERIFIER_MISMATCH", "unexpected witness status")
     if use_bitcoin:
+        anchor_rep = report.get("bitcoin_anchor")
         require(
-            report.get("bitcoin_evidence") == "conditional_on_pinned_tip",
+            report.get("bitcoin_evidence") == "conditional_on_pinned_tip"
+            and type(anchor_rep) is dict
+            and anchor_rep.get("commitment_hex") == pkg.checkpoint_digest.hex(),
             "ERR_INTERCHANGE_ANCHOR_INVALID",
             "verifier did not confirm pinned Bitcoin anchor",
         )
@@ -238,7 +362,8 @@ def _check_verifier_report(
     if event_index is not None:
         require(
             report.get("event_inclusion") == "matched"
-            and report.get("included_event_index") == event_index
+            and type(report.get("included_event_index")) is int
+            and report["included_event_index"] == event_index
             and report.get("included_event_digest") == event_digest,
             "ERR_HISTORY_INCLUSION",
             "verifier did not confirm event inclusion",

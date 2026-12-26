@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import signal
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -406,6 +407,18 @@ def main(argv: list[str] | None = None) -> int:
     except InterchangeError as exc:
         print(
             json.dumps({"error": exc.code, "detail": exc.detail, "local_execution_authorized": False}),
+            file=sys.stderr,
+        )
+        return 1
+    except FileNotFoundError:
+        print(
+            json.dumps({"error": "ERR_INTERCHANGE_FILE", "detail": "missing path", "local_execution_authorized": False}),
+            file=sys.stderr,
+        )
+        return 1
+    except (OSError, ValueError, sqlite3.Error):
+        print(
+            json.dumps({"error": "ERR_INTERCHANGE_FILE", "detail": "operation failed", "local_execution_authorized": False}),
             file=sys.stderr,
         )
         return 1
