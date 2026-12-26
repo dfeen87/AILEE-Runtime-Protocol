@@ -51,7 +51,7 @@ Authentication binds the supplied canonical prefix and pinned policy; replay rec
 
 Pilot 121/121 and Python SDK 16/16 passed; Rust offline locked debug and release tests passed; separate installed Rust binary passed the 121-test pilot suite. Python and Rust Wire Spec conformance each passed 43/43. A separately installed Python wheel passed 43/43 using inherited system dependencies as noted above. The scoped frozen-artifact diff against 65cc4a9 was empty.
 
-Repository-wide `PYTHONPATH=sdk/ailee-interop python3 -m pytest -o addopts='' -q` did not run to completion: 12 collection errors due to missing `fastapi` (93 tests collected). Do not describe that as a full regression pass. Provision the project test dependencies in an approved environment and repeat before claiming repository-wide coverage.
+Repository-wide `PYTHONPATH=sdk/ailee-interop python3 -m pytest -o addopts='' -q` did not run to completion: 12 collection errors due to missing `fastapi` (93 tests collected). That attempt was not a pass; see the subsequent isolated run below.
 
 ## Exact packaging and measurement commands
 
@@ -82,4 +82,33 @@ wc -c sdk/ailee-verify/tests/fixtures/execution-history-matrix-v1/max-events.cbo
 - `d2338608a9e101bceff6d26eaf1a2364be972f31` Add reproducible offline execution history demo
 - `bb7a2ddd693529212731b6d56bf686561e830a3c` Add non-publishing execution history check
 
-Additional attempt with `--continue-on-collection-errors` ended with 105 errors: 12 collection errors for missing FastAPI and 93 test setup errors for missing psutil. No repository-wide pass was obtained.
+Additional attempt with `--continue-on-collection-errors` ended with 105 errors: 12 collection errors for missing FastAPI and 93 test setup errors for missing psutil. No repository-wide pass was obtained in that attempt.
+
+## Follow-up: repository regression and native tests
+After approval, project runtime, pytest and SDK dependencies were installed from PyPI into a temporary isolated venv. With fresh temporary DB and audit paths and native binaries available, the root pytest run completed: 171 passed, 13 subtests passed, 2 deprecation warnings, no skips, exit 0 (27.75s). An earlier run before all binaries were supplied passed 163 with 8 skips. The CMake BUILD_TESTS run passed 19/19 CTest tests, exit 0. This build reported compatibility FFI, unavailable real ZK verification and a libp2p stub; the results do not establish those capabilities.
+The previously built Python wheel was also installed with --no-index --no-deps into that isolated venv, whose dependencies had already been provisioned from PyPI. From outside the checkout with PYTHONPATH unset, its CLI passed 43/43 vectors. This is an offline package-install check, not an offline installation of all dependencies from an independently prepared wheelhouse.
+
+To repeat the broader regression on a Mac, start in the existing worktree. Python 3.11+ is needed for tomllib, plus Node, CMake, a C++ toolchain and cached Rust dependencies. The pip step uses the network. Dependency ranges can resolve differently; record actual versions and results. Do not overwrite an existing build/ artifact.
+
+```sh
+R=$(mktemp -d "${TMPDIR:-/tmp}/ailee-regression.XXXXXXXX")
+python3 -m venv "$R/venv"
+python3 -c 'import tomllib; a=tomllib.load(open("pyproject.toml","rb"))["project"]; b=tomllib.load(open("sdk/ailee-interop/pyproject.toml","rb"))["project"]; print("\n".join(a["dependencies"]+a["optional-dependencies"]["dev"][:3]+b["dependencies"]))' > "$R/requirements.txt"
+"$R/venv/bin/pip" install -r "$R/requirements.txt"
+"$R/venv/bin/pip" freeze > "$R/installed.txt"
+CARGO_NET_OFFLINE=true cmake -S . -B "$R/cmake" -DBUILD_TESTS=ON -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$R/cmake/test-bin"
+CARGO_NET_OFFLINE=true cmake --build "$R/cmake" -j 4
+ctest --test-dir "$R/cmake" --output-on-failure --timeout 120 -j 2
+```
+
+The root tests hard-code five paths under build/. First inspect those paths. Only if all are absent, create links with the following commands; if any already exist, stop and preserve them instead. The separate copy gives the L2 fixture its matching CMake metadata.
+
+```sh
+mkdir -p build
+for b in ailee_independence_audit ailee_resilience_lab ailee_node ailee_dual_clock ailee_recovery_probe; do test ! -e "build/$b" && test ! -L "build/$b" || echo "CONFLICT: build/$b"; done
+# Proceed only if the preceding command prints no conflicts.
+for b in ailee_independence_audit ailee_resilience_lab ailee_node ailee_dual_clock ailee_recovery_probe; do ln -s "$R/cmake/test-bin/$b" "build/$b"; done
+cp "$R/cmake/test-bin/ailee_l2_verify" "$R/cmake/ailee_l2_verify"
+AILEE_DB_PATH="$R/fresh.db" AILEE_AUDIT_LOG_PATH="$R/fresh.log" AILEE_PROOF_BOUNDARY_BUILD_DIR="$R/cmake" PYTHONPATH=sdk/ailee-interop "$R/venv/bin/python" -m pytest -o addopts='' -q -ra
+```
+Use new DB and audit paths on each run. The integration fixture uses temporary state and loopback. Inspect return codes, warnings and skips; do not infer a pass from expected counts. Remove only the links you personally created after validation, leaving any pre-existing build files intact.
