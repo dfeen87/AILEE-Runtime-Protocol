@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ailee-interop"
-# Intentionally pinned to 1.0.0 (frozen spec/v1 wire contract), independent of repo release cadence.
-version = "1.0.0"
-description = "Standalone external interoperability SDK and conformance CLI for AILEE Runtime Protocol Wire Spec v1"
+# Independent v1 SDK minor releases preserve the frozen spec/v1 wire contract.
+version = "1.1.0"
+description = "Standalone external interoperability SDK and conformance CLI for AILEE Runtime Protocol Wire Spec v1 and bounded history interchange"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -28,3 +28,8 @@ ailee-interop = "ailee_interop.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ailee_interop*"]
+
+[tool.setuptools.package-data]
+"ailee_interop._history_v47" = ["source_manifest.json"]
+"ailee_interop._history_v47.execution_history" = ["worker.cjs"]
+"ailee_interop._history_v47.runtime_execution" = ["catalog_worker.cjs"]

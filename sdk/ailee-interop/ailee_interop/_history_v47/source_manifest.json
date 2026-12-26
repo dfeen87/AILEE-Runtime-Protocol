@@ -1,0 +1,124 @@
+{
+  "source_commit": "8078e9c0f6b24f661d1c7bba4d4c9f72ed35eac6",
+  "namespace": "ailee_interop._history_v47",
+  "files": [
+    {
+      "source": "pilots/execution_history/__init__.py",
+      "packaged": "ailee_interop/_history_v47/execution_history/__init__.py",
+      "source_sha256": "9292ed9912221321a0e7c9701a7aaf7869271e021098af12829863dba7562a63",
+      "packaged_sha256": "9292ed9912221321a0e7c9701a7aaf7869271e021098af12829863dba7562a63"
+    },
+    {
+      "source": "pilots/execution_history/operator.py",
+      "packaged": "ailee_interop/_history_v47/execution_history/operator.py",
+      "source_sha256": "e5444b9294a489d9efe80dc43049bc5333c1d370b5f12a43e835d18574d7a9a5",
+      "packaged_sha256": "e5444b9294a489d9efe80dc43049bc5333c1d370b5f12a43e835d18574d7a9a5"
+    },
+    {
+      "source": "pilots/execution_history/profile.py",
+      "packaged": "ailee_interop/_history_v47/execution_history/profile.py",
+      "source_sha256": "bda152a974b060cae43dc982acbbd876148e48aa3f34d40cc3d9578464affeaa",
+      "packaged_sha256": "bda152a974b060cae43dc982acbbd876148e48aa3f34d40cc3d9578464affeaa"
+    },
+    {
+      "source": "pilots/execution_history/producer.py",
+      "packaged": "ailee_interop/_history_v47/execution_history/producer.py",
+      "source_sha256": "8f1b253c3939aa040df801ada50ee65aa89ffc2c14e839afa47a451e1ef03d98",
+      "packaged_sha256": "8f1b253c3939aa040df801ada50ee65aa89ffc2c14e839afa47a451e1ef03d98"
+    },
+    {
+      "source": "pilots/execution_history/witness.py",
+      "packaged": "ailee_interop/_history_v47/execution_history/witness.py",
+      "source_sha256": "9977dfcb3cef3e60190f2305b5c6558ee6bf33d131da993f2dbdbebb1e64d99e",
+      "packaged_sha256": "00e20a2dc7834a28cbc64395a0e851cd5678e72e942fb925a71b8234f0f8a729"
+    },
+    {
+      "source": "pilots/execution_history/worker.cjs",
+      "packaged": "ailee_interop/_history_v47/execution_history/worker.cjs",
+      "source_sha256": "d6ad00ce79bd40b3710e3b797da90d36f986387e6372f20f6e261001d18f05f3",
+      "packaged_sha256": "d6ad00ce79bd40b3710e3b797da90d36f986387e6372f20f6e261001d18f05f3"
+    },
+    {
+      "source": "pilots/runtime_execution/auth_profile.py",
+      "packaged": "ailee_interop/_history_v47/runtime_execution/auth_profile.py",
+      "source_sha256": "8ead08258fb678bd24e882dada925e6f8677b4ffa1afaf4399a3e5360139271d",
+      "packaged_sha256": "04f5fe15fa8bc6eef990bc61673d5a5d8f923198cb89f929fc6331a7f619e007"
+    },
+    {
+      "source": "pilots/runtime_execution/catalog_operator.py",
+      "packaged": "ailee_interop/_history_v47/runtime_execution/catalog_operator.py",
+      "source_sha256": "31bf9d2e39f94a2c5c262c76060ea60f627207f0adba526634b0eec79219b553",
+      "packaged_sha256": "2e0eb2b61fc8fc9eeafe3607ca1a36a7381f201c329d8624886509b1f264a258"
+    },
+    {
+      "source": "pilots/runtime_execution/journal.py",
+      "packaged": "ailee_interop/_history_v47/runtime_execution/journal.py",
+      "source_sha256": "d7032d2d2099f6ead794f09376d47a959465987e9cd437d652fa1e5b0d92eef4",
+      "packaged_sha256": "324e04fc72a34d1dcfbbe4b45e20ea08a21c916c55f396a9d0dd75c56360a883"
+    },
+    {
+      "source": "pilots/runtime_execution/profile.py",
+      "packaged": "ailee_interop/_history_v47/runtime_execution/profile.py",
+      "source_sha256": "286d7f5bff18adf4b858d97db8b74d7175d925913a6dd9da02171cf45550161d",
+      "packaged_sha256": "286d7f5bff18adf4b858d97db8b74d7175d925913a6dd9da02171cf45550161d"
+    },
+    {
+      "source": "pilots/runtime_execution/catalog_worker.cjs",
+      "packaged": "ailee_interop/_history_v47/runtime_execution/catalog_worker.cjs",
+      "source_sha256": "141c4084c4f36bcfe1644ad25ccf0ff8d4a543a1c65c267dd6e674fa3e970390",
+      "packaged_sha256": "141c4084c4f36bcfe1644ad25ccf0ff8d4a543a1c65c267dd6e674fa3e970390"
+    },
+    {
+      "source": "pilots/interchange/__init__.py",
+      "packaged": "ailee_interop/_history_v47/interchange/__init__.py",
+      "source_sha256": "42a9d0056ae42f0581df4f79e8aa8f664ae235b6ac6c3f6b32593389abcf7a94",
+      "packaged_sha256": "42a9d0056ae42f0581df4f79e8aa8f664ae235b6ac6c3f6b32593389abcf7a94"
+    },
+    {
+      "source": "pilots/interchange/__main__.py",
+      "packaged": "ailee_interop/_history_v47/interchange/__main__.py",
+      "source_sha256": "7bce7e688bf5b8f561107b2f8c181137fea6478a296ee9dfca6319c0b2022b51",
+      "packaged_sha256": "7bce7e688bf5b8f561107b2f8c181137fea6478a296ee9dfca6319c0b2022b51"
+    },
+    {
+      "source": "pilots/interchange/cli.py",
+      "packaged": "ailee_interop/_history_v47/interchange/cli.py",
+      "source_sha256": "8c2740f86bd26183ac525c130fb48894fc9de569ae00552189b50f27ce0dd16c",
+      "packaged_sha256": "f214a77b8505578a27f122fac2be9875bd012ffdeca2d9890b92b0f8c713580e"
+    },
+    {
+      "source": "pilots/interchange/contract.py",
+      "packaged": "ailee_interop/_history_v47/interchange/contract.py",
+      "source_sha256": "7a3e61f38c11a76bc7a575332916527905df6b8ff6036e0b5c2dbbe75cf86dde",
+      "packaged_sha256": "8ac3fa4f7efaaa3c89a12d10ee13f05999edc5db21e248abf07feba085d48413"
+    },
+    {
+      "source": "pilots/interchange/exporter.py",
+      "packaged": "ailee_interop/_history_v47/interchange/exporter.py",
+      "source_sha256": "931a3a35dca52d17447a3527e08dfa9fcdeddfb404bfa82f1317eb276242973c",
+      "packaged_sha256": "6f7656472fb93c2552a3dc1538601118d0a11faff7c165200b0fbed4e9b5e133"
+    },
+    {
+      "source": "pilots/interchange/importer.py",
+      "packaged": "ailee_interop/_history_v47/interchange/importer.py",
+      "source_sha256": "91a0894060bda1ad653e4e4df2eb0740f4ed1f64d0232213347268f8140d9f1c",
+      "packaged_sha256": "b7c736d841c44027f177e77f9e150568fc67748a0780d9d0ad67add85529f9f4"
+    },
+    {
+      "source": "pilots/interchange/store.py",
+      "packaged": "ailee_interop/_history_v47/interchange/store.py",
+      "source_sha256": "e982758983b42f448e83006b815d10f66aefd7cf640011bd65a1912f730b4f9b",
+      "packaged_sha256": "e21dab1ab91357aa45ea8cb519514cd33c4ad3c66a40c48f8f51a74f1381047d"
+    },
+    {
+      "source": "pilots/interchange/transport.py",
+      "packaged": "ailee_interop/_history_v47/interchange/transport.py",
+      "source_sha256": "d237d8a6faa016ab6ed8edd23c77d2419783cc0f98bb16e42ec0073fb0948503",
+      "packaged_sha256": "d237d8a6faa016ab6ed8edd23c77d2419783cc0f98bb16e42ec0073fb0948503"
+    }
+  ],
+  "transforms": [
+    "absolute pilots imports rewritten to private SDK namespace",
+    "CLI program label changed to ailee-interop history"
+  ]
+}

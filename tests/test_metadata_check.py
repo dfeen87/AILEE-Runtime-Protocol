@@ -85,10 +85,13 @@ class MetadataCheckTests(unittest.TestCase):
         sdk_init = (ROOT / "sdk/ailee-interop/ailee_interop/__init__.py").read_text(encoding="utf-8")
         rust_cargo = (ROOT / "sdk/ailee-verify/Cargo.toml").read_text(encoding="utf-8")
         wire_spec = (ROOT / "spec/v1/WIRE_SPEC_V1.md").read_text(encoding="utf-8")
-        self.assertRegex(sdk_pyproject, r'(?m)^version = "1\.0\.0"$')
-        self.assertIn('__version__ = "1.0.0"', sdk_init)
+        sdk_version = re.search(r'(?m)^version = "(1\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"$', sdk_pyproject)
+        self.assertIsNotNone(sdk_version, "SDK must retain stable v1 compatibility")
+        self.assertIn(f'__version__ = "{sdk_version.group(1)}"', sdk_init)
+        dockerfile = (ROOT / "sdk/ailee-interop/Dockerfile").read_text(encoding="utf-8")
+        self.assertIn(f'org.opencontainers.image.version="{sdk_version.group(1)}"', dockerfile)
         # Additive verifier features may advance the independent v1 minor
-        # release. The wire contract stays frozen; the Python SDK remains 1.0.0.
+        # release. The wire contract stays frozen; additive SDK features use an independent v1 minor release.
         rust_version = re.search(r'(?m)^version = "(1\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"$', rust_cargo)
         self.assertIsNotNone(rust_version, "Rust verifier must retain stable major-version 1 compatibility")
         rust_lock = (ROOT / "sdk/ailee-verify/Cargo.lock").read_text(encoding="utf-8")

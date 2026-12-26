@@ -8,6 +8,8 @@ import shlex
 import sys
 from typing import Sequence
 
+from ailee_interop import __version__
+
 from ailee_interop.conformance import run_conformance_suite
 from ailee_interop.crypto import decode_hex, generate_role_keys, raw_json, save_role_keys
 from ailee_interop.graph import (
@@ -161,7 +163,9 @@ def _cmd_conformance(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="ailee-interop", description="AILEE Protocol v1 Interoperability CLI")
+    ap.add_argument("--version", action="version", version=f"ailee-interop {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("history", help="Bounded v47 history interchange and operator tooling (POSIX)")
 
     p_kg = sub.add_parser("keygen", help="Generate isolated Ed25519 + ML-DSA-65 + mTLS 1.3 role keys")
     p_kg.add_argument("--role", required=True)
@@ -210,8 +214,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == "history":
+        if sys.platform == "win32":
+            sys.stderr.write("History interchange requires a POSIX platform.\n")
+            return 1
+        from ._history_v47.interchange.cli import main as history_main
+        return history_main(arguments[1:])
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     return int(args.func(args))
 
 

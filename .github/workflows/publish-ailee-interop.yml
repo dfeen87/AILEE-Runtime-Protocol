@@ -22,7 +22,7 @@ permissions:
 jobs:
   build-and-verify:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -45,6 +45,15 @@ jobs:
               raise SystemExit(f"Tag version {tag_ver!r} != pyproject.toml version {pyproject_ver!r}")
           print(f"Verified tag matches ailee-interop=={pyproject_ver}")
           PY
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install independent locked verifier
+        run: |
+          rustup toolchain install 1.93.1 --profile minimal
+          cargo +1.93.1 install ailee-verify --version 1.1.0 --locked --root "$RUNNER_TEMP/history-verify"
+          echo "AILEE_VERIFY_BIN=$RUNNER_TEMP/history-verify/bin/ailee-verify" >> "$GITHUB_ENV"
+          echo "AILEE_INTEROP_REQUIRE_HISTORY_TESTS=1" >> "$GITHUB_ENV"
       - name: Build sdist and wheel from isolated out-of-repo copy & verify via twine + conformance
         run: |
           set -euo pipefail
@@ -59,6 +68,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/verify-venv"
           "$RUNNER_TEMP/verify-venv/bin/python" -m pip install --upgrade pip pytest
           "$RUNNER_TEMP/verify-venv/bin/python" -m pip install "$GITHUB_WORKSPACE/dist/"*.whl
+          export PATH="$RUNNER_TEMP/verify-venv/bin:$PATH"
           "$RUNNER_TEMP/verify-venv/bin/pytest" -v "$out_sdk/tests"
           "$RUNNER_TEMP/verify-venv/bin/ailee-interop" conformance --conformance-dir ./conformance/v1
       - uses: actions/upload-artifact@v4
