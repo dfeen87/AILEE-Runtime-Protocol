@@ -47,3 +47,10 @@ phase-pinned `V50_CONTINUITY_CLOCK`, run
 `python -m pilots.mainnet.tests.qualify_fee_policy` for the live public estimate
 against actual simulated native samples and controlled low/high quote cases.
 Unavailability is reported as a blocked live quote, not converted to a fake rate.
+
+The final integration regression uses an actual persisted simulated native
+runtime. The adviser has no side effects: at a low price it proposes the exact
+latest root; at a higher price it defers. The separate explicit native
+selection command, using the independently retained snapshot CAS pin, selects
+that precise root and rejects a replay of the prior snapshot pin. This is
+operator-controlled local selection, never permission to sign or broadcast.

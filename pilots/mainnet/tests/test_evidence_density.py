@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from pilots.mainnet import chain_view as cv,evidence_density as d
-from pilots.mainnet.tests.test_observatory import capsule_context,samples
+from pilots.mainnet.tests.test_observatory import capsule_context,samples,clock
 from pilots.mainnet.tests.test_upstream import bridge,binaries
 from pilots.mainnet.tests.test_anchor_set import step
 from pilots.mainnet.tests.qualify_peer_exchange import load,EXCHANGE

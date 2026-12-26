@@ -112,3 +112,27 @@ def test_timeout_and_invalid_worker_output_never_reuse_quote(monkeypatch):
         return subprocess.CompletedProcess(args,0,stdout=b"{}\n",stderr=b"")
     monkeypatch.setattr(f.subprocess,"run",malformed)
     assert f.fetch_isolated(NONCE,1) is None
+
+def test_advice_to_explicit_native_selection_preserves_exact_root(clock,tmp_path):
+    state=tmp_path/"policy-runtime"
+    args=("--continuity-scope",SCOPE,"--state-dir",state)
+    before=run(clock,*args,"--fast-ticks",100,"--simulate-external-outage")
+    before_sample=sample(before,110,(state/"runtime_meta.json").read_bytes())
+    ready=run(clock,*args,"--continuity-state-pin",before["continuity_snapshot_pin"],"--fast-ticks",500)
+    metadata=(state/"runtime_meta.json").read_bytes()
+    ready_sample=sample(ready,120,metadata)
+    assert ready["continuity"]["selected"] is None
+    low=advice((before_sample,ready_sample),1)
+    high=advice((before_sample,ready_sample),10)
+    assert high["status"]=="defer_fee_window" and high["candidate"] is None
+    assert low["status"]=="recommend_cumulative_selection"
+    assert (state/"runtime_meta.json").read_bytes()==metadata
+    # The independent operator, not the public quote, explicitly selects the
+    # native latest cumulative tip with its retained snapshot CAS pin.
+    chosen=run(clock,*args,"--continuity-state-pin",ready["continuity_snapshot_pin"],
+               "--fast-ticks",0,"--select-continuity-tip")
+    assert chosen["continuity"]["selected"]["root"]==low["candidate"]["root"]
+    assert chosen["continuity"]["selected"]["checkpoint_count"]==low["candidate"]["checkpoint_count"]
+    assert chosen["continuity"]["broadcast_authorized"] is False
+    run(clock,*args,"--continuity-state-pin",ready["continuity_snapshot_pin"],
+        "--fast-ticks",0,"--select-continuity-tip",ok=False)
