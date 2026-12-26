@@ -246,9 +246,11 @@ def test_real_process_exit_at_commit_boundaries(state, monkeypatch, phase):
 
 def test_worker_pipe_must_reach_eof(monkeypatch):
     import os
+    import io
 
     class ExitedWorkerWithOpenPipe:
         def __init__(self, *args, **kwargs):
+            self.stdin = io.BytesIO()
             read_fd, self.write_fd = os.pipe()
             os.write(self.write_fd, b"0000v1.2.3")
             self.stdout = os.fdopen(read_fd, "rb", buffering=0)

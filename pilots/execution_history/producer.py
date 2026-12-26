@@ -170,6 +170,7 @@ def _execute(artifact: bytes, data: bytes) -> tuple[str, bytes]:
 
 
 def _run_worker(artifact: bytes, data: bytes, worker: Path) -> tuple[str, bytes]:
+    require(type(data) is bytes and len(data) == 8, "INVALID_INPUT")
     node = shutil.which("node")
     require(node is not None, "ENGINE_UNAVAILABLE")
     try:
@@ -177,14 +178,17 @@ def _run_worker(artifact: bytes, data: bytes, worker: Path) -> tuple[str, bytes]
         # ten version bytes). Wait under a deadline before reading at most
         # one extra byte. An oversized writer that fills the pipe times out.
         with subprocess.Popen(
-            [node, "--no-addons", str(worker), artifact.hex(), data.hex()],
+            [node, "--no-addons", str(worker), artifact.hex()],
             env={},
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             bufsize=0,
         ) as child:
             try:
+                # Fixed-size input fits in the fresh pipe and stays out of argv.
+                require(child.stdin.write(data) == len(data), "WORKER_FAILED")
+                child.stdin.close()
                 status = child.wait(timeout=TIMEOUT_MS / 1000)
             except BaseException:
                 child.kill()

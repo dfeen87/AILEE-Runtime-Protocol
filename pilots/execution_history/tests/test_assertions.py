@@ -57,10 +57,14 @@ def test_worker_rejects_hex_aliases_and_unpinned_code():
     assert node is not None
     worker = Path(producer.__file__).with_name("worker.cjs")
     module = producer.ARTIFACT.hex()
-    data = "1100000019000000"
-    for code, args in ((module + "z", data), (module, data + "1"), (module[:-4] + "6c0b", data)):
+    data = bytes.fromhex("1100000019000000")
+    valid = subprocess.run(
+        [node, "--no-addons", worker, module], input=data, env={}, capture_output=True, timeout=5, check=False
+    )
+    assert valid.returncode == 0 and valid.stdout[:4] == (42).to_bytes(4, "little")
+    for code, payload in ((module + "z", data), (module, data[:-1]), (module, data + b"1"), (module[:-4] + "6c0b", data)):
         child = subprocess.run(
-            [node, "--no-addons", worker, code, args], env={}, capture_output=True, timeout=5, check=False
+            [node, "--no-addons", worker, code], input=payload, env={}, capture_output=True, timeout=5, check=False
         )
         assert child.returncode != 0 and child.stdout == b""
 
