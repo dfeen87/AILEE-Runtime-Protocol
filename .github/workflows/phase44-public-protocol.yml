@@ -56,7 +56,7 @@ permissions:
 jobs:
   phase44-gate:
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -130,6 +130,7 @@ jobs:
           set -euo pipefail
           docker build -t ailee-interop:phase44-test -f sdk/ailee-interop/Dockerfile sdk/ailee-interop
           docker run --rm --user 10001:10001 ailee-interop:phase44-test --help
+          docker run --rm --user 10001:10001 --entrypoint python -v "$PWD/sdk/ailee-interop/tests/smoke_history.py:/work/smoke_history.py:ro" ailee-interop:phase44-test /work/smoke_history.py
           docker run --rm --user 10001:10001 -v "$PWD/conformance/v1:/work/conformance:ro" \
             ailee-interop:phase44-test conformance --conformance-dir /work/conformance
           rm -rf "$RUNNER_TEMP/docker-hb" && mkdir -p "$RUNNER_TEMP/docker-hb"

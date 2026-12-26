@@ -1,6 +1,6 @@
 """Standalone interoperability SDK for AILEE Runtime Protocol Wire Specification v1."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 from ailee_interop.cbor import (
     MAX_ARRAY_ITEMS,

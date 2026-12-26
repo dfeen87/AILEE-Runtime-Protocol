@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       push_image:
-        description: "Push built container image to ghcr.io and attach build provenance attestation"
+        description: "Publish on a matching ailee-interop version tag only (false is dry run)"
         required: true
         default: false
         type: boolean
@@ -18,7 +18,7 @@ permissions:
 jobs:
   build-and-smoke:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -29,12 +29,15 @@ jobs:
         with:
           python-version: '3.11'
       - name: Enforce tag-to-version lock (fail closed on tag mismatch)
-        if: startsWith(github.ref, 'refs/tags/ailee-interop-v')
+        if: startsWith(github.ref, 'refs/tags/ailee-interop-v') || (github.event_name == 'workflow_dispatch' && inputs.push_image)
         run: |
           set -euo pipefail
           python - <<'PY'
           import os, tomllib
           from pathlib import Path
+          ref = os.environ["GITHUB_REF"]
+          if not ref.startswith("refs/tags/ailee-interop-v"):
+              raise SystemExit("Container publication requires an explicit SDK version tag")
           tag_ver = os.environ["GITHUB_REF_NAME"].removeprefix("ailee-interop-v")
           pyproject_ver = tomllib.loads(Path("sdk/ailee-interop/pyproject.toml").read_text())["project"]["version"]
           if tag_ver != pyproject_ver:
@@ -53,7 +56,11 @@ jobs:
       - name: Run non-root container CLI & 43-fixture conformance smoke check
         run: |
           set -euo pipefail
+          VERSION=$(python -c 'import tomllib; print(tomllib.load(open("sdk/ailee-interop/pyproject.toml","rb"))["project"]["version"])')
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' ghcr.io/dfeen87/ailee-interop:local-verify)" = "$VERSION"
+          test "$(docker run --rm --user 10001:10001 ghcr.io/dfeen87/ailee-interop:local-verify --version)" = "ailee-interop $VERSION"
           docker run --rm --user 10001:10001 ghcr.io/dfeen87/ailee-interop:local-verify --help
+          docker run --rm --user 10001:10001 --entrypoint python -v "$PWD/sdk/ailee-interop/tests/smoke_history.py:/work/smoke_history.py:ro" ghcr.io/dfeen87/ailee-interop:local-verify /work/smoke_history.py
           docker run --rm --user 10001:10001 -v "$PWD/conformance/v1:/work/conformance:ro" \
             ghcr.io/dfeen87/ailee-interop:local-verify conformance --conformance-dir /work/conformance
 
@@ -61,7 +68,7 @@ jobs:
     needs: build-and-smoke
     if: startsWith(github.ref, 'refs/tags/ailee-interop-v') || (github.event_name == 'workflow_dispatch' && inputs.push_image)
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -78,14 +85,23 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Read authoritative SDK version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import tomllib; print(tomllib.load(open("sdk/ailee-interop/pyproject.toml","rb"))["project"]["version"])')
+          test "$GITHUB_REF" = "refs/tags/ailee-interop-v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Compute image metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/dfeen87/ailee-interop
           tags: |
-            type=semver,pattern={{version}},prefix=ailee-interop-v
-            type=raw,value=1.0.0
+            type=raw,value=${{ steps.version.outputs.version }}
             type=sha,prefix=sha-
       - name: Push image to ghcr.io
         id: push

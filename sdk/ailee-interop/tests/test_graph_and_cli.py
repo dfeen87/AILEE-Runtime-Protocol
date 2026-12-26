@@ -79,7 +79,7 @@ def test_default_closed_opt_in_and_manifest_epistemics() -> None:
         opt_in_decision=dec_in,
         declared_manifest_digests=[],
     )
-    assert __version__ == "1.0.0"
+    assert __version__ == "1.1.0"
     assert pv1 is not None and pv2 is not None
     assert pv1["public_event_id"] != pv2["public_event_id"]
     for cfield in ("commit_grant_ref", "commit_workload_spec", "commit_io_pair", "commit_private_continuity_ref"):

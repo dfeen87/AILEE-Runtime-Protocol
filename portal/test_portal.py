@@ -53,6 +53,7 @@ def test_build_portal_dual_python_and_rust_verification_and_exact_mirrors(tmp_pa
     # Check well-known discovery & HTML landing page
     wk = json.loads((site_dir / ".well-known" / "ailee-node.json").read_bytes())
     assert wk["spec_version"] == "v1"
+    assert wk["sdk_versions"]["ailee-interop"] == bp.python_sdk_version
     assert wk["topology_mode"] == "single_operator_public_heartbeat"
     assert wk["epistemic_non_claims"]["private_workload_verified"] is False
     assert wk["epistemic_non_claims"]["independence_proven"] is False

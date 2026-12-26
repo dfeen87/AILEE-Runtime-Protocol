@@ -18,6 +18,7 @@ import tomllib
 from typing import Any
 from urllib.request import Request, urlopen
 
+from ailee_interop import __version__ as python_sdk_version
 from ailee_interop.crypto import (
     generate_role_keys,
     raw_json,
@@ -203,7 +204,7 @@ def _generate_heartbeat_bundle(now_utc_s: int) -> tuple[dict[str, Any], dict[str
             declared_region="us-east",
             declared_pki_ca="github-pages-oidc",
             declared_trust_root="ailee-reference-v1",
-            declared_runtime_lineage="python-ailee-interop-1.0.0",
+            declared_runtime_lineage=f"python-ailee-interop-{python_sdk_version}",
         ),
         build_dependency_manifest(
             role_id="node_executor",
@@ -217,7 +218,7 @@ def _generate_heartbeat_bundle(now_utc_s: int) -> tuple[dict[str, Any], dict[str
             declared_region="us-east",
             declared_pki_ca="github-pages-oidc",
             declared_trust_root="ailee-reference-v1",
-            declared_runtime_lineage="python-ailee-interop-1.0.0",
+            declared_runtime_lineage=f"python-ailee-interop-{python_sdk_version}",
             use_vcp_bundle=True,
         ),
         build_dependency_manifest(
@@ -232,7 +233,7 @@ def _generate_heartbeat_bundle(now_utc_s: int) -> tuple[dict[str, Any], dict[str
             declared_region="us-east",
             declared_pki_ca="github-pages-oidc",
             declared_trust_root="ailee-reference-v1",
-            declared_runtime_lineage="python-ailee-interop-1.0.0",
+            declared_runtime_lineage=f"python-ailee-interop-{python_sdk_version}",
         ),
     ]
     for wid in WITNESS_IDS:
@@ -249,7 +250,7 @@ def _generate_heartbeat_bundle(now_utc_s: int) -> tuple[dict[str, Any], dict[str
                 declared_region="us-east",
                 declared_pki_ca="github-pages-oidc",
                 declared_trust_root="ailee-reference-v1",
-                declared_runtime_lineage="python-ailee-interop-1.0.0",
+                declared_runtime_lineage=f"python-ailee-interop-{python_sdk_version}",
             )
         )
     manifest_digests = [m["manifest_digest"] for m in manifests]
@@ -586,7 +587,7 @@ def _render_index_html(
 
   <div class="card">
     <h2>2-Line Offline Verification</h2>
-    <p>Verify the latest public-only heartbeat bundle completely offline using Python (<code>ailee-interop==1.0.0</code>) or Rust (<code>ailee-verify=={html.escape(rust_ver)}</code>):</p>
+    <p>Verify the latest public-only heartbeat bundle completely offline using Python (<code>ailee-interop=={html.escape(python_sdk_version)}</code>) or Rust (<code>ailee-verify=={html.escape(rust_ver)}</code>):</p>
 <pre>pip install ailee-interop
 curl -sSL {PORTAL_BASE_URL}/heartbeat/latest/bundle.tar.gz | tar -xz &amp;&amp; ailee-interop verify-public-bundle --bundle-dir ./public_evidence_bundle</pre>
 <pre># Independent Rust verifier parity check:
@@ -747,7 +748,7 @@ def build_portal(
         "private_workload_verified": False,
         "independence_proven": False,
         "canary_leaks": 0,
-        "python_verifier": {"package": "ailee-interop==1.0.0", "verdict": dual_verdict["python_verdict"]},
+        "python_verifier": {"package": f"ailee-interop=={python_sdk_version}", "verdict": dual_verdict["python_verdict"]},
         "rust_verifier": {"package": f"ailee-verify=={rust_ver}", "verdict": dual_verdict["rust_verdict"]},
     }
     verdict_bytes = raw_json(verdict_obj)
@@ -794,7 +795,7 @@ def build_portal(
     well_known = {
         "schema": "ailee-well-known-node-v1",
         "spec_version": "v1",
-        "sdk_versions": {"ailee-interop": "1.0.0", "ailee-verify": rust_ver},
+        "sdk_versions": {"ailee-interop": python_sdk_version, "ailee-verify": rust_ver},
         "protocol_versions_supported": ["ailee-vcp-wire/42a-v1", "ailee-vcp-wire/42b-v1", "ailee-vcp-wire/42d-v1"],
         "topology_mode": "single_operator_public_heartbeat",
         "reference_operator_id": "reference-ailee-node",
