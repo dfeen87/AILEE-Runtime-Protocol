@@ -1,5 +1,5 @@
 /**
- * AILEE Trust Layer v46.0.0 - ALCOA Ledger Mirror
+ * AILEE Trust Layer v47.0.0 - ALCOA Ledger Mirror
  */
 
 export interface AlcoaEntry {

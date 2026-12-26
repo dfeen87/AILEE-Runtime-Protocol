@@ -14,7 +14,29 @@
 
 ---
 
-Current Version number: 46.0.0
+Current Version number: 47.0.0
+
+## v47.0.0 — Cross-Operator Verifiable History Interoperability
+
+ARP 47 introduces the bounded `ailee-history-interchange/1` format, deterministic
+offline export and independently verified import, recipient-owned sealed peer
+stores and retained checkpoint advancement. Default-off, pull-only local-file
+and TLS 1.3 mutual-authentication transport exchange content-addressed histories
+without granting authority over the recipient's runtime or modifying its trust
+policy. The existing independently installed Rust verifier 1.1.0 replays the
+two supported deterministic Wasm workloads offline.
+
+Phases 47A–47G include 31 interchange vectors, isolated two-operator
+qualification, 52 targeted hardening regression cases and 103 interchange
+tests. These results describe a single-host local qualification, not proof of
+independent administration, arbitrary Wasm execution, global non-equivocation,
+historical physical execution or live Bitcoin finality. Separate-host network
+qualification remains a future milestone.
+
+[Interchange contract](docs/INTEROPERABILITY_V47.md) ·
+[Operator guide](docs/OPERATOR_INTEROP_GUIDE.md) ·
+[47G qualification](docs/QUALIFICATION_47G.md) ·
+[v47 release notes](CHANGELOG.md#v4700--cross-operator-verifiable-history-interoperability)
 
 ## v46.0.0 — Verifiable Execution Histories
 

@@ -12,7 +12,7 @@
 #endif
 
 #ifndef AILEE_PROTOCOL_VERSION
-#define AILEE_PROTOCOL_VERSION "46.0.0"
+#define AILEE_PROTOCOL_VERSION "47.0.0"
 #endif
 
 namespace ailee {

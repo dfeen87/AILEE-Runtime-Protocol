@@ -4,7 +4,7 @@ Worktree: `/Users/donfeeney/.gemini/antigravity/scratch/ailee-v47-interop`
 Branch: `feature/v47-interoperability`
 Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`, containing ARP `v46.0.0` merge commit `a359fde`)
 
-The independent review of `49eb2eb` identified defects in 47F. Phase 47G addresses them locally. The [47G qualification record](../../docs/QUALIFICATION_47G.md) supersedes earlier readiness statements. The runtime remains at `46.0.0`, the verifier at `1.1.0` and the Python SDK at `1.0.0`. Hosted CI and separate-host validation remain unverified.
+The independent review of `49eb2eb` identified defects in 47F. Phase 47G addresses them locally. The [47G qualification record](../../docs/QUALIFICATION_47G.md) supersedes earlier readiness statements. The runtime candidate has been reconciled to `47.0.0` following the qualified 47G checkpoint; the verifier remains at `1.1.0` and the Python SDK at `1.0.0`. Historical qualification results below predate the version-only release preparation. Hosted CI and separate-host validation remain unverified.
 
 ---
 
@@ -169,5 +169,5 @@ The independent review of `49eb2eb` identified defects in 47F. Phase 47G address
 - **Don's personal repeat run**: execute `sh pilots/interchange/demo_47e.sh` with DOT/Astra reviewing.
 - Review the 47G corrections before publication. Push and PR require separate authorization.
 - **Hosted CI** remains pending. The v47 workflow runs v46 pilots and the v46 demo on interchange changes. The frozen execution-history workflow has its own path filters and requires a separately authorized manual run on an interchange-only revision.
-- **Version metadata**: bump runtime metadata to `47.0.0` only after all gates pass; do not overwrite `ailee-verify 1.1.0` or `ailee-interop 1.0.0`.
+- **Version metadata**: the local release candidate is `47.0.0`. Require metadata checks and hosted CI on the exact versioned head before release; preserve `ailee-verify 1.1.0` and `ailee-interop 1.0.0`.
 - **Independent environments / external operator**: both operators ran on one macOS host under UID `501`; separate-host and authorized external third-party operator runs remain separate open milestones.
