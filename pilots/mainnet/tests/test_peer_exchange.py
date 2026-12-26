@@ -171,3 +171,55 @@ def test_bidirectional_local_socket_framing_and_no_truncation():
         left.sendall(struct.pack(">I",20)+b"x");left.shutdown(socket.SHUT_WR)
         with pytest.raises(cv.ViewRefused):
             p.read_frame(right,time.monotonic()+2)
+
+
+def test_retained_peer_prefix_must_survive_even_if_new_head_is_valid(bridge,binaries):
+    _,_,previous,old_head=signed_sequence("peer-a",[0,1,2])
+    # Reorg is legal with a new sequence after the original signed prefix.
+    result=verify(bridge,binaries,"peer-a",[0,1,2,None,3,4],
+                  retained_sequence=3,retained_body_digest=old_head)
+    assert result["retained_prefix_matched"] is True
+    assert result["body_digests"][2]==body_head(previous[2])
+    # This is a different valid v50E journal at the same peer sequence;
+    # independently selecting its new head must not erase the retained one.
+    with pytest.raises(cv.ViewRefused,match="ERR_PEER_RETAINED_PREFIX"):
+        verify(bridge,binaries,"peer-a",[0,1,3,4],
+               retained_sequence=3,retained_body_digest=old_head)
+
+
+def test_same_tip_shallow_proof_asymmetry_is_not_equivocation(bridge,binaries):
+    ar,ac,ae,ah=signed_sequence("peer-a",[0,1])
+    br,bc,be,bh=signed_sequence("peer-b",[0,1])
+    record=json.loads(br[-1])
+    for cand in record["candidates"]:
+        cand["inclusion"]=None
+    br[-1]=cv.canonical(record)
+    body=json.loads(be[-1])["body"]
+    body["record_sha256"]=record_hash(br[-1])
+    be[-1]=sign("peer-b",body);bh=body_head(be[-1])
+    raw,admin,pins=material()
+    result=p.reconcile(p.pack_exchange(ar,ae),ac,ah,p.pack_exchange(br,be),bc,bh,trust(),cv.sha(trust()),
+                       raw,COMMITMENT,bridge,admin,binaries,**pins)
+    assert result["status"]=="common_chain_view"
+    assert result["proof_asymmetry"] is True and result["local_reconciliation_required"] is True
+    assert result["equivocation_detected"] is False
+    assert not result["a"]["journal"]["observations"][-1]["qualified_txids"]
+    assert not result["b"]["journal"]["observations"][-1]["qualified_txids"]
+
+
+def test_transmitted_bundle_verifies_without_preinstalled_history_material(bridge,binaries):
+    records,contexts,envelopes,head=signed_sequence("peer-a",[0,1,2])
+    exchange=p.pack_exchange(records,envelopes)
+    raw,admin,pins=material()
+    bundle=p.pack_evidence_bundle(exchange,raw,bridge,admin)
+    # Receiver supplies only its own trust+retained pins, local verification
+    # binaries and selected view context. All source evidence is transported.
+    result=p.verify_evidence_bundle(bundle,contexts,"peer-a",head,trust(),cv.sha(trust()),
+                                    COMMITMENT,binaries,**pins)
+    assert result["source_material_replayed"] is True
+    assert result["journal"]["observations"][-1]["qualified_commitment_count"]==1
+    altered=json.loads(bundle)
+    altered["bridge"]["trust_a"]=altered["bridge"]["trust_b"]
+    with pytest.raises(cv.ViewRefused):
+        p.verify_evidence_bundle(cv.canonical(altered),contexts,"peer-a",head,trust(),cv.sha(trust()),
+                                 COMMITMENT,binaries,**pins)
