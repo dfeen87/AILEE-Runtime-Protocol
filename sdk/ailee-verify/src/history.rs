@@ -6,6 +6,8 @@ mod checkpoint;
 pub use checkpoint::HistoryChecks;
 mod operator;
 mod wasm;
+#[cfg(test)]
+mod experimental_wasm;
 
 use std::collections::BTreeSet;
 use std::path::Path;
