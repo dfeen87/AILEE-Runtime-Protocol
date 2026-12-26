@@ -41,7 +41,9 @@ physical execution time nor operational authority is established.
 | Frozen spec/v1 conformance, empty PATH | 43/43 |
 | Native pair on retained actual Core regtest evidence | Original and replacement pair accepted; A survives, old B rejected |
 | RustSec dependency audit | Passed (100 locked dependencies) |
-| Runtime version metadata | 49.0.0 unchanged |
+| Runtime version metadata | 49.0.0 unchanged; YAML/TOML validated |
+| Clean locked crate package and build | Passed (102 files) |
+| Packaged-source native anchor CLI tests | 5/5 passed |
 
 Five new CLI test groups cover valid pair and reversed labels, shallow
 confirmation refusal of order, retained A and stale B at replacement tip,
