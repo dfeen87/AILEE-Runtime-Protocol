@@ -1,8 +1,8 @@
-# `ailee-verify` (`v1.0.1`)
+# `ailee-verify` (`v1.1.0`)
 
 Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-`ailee-verify` tracks frozen `spec/v1` (`1.0.x` patch series), contains zero Python/Node/research-directory dependencies, and independently verifies:
+`ailee-verify` preserves frozen `spec/v1` compatibility and is versioned independently from runtime releases, contains zero Python/Node/research-directory dependencies, and independently verifies:
 - Strict RFC 8949 §4.2 deterministic CBOR with pre-authentication bounds prior to crypto,
 - Dual-profile Ed25519 + pure FIPS 204 ML-DSA-65 signatures (`ctx = ""` vs. `ctx = "ambient-vcp-v4-hybrid-auth"`), HashML-DSA rejection, and decoded raw public-key distinctness (`32B` / `1,952B`),
 - `canonical_request_digest`, `validate_canonical_request_bytes`, `slot_key`, `idempotency_key`, and 14-key `IDEMPOTENCY_CONFLICT` reject privacy,
@@ -40,12 +40,11 @@ The supported round strategies are sample-weighted FedAvg, single-winner Krum, c
 
 `verify-dual-clock` reports checkpoint consistency separately from inclusion under an independently trusted mainnet tip. Pass the tip as `--trusted-mainnet-tip`. Each settled checkpoint requires a `bitcoin_anchor_proof` bound to its transaction, block, local commitment, and confirmations to obtain the conditional mainnet verdict.
 
-### Execution history pilot in this source tree
+### Execution history verification and independent replay
 
-For locally selected keys, see the [offline operator guide](../../pilots/execution_history/OPERATOR.md)
-and `verify-operator-history --help`. This mode requires an external trust file and pin.
+For locally selected keys, see the [offline operator guide](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/v46.0.0/pilots/execution_history/OPERATOR.md), the [v46 bounded runtime catalog guide](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/v46.0.0/pilots/runtime_execution/README.md), and `verify-operator-history --help`. This mode requires an external trust file and independently obtained pin. Catalog verification authenticates the exact add/multiply module, input and receipt for every event, independently replays each result, and reports per-event module identity. It validates retained checkpoints and persistent witness evidence; production host activity, exact time and global non-equivocation are not established.
 
-The two unreleased commands below use a separate qualification format.
+The two commands below use a separate public-fixture qualification format.
 From the crate directory after building this checkout, run
 
 ```sh
@@ -62,5 +61,5 @@ The second also interprets the exact pinned Wasm and compares every output.
 Only the second can return `replay_verified: true`. The public test keys
 convey no operational authority. Neither verdict establishes historical
 execution, exact time, proof or completeness. Both commands run offline
-without Node or Python. See the [pilot guide](../../pilots/execution_history/README.md)
+without Node or Python. See the [pilot guide](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/v46.0.0/pilots/execution_history/README.md)
 for the signed false output and altered module controls.

@@ -1,7 +1,7 @@
 [package]
 name = "ailee-verify"
-# Tracks frozen spec/v1 wire contract (1.0.x patch line) independently of repo releases.
-version = "1.0.1"
+# Tracks frozen spec/v1 compatibility independently of repo releases; additive verifier features use minor releases.
+version = "1.1.0"
 edition = "2021"
 license = "MIT"
 description = "Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Spec v1"
