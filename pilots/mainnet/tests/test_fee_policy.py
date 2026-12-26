@@ -9,7 +9,7 @@ NONCE="ab"*32
 POLICY=dict(version="ailee-fee-policy/1",scope=SCOPE,min_interval_ticks=50,
             base_interval_ticks=200,max_interval_ticks=2000,reference_msat_vb=1000,
             risk_batch_checkpoints=100,max_unanchored_ticks=1500,max_unanchored_checkpoints=100,
-            max_fee_msat_vb=25000,max_fee_sats=5000,estimated_vbytes=200,max_quote_age_seconds=60)
+            max_fee_msat_vb=25000,max_fee_sats=5000,estimated_vbytes=200,max_quote_age_seconds=60,max_ticks_without_checkpoint=100)
 
 def policy(**updates):
     raw=cv.canonical({**POLICY,**updates});return raw,cv.sha(raw)
@@ -41,6 +41,7 @@ def test_low_cost_selects_one_cumulative_tip_high_cost_defers(unselected):
     assert lo["candidate"]["commitment_bytes"]==32 and lo["candidate"]["proposed_anchor_count"]==1
     assert lo["estimated_fee_sats"]==200 and hi["estimated_fee_sats"]==2000
     assert lo["independently_verified_execution_count"] is None
+    assert lo["local_checkpoints_per_estimated_vbyte"]=={"numerator":lo["local_checkpoint_count"],"denominator":200}
     assert lo["broadcast_authorized"] is lo["transaction_created"] is lo["execution_authorized"] is False
 
 def test_curve_monotonic_risk_and_fee_and_bounded():
@@ -93,3 +94,21 @@ def test_pin_and_policy_substitution_refuses(unselected):
 def test_stale_or_stalled_heartbeat_never_recommends(samples):
     r=advice((samples[2],samples[3]),1,q=quote(at=180),now=180)
     assert r["status"]=="hold_continuity_health"
+
+
+def test_exact_rate_precision_never_rounds_to_a_valid_quote():
+    with pytest.raises(cv.ViewRefused):
+        quote(body=b'{"fastestFee":1,"halfHourFee":1,"hourFee":1.000000000000000000000000000000001,"economyFee":1,"minimumFee":1}')
+
+def test_timeout_and_invalid_worker_output_never_reuse_quote(monkeypatch):
+    import subprocess
+    def timeout(args,**kw):
+        assert args[1:5]==["-B","-m","pilots.mainnet.fee_policy","--worker"]
+        assert kw["timeout"]==1 and kw["env"]=={"PATH":""}
+        raise subprocess.TimeoutExpired(args,1)
+    monkeypatch.setattr(f.subprocess,"run",timeout)
+    assert f.fetch_isolated(NONCE,1) is None
+    def malformed(args,**kw):
+        return subprocess.CompletedProcess(args,0,stdout=b"{}\n",stderr=b"")
+    monkeypatch.setattr(f.subprocess,"run",malformed)
+    assert f.fetch_isolated(NONCE,1) is None
