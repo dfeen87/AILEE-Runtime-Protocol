@@ -1,5 +1,5 @@
 """
-AILEE Runtime Protocol v45.0.0 legacy advisory API router (/v37 compatibility).
+AILEE Runtime Protocol v46.0.0 legacy advisory API router (/v37 compatibility).
 Provides REST endpoints for posture evaluation, governance approval gate, ALCOA ledger,
 compartment state machine, and regime interpretation.
 """
@@ -261,9 +261,9 @@ async def get_compartments():
 @router.get("/status")
 async def get_v37_status():
     return {
-        "version": "45.0.0",
+        "version": "46.0.0",
         "status": "OPERATIONAL",
-        "protocol": "AILEE-Trust-Layer-45.0.0",
+        "protocol": "AILEE-Trust-Layer-46.0.0",
         "advisory_only": True,
         "qualified_authorization": False,
         "multi_factor_governance": True,

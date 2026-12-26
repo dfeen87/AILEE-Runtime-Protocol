@@ -1,5 +1,9 @@
 # Execution history pilot
 
+For the v46 opt-in ARP runtime integration, catalog, persistent witness and
+qualification evidence, see the [Phase 6 runtime guide](../pilots/runtime_execution/README.md).
+The original offline qualification design below remains a historical checkpoint.
+
 Phase 0 checkpoint at `65cc4a98af737a5bd1d0c0cc3e92c32fbb268552` (#274).
 This additive, offline qualification path has its own version. Wire Spec v1,
 historical evidence, v45 services, transactions, proof backends and releases

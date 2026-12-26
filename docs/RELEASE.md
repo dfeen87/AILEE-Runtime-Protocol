@@ -1,6 +1,24 @@
 # Release Process (Draft)
 
-## Release candidate: 45.0.0
+## Release candidate: 46.0.0
+
+The v46 candidate introduces the bounded, default-off ARP execution-history
+pilot: authenticated add/multiply workloads, durable sealed receipts, independent
+Rust replay, retained checkpoints and persistent catalog witnesses. See the
+[release notes](../CHANGELOG.md#v4600--verifiable-execution-histories),
+[runtime guide](../pilots/runtime_execution/README.md), and
+[qualification record](../pilots/runtime_execution/STATUS.md).
+
+Require current C++/Python builds, metadata checks, locked Rust debug/release
+tests, full pilot/API and witness tests, frozen conformance, registry and portal
+checks, RFCXML checks and prior isolated regression gates. Hosted checks must
+pass on the exact release head. Runtime 46.0.0, frozen Python interop 1.0.0 and
+Rust verifier source 1.0.1 are versioned separately. The new verifier features
+require a separately versioned publication. Merge, tag, package publication and
+deployment remain distinct author-controlled actions. Scope is bounded local
+qualification, not arbitrary Wasm, physical execution proof or live finality.
+
+## Historical release candidate: 45.0.0
 
 The v45 candidate hardens the runtime and offline verifier and makes the
 signed L2 transaction envelope mandatory. See the

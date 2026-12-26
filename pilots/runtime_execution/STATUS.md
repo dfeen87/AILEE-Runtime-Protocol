@@ -226,3 +226,7 @@ Independent post-edit rerun in a fresh isolated Python 3.11 environment (`requir
 - `git diff --exit-code 65cc4a9 -- spec/v1 conformance/v1 vcp ':(glob)**/*v45*' sdk/ailee-verify/Cargo.toml sdk/ailee-verify/Cargo.lock sdk/ailee-interop/pyproject.toml`: exit 0 (empty).
 
 No push, PR, merge, tag, publish, deployment or mainnet action was performed. Hosted CI execution on a PR remains pending; local qualification remains bounded to loopback and the documented trust/custody limits.
+
+## v46.0.0 release-candidate version reconciliation
+
+Runtime metadata, changelog, release documentation and version assertions were reconciled to 46.0.0; historical v45 evidence, frozen Wire Spec v1, Python interop SDK 1.0.0 and Rust verifier source 1.0.1 remain unchanged. Independent post-version local verification in a disposable Python 3.11 environment (`requirements.txt`, `sdk/ailee-interop[dev]`, PyYAML) and fresh offline-locked Rust 1.93.1 CLI installation: `bash scripts/check-metadata.sh` passed, including CITATION YAML validation; fresh offline CMake build with `-DBUILD_TESTS=ON` succeeded; `ctest --output-on-failure` passed 19/19 in 4.91s; full repository pytest with the temporary native binary aliases passed 171 tests plus 13 subtests, one existing Pydantic deprecation warning, zero skips (26.22s); full pilot/API pytest passed 192/192 (87.77s). Temporary build aliases and disposable roots were cleaned. Hosted PR CI still needs to pass on the exact versioned head. No tag, merge, package publication, deployment or mainnet action is authorized by these checks.
