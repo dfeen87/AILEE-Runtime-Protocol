@@ -23,3 +23,22 @@ def test_auth_never_logs_credential_prefixes(monkeypatch, caplog):
         assert exc.value.status_code == 401
     assert key[:8] not in caplog.text
     assert attempted[:8] not in caplog.text
+
+
+@pytest.mark.parametrize("key,attempt,accepted", [
+    ("ascii-key", "ascii-key", True),
+    ("ascii-key", "\u00e9", False),
+    ("\u00e9", "\u00e9", True),
+    ("\u00e9", "e\u0301", False),
+    ("\ud800", "\ud800", True),
+    ("\ud800", "\ud801", False),
+])
+def test_bearer_exact_comparison_handles_unicode(monkeypatch, key, attempt, accepted):
+    monkeypatch.setattr(auth, "_api_key", key)
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=attempt)
+    if accepted:
+        assert asyncio.run(auth.verify_api_key(credentials)) == attempt
+    else:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(auth.verify_api_key(credentials))
+        assert exc.value.status_code == 401

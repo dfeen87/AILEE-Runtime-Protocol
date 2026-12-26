@@ -203,3 +203,11 @@ def test_single_corrupt_state_is_unavailable(op, tmp_path, bad_state):
                 bad_state = profile.encode_cbor(obj)
             db.execute("UPDATE journal SET snapshot=? WHERE id=1", (bad_state,))
         assert post(port, issue(op, "22" * 16))[0] == 503
+
+def test_non_ascii_bearer_rejected_without_reservation(op, tmp_path):
+    with server(op, tmp_path, "unicode-auth") as (_, port):
+        status, _ = post(port, issue(op, "71" * 16), "\u00e9")
+        assert status == 401
+    with producer._transaction(op.state) as db:
+        _, committed, pending = producer._load(db, op.scope.history_id, op.scope)
+    assert committed["events"] == [] and pending is None

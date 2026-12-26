@@ -36,3 +36,7 @@ The shared ARP API authentication layer previously logged the first eight charac
 The service validates canonical grant bytes and their signature against its fixed scope before dispatch. Caller grant validation failures return a generic rejection; after that boundary, unexpected pilot errors from dispatch or journal validation return unavailable rather than being misclassified by a shared error code. Explicit conflict, unresolved hold and history-full conditions remain conflicts. Dispatch still revalidates the same immutable bytes before reserving; no new caller-selected trust is introduced.
 
 Real API regressions cover malformed and wrong-shape CBOR without a reservation, followed by a successful valid request, and truncated, wrong-shape and bad-signature stored snapshots returning unavailable in both profiles. These cases do not establish recovery from corruption or protection against filesystem rollback; use independently retained checkpoints and the stated host trust boundary.
+
+## Shared bearer input boundary
+
+The auth layer compares exact encoded strings using `compare_digest`, avoiding a non-ASCII `str` exception. It does not normalize Unicode, guarantee header transport encoding, or replace the signed grant and trust pin. Use generated high-entropy ASCII bearer keys. Local unit and loopback regression details, including the failed runs, are in STATUS.md. This is one narrow fix, not completion of the adversarial review.

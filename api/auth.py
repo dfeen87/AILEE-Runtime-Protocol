@@ -70,7 +70,10 @@ async def verify_api_key(
     """
     api_key = get_api_key()
 
-    if not hmac.compare_digest(credentials.credentials, api_key):
+    # Compare exact code points as bytes; compare_digest rejects non-ASCII str.
+    # surrogatepass also keeps unusual environment strings distinct and reversible.
+    if not hmac.compare_digest(credentials.credentials.encode("utf-8", "surrogatepass"),
+                               api_key.encode("utf-8", "surrogatepass")):
         logger.warning("Invalid API key attempt")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
