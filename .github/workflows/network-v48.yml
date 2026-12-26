@@ -42,6 +42,17 @@ jobs:
           RUN_ROOT="$(mktemp -d)"
           RUN_ROOT="$(cd "$RUN_ROOT" && pwd -P)"
           trap 'rm -rf "$RUN_ROOT"' EXIT
+          umask 077
+          # Hosted Node tool caches can have group-writable executables.
+          # The operator must reject those. Provision the exact selected
+          # bytes as a private executable instead of weakening that guard
+          # or modifying the shared runner cache.
+          NODE_SOURCE="$(command -v node)"
+          mkdir -m 0700 "$RUN_ROOT/node-bin"
+          install -m 0500 "$NODE_SOURCE" "$RUN_ROOT/node-bin/node"
+          cmp "$NODE_SOURCE" "$RUN_ROOT/node-bin/node"
+          export PATH="$RUN_ROOT/node-bin:$PATH"
+          node --version
           python -m venv "$RUN_ROOT/venv"
           export PATH="$RUN_ROOT/venv/bin:$PATH"
           export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
