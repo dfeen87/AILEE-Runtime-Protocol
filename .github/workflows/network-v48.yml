@@ -1,0 +1,59 @@
+name: Network v48 qualification
+on:
+  pull_request:
+    paths:
+      - 'pilots/network/**'
+      - 'pilots/interchange/**'
+      - 'pilots/execution_history/**'
+      - 'pilots/runtime_execution/**'
+      - 'sdk/ailee-interop/**'
+      - 'sdk/ailee-verify/**'
+      - 'requirements.txt'
+      - 'docs/NETWORK_CONTRACT_V48.md'
+      - 'docs/CUSTODIAN_48D.md'
+      - 'docs/CUSTODIAN_TRANSPORT_48E1.md'
+      - 'docs/QUALIFICATION_48F_LOCAL_SMOKE.md'
+      - '.github/workflows/network-v48.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  network:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Qualify installed artifacts and the disposable network lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUN_ROOT="$(mktemp -d)"
+          RUN_ROOT="$(cd "$RUN_ROOT" && pwd -P)"
+          trap 'rm -rf "$RUN_ROOT"' EXIT
+          python -m venv "$RUN_ROOT/venv"
+          export PATH="$RUN_ROOT/venv/bin:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+          export AILEE_INTEROP_REQUIRE_HISTORY_TESTS=1
+          unset PYTHONPATH
+          # Install a wheel rather than an editable SDK: operator validation
+          # checks the actual installed package tree and RECORD.
+          python -m pip install -r requirements.txt 'sdk/ailee-interop[dev]'
+          rustup toolchain install 1.93.1 --profile minimal
+          cargo +1.93.1 install --locked --path sdk/ailee-verify --root "$RUN_ROOT/verify"
+          export AILEE_VERIFY_BIN="$RUN_ROOT/verify/bin/ailee-verify"
+          export PATH="$RUN_ROOT/verify/bin:$PATH"
+          "$AILEE_VERIFY_BIN" --version
+          ailee-interop --version
+          python -B -m pytest -o addopts='' -q -p no:cacheprovider --basetemp="$RUN_ROOT/network" pilots/network/tests

@@ -14,7 +14,38 @@
 
 ---
 
-Current Version number: 47.0.0
+Current Version number: 48.0.0
+
+## v48.0.0 — Verifiable History Network Pilot
+
+ARP 48 extends the v47 history-interchange foundation into a bounded,
+default-off two-producer pull network. Separately scoped producer, witness,
+outbox, relying-party and continuity-custodian components exchange signed
+histories through authenticated TLS, independently replay them with the pinned
+native verifier, and retain recipient-owned checkpoints. Durable attempt
+reservations, exact-head CAS, idempotent recovery and signed continuity proofs
+protect accepted history under the stated surviving-reference assumptions.
+The versioned private custodian RPC/2 requires a short-lived, one-use,
+request-bound admission permit before admitting either mutation.
+
+Local qualification combines 158 network regression cases with an integrated
+two-history smoke demonstration of real TLS delivery, native replay, extension,
+duplicate delivery, peer outage isolation and custodian/relying restart.
+The independent SDK 1.1.0, Rust verifier 1.2.0 and frozen v1 specifications
+retain their separate versions.
+
+**Qualification boundary:** this is a single-host synthetic operator-network
+pilot, not evidence of independent administration, distinct restore domains,
+hardware power-loss durability, historical physical execution, global
+non-equivocation, exact time or live Bitcoin settlement. Phase 48E.2 remains
+blocked pending actual separate-host qualification. The transport stays
+default-off, and remote evidence confers no local execution authority.
+
+[Network contract](docs/NETWORK_CONTRACT_V48.md) ·
+[Custody and recovery](docs/CUSTODIAN_48D.md) ·
+[RPC/2 transport](docs/CUSTODIAN_TRANSPORT_48E1.md) ·
+[Integrated smoke demonstration](docs/QUALIFICATION_48F_LOCAL_SMOKE.md) ·
+[v48 release notes](CHANGELOG.md#v4800--verifiable-history-network-pilot)
 
 ## v47.0.0 — Cross-Operator Verifiable History Interoperability
 

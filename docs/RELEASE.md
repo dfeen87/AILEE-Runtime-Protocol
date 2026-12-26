@@ -1,6 +1,24 @@
 # Release Process (Draft)
 
-## Release candidate: 47.0.0
+## Release candidate: 48.0.0
+
+The v48 candidate adds a default-off, bounded two-history network pilot,
+operator handoff and TLS pull, persisted synchronization and continuity custody,
+authenticated ancestry, remote one-shot RPC/2 admission and recovery.
+See [release notes](../CHANGELOG.md#v4800--verifiable-history-network-pilot),
+[RPC/2 runbook](CUSTODIAN_TRANSPORT_48E1.md) and the
+[integrated local smoke evidence](QUALIFICATION_48F_LOCAL_SMOKE.md).
+
+Require the full local network suite, current C++/Python builds, metadata,
+locked Rust debug/release, frozen dual-verifier conformance, prior v46/v47
+and SDK regression gates, independent adversarial review, and hosted
+Linux/macOS network checks on the exact versioned PR head. Runtime 48.0.0,
+SDK 1.1.0 and verifier 1.2.0 remain separately versioned. The scope is a
+single-host-qualified pilot; 48E.2 independent-host/admin/restore-domain and
+real power-loss qualification remains blocked. Merge, tag, publishing and
+deployment are separate author-controlled steps, not authorized by a green PR.
+
+## Historical release candidate: 47.0.0
 
 The v47 candidate adds bounded cross-operator execution-history interchange,
 offline verified import, sealed recipient-owned peer stores and default-off

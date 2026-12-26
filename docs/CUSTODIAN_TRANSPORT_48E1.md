@@ -1,8 +1,10 @@
 # Phase 48E.1 — Private mTLS Continuity Custodian Transport
 
 Builds additively on Phase 48D commit `e25006001e1097c5a3fd8e6ff4b26b0ea3ad4e07`
-(`codex/v48d-remediation`). All existing artifact versions remain unchanged:
-runtime `47.0.0`, SDK `ailee-interop 1.1.0`, verifier `ailee-verify 1.2.0`,
+(`codex/v48d-remediation`). Implementation was qualified against runtime
+`47.0.0` before the repository candidate advanced to `48.0.0`; independently
+versioned artifacts remain unchanged: SDK `ailee-interop 1.1.0`, verifier
+`ailee-verify 1.2.0`,
 interchange wire format `ailee-history-interchange/1`, handoff response
 `ailee-signing-handoff-response/2`, and custody protocol
 `ailee-continuity-custodian/1` (`record/1`, `receipt/1`, `read/1`, `read/2`,
@@ -91,7 +93,7 @@ Response envelopes (closed canonical JSON):
 Binary fields use strict canonical padded RFC 4648 base64 (`validate=True` plus
 exact `b64encode` round-trip check; expansion `((n + 2) // 3) * 4`).
 
-Fixed `ROUTES` dispatch table (never `getattr(Custodian, user_input)`):
+Fixed `ROUTES` dispatch and explicit permit issuance (never `getattr(Custodian, user_input)`):
 
 | Route `<op>` | Request cap (B) | Response cap (B) | Underlying constants reused |
 | --- | ---: | ---: | --- |
@@ -244,7 +246,8 @@ python3 -B -m pilots.network.custodian_transport serve \
 | `ERR_CUSTODY_RPC_SCHEMA` | 400 | Non-canonical JSON, duplicate key, closed-schema violation, bad type, or bad base64/hex |
 | `ERR_CUSTODY_RPC_SIZE` | 413 | Request or response exceeded per-operation byte cap before allocation |
 | `ERR_CUSTODY_RPC_PROTOCOL` | 400 | Invalid HTTP framing, redirect, `Transfer-Encoding`, wrong `Host`/`Content-Type`, truncated body, or bad response envelope |
-| `ERR_CUSTODY_RPC_TIMEOUT` | 408 | Absolute monotonic deadline exceeded |
+| `ERR_CUSTODY_RPC_TIMEOUT` | 408 | Absolute monotonic deadline or permit lifetime exceeded |
+| `ERR_CUSTODY_RPC_PERMIT` | 400 | Missing, spent, foreign or mismatched live admission permit |
 | `ERR_CUSTODY_RPC_UNAVAILABLE` | 503/429 | Connection failure, drop, saturation, or rate limit |
 | `ERR_CUSTODY_TRANSPORT_TLS` | TLS | TLS != 1.3, bad CA/SPKI/SAN/EKU/validity, or handshake failure |
 | `ERR_CUSTODY_AUTH` | 403 | Unlisted client SPKI, unauthorized role/op, wrong `run_id`/`peer_id`, or signature mismatch |
