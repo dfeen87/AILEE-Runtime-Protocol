@@ -31,6 +31,7 @@ from api.routers import health, status, trust, l2, metrics, transactions, state,
 from api.security_audit import get_audit_logger, audit_log, AuditEventType, AuditEventSeverity
 from api.database import init_database, close_database
 from api.auth import init_api_key
+from api.routers import runtime_execution
 
 
 # Configure logging
@@ -176,6 +177,7 @@ async def lifespan(app: FastAPI):
             _keepalive_loop(settings.keepalive_interval_seconds)
         )
 
+    app.state.runtime_execution = runtime_execution.configure()
     yield
 
     # Shutdown
@@ -329,6 +331,8 @@ app.include_router(dual_clock.router, tags=["v39-Dual-Clock"])
 app.include_router(v39_governance.router, tags=["v39-Governance"])
 app.include_router(v39_independence.router, tags=["v39-Independence"])
 app.include_router(v39_epoch_recovery.router, tags=["v39-Epoch-Recovery"])
+
+app.include_router(runtime_execution.router, tags=["Runtime-Execution"])
 
 # Mount static files (web dashboard)
 # Serve index.html at root, other static files at /web

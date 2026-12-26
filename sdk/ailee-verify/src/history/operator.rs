@@ -28,6 +28,7 @@ pub(super) struct Trust {
     policy: Vec<u8>,
     signature: Vec<u8>,
     roles: [Vec<u8>; 3],
+    pub(super) catalog: bool,
 }
 
 impl Trust {
@@ -51,11 +52,12 @@ impl Trust {
             ],
         )?;
         need(
-            text(&pins, "version")? == "ailee-operator-trust/1"
+            matches!(text(&pins, "version")?, "ailee-operator-trust/1" | "ailee-runtime-operator-trust/1")
                 && text(&pins, "history_id")? == history_id,
             TRUST,
             "wrong trust version or history ID",
         )?;
+        let catalog = text(&pins, "version")? == "ailee-runtime-operator-trust/1";
         let root = bytes(&pins, "root", 32)?;
         let issuer = bytes(&pins, "issuer", 32)?;
         let executor = bytes(&pins, "executor", 32)?;
@@ -68,8 +70,9 @@ impl Trust {
             "duplicate key roles",
         )?;
 
+        let profile = if catalog { "ailee-runtime-execution/operator-v1" } else { "ailee-execution-history/operator-v1" };
         let Cbor::Map(mut scope) = Cbor::from_json(&json!({
-            "profile": "ailee-execution-history/operator-v1",
+            "profile": profile,
             "history_id": history_id,
             "mode": "offline_operator",
             "network": "synthetic-offline",
@@ -89,10 +92,26 @@ impl Trust {
         for (name, key) in [("root", root), ("issuer", issuer), ("executor", executor)] {
             scope.push((Cbor::Text(name.into()), Cbor::Bytes(key.to_vec())));
         }
-        scope.push((
-            Cbor::Text("artifact_sha256".into()),
-            Cbor::Bytes(decode_hex_exact(ARTIFACT, Some(32))?),
-        ));
+        if catalog {
+            scope.retain(|(key, _)| !matches!(key, Cbor::Text(s) if s == "operation"));
+            scope.push((Cbor::Text("catalog_version".into()), Cbor::Text("ailee-bounded-i32/catalog-v1".into())));
+            let mut modules = Vec::new();
+            for (digest, export) in [
+                (ARTIFACT, "add"),
+                ("887740eb3ee4bdebda9e3c13e06046464ae634f6e66cb537acb5fd2131ed2cf0", "mul"),
+            ] {
+                modules.push(Cbor::Map(vec![
+                    (Cbor::Text("sha256".into()), Cbor::Bytes(decode_hex_exact(digest, Some(32))?)),
+                    (Cbor::Text("export".into()), Cbor::Text(export.into())),
+                ]));
+            }
+            scope.push((Cbor::Text("catalog".into()), Cbor::Array(modules)));
+        } else {
+            scope.push((
+                Cbor::Text("artifact_sha256".into()),
+                Cbor::Bytes(decode_hex_exact(ARTIFACT, Some(32))?),
+            ));
+        }
         let policy = message("policy", &Cbor::Map(scope))?;
         need(
             sha256_bytes(&policy) == bytes(&pins, "policy_digest", 32)?,
@@ -105,6 +124,7 @@ impl Trust {
             policy,
             signature: signature.to_vec(),
             roles: [root, issuer, executor].map(|k| k.to_vec()),
+            catalog,
         })
     }
 

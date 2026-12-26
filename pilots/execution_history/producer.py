@@ -166,6 +166,10 @@ def _create_journal(path: Path, snapshot: bytes) -> None:
 
 def _execute(artifact: bytes, data: bytes) -> tuple[str, bytes]:
     require(artifact == ARTIFACT and len(data) == 8, "UNSUPPORTED_WORKLOAD")
+    return _run_worker(artifact, data, Path(__file__).with_name("worker.cjs"))
+
+
+def _run_worker(artifact: bytes, data: bytes, worker: Path) -> tuple[str, bytes]:
     node = shutil.which("node")
     require(node is not None, "ENGINE_UNAVAILABLE")
     try:
@@ -173,7 +177,7 @@ def _execute(artifact: bytes, data: bytes) -> tuple[str, bytes]:
         # ten version bytes). Wait under a deadline before reading at most
         # one extra byte. An oversized writer that fills the pipe times out.
         with subprocess.Popen(
-            [node, "--no-addons", str(Path(__file__).with_name("worker.cjs")), artifact.hex(), data.hex()],
+            [node, "--no-addons", str(worker), artifact.hex(), data.hex()],
             env={},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,

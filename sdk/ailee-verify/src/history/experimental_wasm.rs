@@ -1,15 +1,15 @@
 //! Isolated replay scaffold. Not an authenticated history verdict.
 use crate::crypto::sha256_bytes;
-const ADD: &str =
+pub(super) const ADD: &str =
     "0061736d0100000001070160027f7f017f030201000707010361646400000a09010700200020016a0b";
-const MUL: &str =
+pub(super) const MUL: &str =
     "0061736d0100000001070160027f7f017f03020100070701036d756c00000a09010700200020016c0b";
-const ADD_DIGEST: &str = "f61fd62f57c41269c3c23f360eeaf1090b1db9c38651106674d48bc65dba88ba";
-const MUL_DIGEST: &str = "887740eb3ee4bdebda9e3c13e06046464ae634f6e66cb537acb5fd2131ed2cf0";
+pub(super) const ADD_DIGEST: &str = "f61fd62f57c41269c3c23f360eeaf1090b1db9c38651106674d48bc65dba88ba";
+pub(super) const MUL_DIGEST: &str = "887740eb3ee4bdebda9e3c13e06046464ae634f6e66cb537acb5fd2131ed2cf0";
 
 /// Raw reproduction only: the caller must first authenticate the artifact,
 /// its policy and inputs and independently pin the authority and history.
-fn replay(artifact: &[u8], input: &[u8]) -> Result<[u8; 4], &'static str> {
+pub(super) fn replay(artifact: &[u8], input: &[u8]) -> Result<[u8; 4], &'static str> {
     if artifact.len() != 41 || input.len() != 8 {
         return Err("invalid length");
     }

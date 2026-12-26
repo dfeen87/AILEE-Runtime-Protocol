@@ -6,7 +6,6 @@ mod checkpoint;
 pub use checkpoint::HistoryChecks;
 mod operator;
 mod wasm;
-#[cfg(test)]
 mod experimental_wasm;
 
 use std::collections::BTreeSet;
@@ -88,6 +87,7 @@ fn supported_node(version: &str) -> bool {
 }
 
 struct CheckedEvent<'a> {
+    artifact: &'a [u8],
     input: &'a [u8],
     reported: &'a [u8],
     report: Value,
@@ -95,6 +95,7 @@ struct CheckedEvent<'a> {
 
 struct Authority<'a> {
     artifact: &'a [u8],
+    catalog: Option<[&'a [u8]; 2]>,
     policy_digest: [u8; 32],
     issuer: &'a [u8],
     executor: &'a [u8],
@@ -128,14 +129,30 @@ impl<'a> Authority<'a> {
             INVALID,
             "overlapping key roles",
         )?;
+        let catalog = if trust.is_some_and(|pins| pins.catalog) {
+            let items = field(bundle, "artifacts")?.as_array()
+                .ok_or_else(|| VerifyError::new(INVALID, "expected catalog artifacts"))?;
+            need(items.len() == 2, INVALID, "invalid artifact count")?;
+            let add = items[0].as_bytes().ok_or_else(|| VerifyError::new(INVALID, "invalid add"))?;
+            let mul = items[1].as_bytes().ok_or_else(|| VerifyError::new(INVALID, "invalid multiply"))?;
+            need(hex::encode(add) == experimental_wasm::ADD && hex::encode(mul) == experimental_wasm::MUL
+                && hex::encode(sha256_bytes(add)) == experimental_wasm::ADD_DIGEST
+                && hex::encode(sha256_bytes(mul)) == experimental_wasm::MUL_DIGEST,
+                INVALID, "artifact outside pinned catalog")?;
+            Some([add, mul])
+        } else { None };
+        let artifact = if let Some([add, _]) = catalog { add } else {
         let artifact = bytes(bundle, "artifact", wasm::MODULE_BYTES)?;
         need(
             sha256_bytes(artifact) == bytes(policy, "artifact_sha256", 32)?,
             INVALID,
             "artifact outside signed catalog",
         )?;
+            artifact
+        };
         Ok(Self {
             artifact,
+            catalog,
             policy_digest,
             issuer,
             executor,
@@ -145,7 +162,7 @@ impl<'a> Authority<'a> {
     }
 
     fn check_event<'b>(
-        &self,
+        &'b self,
         event: &'b Cbor,
         history_id: &str,
         seq: usize,
@@ -156,6 +173,19 @@ impl<'a> Authority<'a> {
         let grant = field(event, "grant")?;
         fields(grant, &["request", "signature"])?;
         let request = field(grant, "request")?;
+        if self.catalog.is_some() {
+        fields(
+            request,
+            &[
+                "history_id",
+                "nonce",
+                "policy_digest",
+                "input",
+                "input_sha256",
+                "module_sha256",
+            ],
+        )?;
+        } else {
         fields(
             request,
             &[
@@ -166,6 +196,7 @@ impl<'a> Authority<'a> {
                 "input_sha256",
             ],
         )?;
+        }
         let nonce = text(request, "nonce")?;
         let input = bytes(request, "input", 8)?;
         need(
@@ -178,6 +209,11 @@ impl<'a> Authority<'a> {
         )?;
         let signed = message("request", request)?;
         verify_ed25519(self.issuer, &signed, bytes(grant, "signature", 64)?)?;
+        let artifact = if let Some(catalog) = self.catalog {
+            let digest = bytes(request, "module_sha256", 32)?;
+            catalog.into_iter().find(|module| sha256_bytes(module) == digest)
+                .ok_or_else(|| VerifyError::new(INVALID, "module outside pinned catalog"))?
+        } else { self.artifact };
 
         let scoped = format!("{history_id}/{nonce}");
         let slot = slot_key_hex(&self.issuer_id, &self.executor_id, 1, &scoped)?;
@@ -189,6 +225,24 @@ impl<'a> Authority<'a> {
             &scoped,
         )?;
         let receipt = field(event, "receipt")?;
+        if self.catalog.is_some() {
+        fields(
+            receipt,
+            &[
+                "sequence",
+                "previous",
+                "grant_digest",
+                "slot_key",
+                "idempotency_key",
+                "node_version",
+                "outcome",
+                "output",
+                "output_sha256",
+                "module_sha256",
+            ],
+        )?;
+            need(bytes(receipt, "module_sha256", 32)? == bytes(request, "module_sha256", 32)?, INVALID, "receipt module mismatch")?;
+        } else {
         fields(
             receipt,
             &[
@@ -203,6 +257,7 @@ impl<'a> Authority<'a> {
                 "output_sha256",
             ],
         )?;
+        }
         need(
             field(receipt, "sequence")?.as_int() == Some(seq as i128)
                 && bytes(receipt, "previous", 32)? == previous
@@ -228,6 +283,7 @@ impl<'a> Authority<'a> {
             bytes(event, "signature", 64)?,
         )?;
         Ok(CheckedEvent {
+            artifact,
             input,
             reported: output,
             report: json!({
@@ -324,17 +380,8 @@ fn verify_prefix(
         "expected 32 lowercase hex digits for history ID",
     )?;
     let bundle = read_cbor(path, MAX_BYTES)?;
-    fields(
-        &bundle,
-        &[
-            "history_id",
-            "policy",
-            "policy_signature",
-            "artifact",
-            "events",
-            "head",
-        ],
-    )?;
+    let artifact_field = if trust.is_some_and(|pins| pins.catalog) { "artifacts" } else { "artifact" };
+    fields(&bundle, &["history_id", "policy", "policy_signature", artifact_field, "events", "head"])?;
     need(
         text(&bundle, "history_id")? == expected_id,
         INVALID,
@@ -366,9 +413,11 @@ fn verify_prefix(
     // Use the same authenticated in-memory bytes. Never reopen the path,
     // interpret presentation JSON or emit a partial success on a later error.
     if matches!(check, Check::Replay) {
-        let module = wasm::Module::parse(authority.artifact)?;
+        let module = if authority.catalog.is_none() { Some(wasm::Module::parse(authority.artifact)?) } else { None };
         for (index, event) in checked.iter_mut().enumerate() {
-            let actual = module.execute(event.input)?;
+            let actual = if let Some(module) = &module { module.execute(event.input)? } else {
+                experimental_wasm::replay(event.artifact, event.input).map_err(|e| VerifyError::new(INVALID, e))?
+            };
             if actual != event.reported {
                 return Err(VerifyError::new(
                     "ERR_REPLAY_OUTPUT_MISMATCH",
@@ -386,14 +435,16 @@ fn verify_prefix(
     let reports: Vec<_> = checked.into_iter().map(|event| event.report).collect();
     let policy = field(&bundle, "policy")?;
     let root_id = cose_key_thumbprint(ED_ALG, bytes(policy, "root", 32)?)?;
+    let operation = if authority.catalog.is_some() { "catalog" } else { text(policy, "operation")? };
+    let artifact_hash = if authority.catalog.is_some() { Value::Null } else { json!(hex::encode(bytes(policy, "artifact_sha256", 32)?)) };
     let mut report = json!({
         "mode": text(policy, "mode")?,
         "profile": text(policy, "profile")?,
-        "operation": text(policy, "operation")?,
+        "operation": operation,
         "engine": text(policy, "engine")?,
         "network": text(policy, "network")?,
         "epoch": field(policy, "epoch")?.as_int(),
-        "artifact_sha256": hex::encode(bytes(policy, "artifact_sha256", 32)?),
+        "artifact_sha256": artifact_hash,
         "root_kid": hex::encode(root_id),
         "prefix_linked": true,
         "assessment": "authenticated_fixture_assertions",
@@ -421,7 +472,7 @@ fn verify_prefix(
             "matched_offline_operator_replay"
         });
         report["replay"] = json!("matched");
-        report["replay_engine"] = json!("ailee-wasm-i32/1");
+        report["replay_engine"] = json!(if authority.catalog.is_some() { "ailee-catalog-i32/1" } else { "ailee-wasm-i32/1" });
         report["replay_verified"] = json!(true);
         report["historical_execution_verified"] = json!(false);
     }
