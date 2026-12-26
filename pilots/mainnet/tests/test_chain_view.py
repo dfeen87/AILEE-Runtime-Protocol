@@ -122,3 +122,59 @@ def test_window_refuses_false_evidence(header_doc, mutation):
     else: doc["trusted"] = True
     with pytest.raises(ViewRefused):
         call(doc)
+
+
+def test_tip_must_be_computed_from_real_window(header_doc):
+    # Two separately pinned records can agree on the wrong hash; they cannot
+    # make a different valid header chain match it.
+    a, b = observation("archive-a"), observation("archive-b")
+    a["tip_hash"] = b["tip_hash"] = START
+    with pytest.raises(ViewRefused, match="ERR_VIEW_TIP_HEADER"):
+        call(header_doc, a=canonical(a), b=canonical(b))
+
+
+def test_valid_pow_window_without_retarget_context_at_start(header_doc):
+    doc = json.loads(canonical(header_doc))
+    # First header is the historical retarget block, with no predecessor
+    # in this window. Retarget calculation is still not established.
+    data = ARCHIVE.read_bytes()[32256*80:32268*80]
+    if len(data) < 12*80:
+        # The archive ends at 32262. Exercise a prior full 12-header window
+        # starting at a real epoch boundary instead.
+        height = 30240
+        data = ARCHIVE.read_bytes()[height*80:(height+12)*80]
+    else:
+        height = 32256
+    doc["start_height"] = height
+    doc["headers_hex"] = [data[i:i+80].hex() for i in range(0,len(data),80)]
+    a,b = observation("archive-a"),observation("archive-b")
+    pin = hashlib.sha256(hashlib.sha256(data[-80:]).digest()).digest()[::-1].hex()
+    for report in (a,b):
+        report.update(tip_height=height+11,tip_hash=pin)
+    result = call(doc, a=canonical(a), b=canonical(b), minimum_tip_height=height+11)
+    assert result["retarget_boundaries_unrecomputed"] == [height]
+
+
+def test_cli_requires_independent_pins_and_has_no_success_on_refusal(tmp_path, header_doc):
+    import subprocess
+    import sys
+    a,b = canonical(observation("archive-a")),canonical(observation("archive-b"))
+    window,a_path,b_path = [tmp_path / x for x in ("window.json","a.json","b.json")]
+    for path,raw in ((window,canonical(header_doc)),(a_path,a),(b_path,b)):
+        path.write_bytes(raw)
+    args=[sys.executable,"-B","-m","pilots.mainnet.chain_view",
+          "--header-window",str(window),"--a-observation",str(a_path),"--b-observation",str(b_path),
+          "--a-source","archive-a","--b-source","archive-b","--a-sha256",digest(a),"--b-sha256",digest(b),
+          "--request-nonce",NONCE,"--now",str(NOW),"--max-age","60","--minimum-tip-height",str(HEIGHT)]
+    good=subprocess.run(args,cwd=ROOT,env={},capture_output=True,check=True)
+    assert json.loads(good.stdout)["tip_hash"]==TIP
+    assert not good.stderr
+    b_path.write_bytes(canonical({**observation("archive-b"),"observed_at":NOW-2}))
+    bad=subprocess.run(args,cwd=ROOT,env={},capture_output=True)
+    assert bad.returncode!=0 and not bad.stdout
+    assert json.loads(bad.stderr)["error"]=="ERR_VIEW_OBSERVATION_PIN"
+    b_path.unlink()
+    b_path.symlink_to(a_path)
+    bad=subprocess.run(args,cwd=ROOT,env={},capture_output=True)
+    assert bad.returncode!=0 and not bad.stdout
+    assert json.loads(bad.stderr)["error"]=="ERR_VIEW_FILE"
