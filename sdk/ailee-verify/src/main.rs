@@ -25,7 +25,7 @@ fn read_cli_file(path: &Path) -> ailee_verify::error::Result<Vec<u8>> {
 }
 
 #[derive(Parser)]
-#[command(name = "ailee-verify", version, about = "Independent Rust verifier for AILEE Protocol Wire Spec v1")]
+#[command(name = "ailee-verify", version, about = "Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.")]
 struct Cli {
     #[command(subcommand)]
     cmd: Commands,
@@ -95,6 +95,36 @@ enum Commands {
         trusted_mainnet_tip: Option<String>,
         /// Verifier-controlled minimum confirmation policy.
         #[arg(long, default_value_t = 1)]
+        minimum_confirmations: u64,
+    },
+    /// Verify a v49 regtest anchor attachment against an independently pinned commitment and tip.
+    VerifyBridgeAnchor {
+        #[arg(long)]
+        attachment: PathBuf,
+        #[arg(long)]
+        commitment: String,
+        #[arg(long)]
+        tip: PathBuf,
+        #[arg(long)]
+        tip_sha256: String,
+        #[arg(long)]
+        minimum_confirmations: u64,
+    },
+    /// Verify two v49 regtest anchor attachments at one independently pinned tip; not execution order.
+    VerifyBridgePairAnchors {
+        #[arg(long)]
+        a_attachment: PathBuf,
+        #[arg(long)]
+        a_commitment: String,
+        #[arg(long)]
+        b_attachment: PathBuf,
+        #[arg(long)]
+        b_commitment: String,
+        #[arg(long)]
+        tip: PathBuf,
+        #[arg(long)]
+        tip_sha256: String,
+        #[arg(long)]
         minimum_confirmations: u64,
     },
     /// Verify Paper 1 dual-clock epochs, ObservationJournal hash chain, and CheckpointStateMachine invariants
@@ -502,6 +532,12 @@ fn main() {
                     .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
                 verify_bitcoin_anchor_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
             })
+        }
+        Commands::VerifyBridgeAnchor { attachment, commitment, tip, tip_sha256, minimum_confirmations } => {
+            ailee_verify::bridge::verify_bridge_anchor(&attachment, &commitment, &tip, &tip_sha256, minimum_confirmations)
+        }
+        Commands::VerifyBridgePairAnchors { a_attachment, a_commitment, b_attachment, b_commitment, tip, tip_sha256, minimum_confirmations } => {
+            ailee_verify::bridge::verify_bridge_pair_anchors(&a_attachment, &a_commitment, &b_attachment, &b_commitment, &tip, &tip_sha256, minimum_confirmations)
         }
         Commands::VerifyDualClock { bundle, trusted_mainnet_tip, minimum_confirmations } => {
             read_cli_file(&bundle).and_then(|raw| {

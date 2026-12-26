@@ -1,4 +1,5 @@
 pub mod bitcoin;
+pub mod bridge;
 pub mod cbor;
 pub mod conformance;
 pub mod crypto;

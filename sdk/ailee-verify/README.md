@@ -1,6 +1,14 @@
-# `ailee-verify` (`v1.3.0`)
+# `ailee-verify` (`v1.4.0`)
 
-Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.
+
+Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## What's new in 1.4.0
+
+Version 1.4.0 extends standalone verification into the v49 dual-clock checkpoint pilot. Two new native Rust commands verify Bitcoin Core **regtest** inclusion attachments against independently retained bridge commitments and a separately pinned validating-node tip. They validate canonical evidence, transaction identity, proof-of-work header linkage, Merkle inclusion and the exact OP_RETURN commitment. Pair verification compares two distinct commitments under one chain view and reports block inclusion order only when both meet the verifier's confirmation policy.
+
+This complements authenticated execution replay, portable histories, and signed custody continuity from earlier releases. It is deliberately an offline **anchor-evidence** verifier: full bridge history/heartbeat and reconciliation-journal verification remain with the separately qualified v49 runtime tools. It does not establish live chain selection, mainnet settlement, Bitcoin finality, physical execution time, or operational authority.
 
 `ailee-verify` preserves frozen `spec/v1` compatibility and is versioned independently from runtime releases, contains zero Python/Node/research-directory dependencies, and independently verifies:
 - Strict RFC 8949 §4.2 deterministic CBOR with pre-authentication bounds prior to crypto,
@@ -22,7 +30,7 @@ during verification, or an account. Installation needs Cargo and access to
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.3.0 --locked
+cargo install ailee-verify --version 1.4.0 --locked
 ailee-verify --version
 ailee-verify --help
 ```
@@ -33,9 +41,9 @@ To build from the repository instead, from its root:
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
-The verifier has its own release numbering; 1.3.0 is additive and does not
-change Runtime Protocol 48.0.0, the frozen Wire Spec v1, or its v48 operator
-artifact pin to 1.2.0. Deploying a new operational verifier requires a
+The verifier has its own release numbering; 1.4.0 is additive and does not
+change Runtime Protocol 49.0.0, the frozen Wire Spec v1, the v48 operator
+artifact pin to 1.2.0, or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier requires a
 separately authorized and qualified configuration change.
 
 ## CLI Usage
@@ -53,6 +61,8 @@ appears in the evidence being verified.
 | `verify-opening` | Graph, context and disclosed opening | Commitment matching and separately qualified consent/binding evidence |
 | `analyze-manifests` | Signed dependency manifests | Overlap warnings, not independence |
 | `verify-bitcoin-anchor` | Offline Bitcoin JSON proof | Internal evidence consistency; conditional inclusion with independent tip |
+| `verify-bridge-anchor` | v49 regtest attachment + independently pinned commitment/tip | Conditional inclusion and confirmation depth, not live chain selection |
+| `verify-bridge-pair-anchors` | Two v49 attachments + distinct commitment pins + common tip | Conditional paired inclusion and block order, not execution order |
 | `verify-dual-clock` | Dual-clock JSON bundle | Observation journal and checkpoint consistency; conditional Bitcoin inclusion |
 | `verify-federated-round` | Federated round JSON | Deterministic aggregation, model-hash and accounting consistency |
 | `verify-execution-assertions` | Synthetic signed history CBOR | Signed assertions, not execution replay |
@@ -137,6 +147,59 @@ rather than proof of actual private training.
 Without an independently obtained trusted mainnet block hash, `verified: true` means only that the supplied evidence is internally consistent; `mainnet_anchored` is false. For conditional mainnet inclusion, obtain a recent block hash independently from a fully validating mainnet node and pass it in display byte order via `--trusted-mainnet-tip`. The final supplied header must match that pin, all supplied targets must respect the mainnet PoW limit, and `--minimum-confirmations` sets a verifier-controlled minimum. This does not independently validate Bitcoin consensus, chain selection, or pin freshness. Retarget boundary checks require a supplied start height and are not complete Bitcoin consensus validation.
 
 For OP_RETURN, the txid-bound script must be exactly `OP_RETURN PUSH32 commitment`. For ARP's canonical single-leaf Taproot commitment, provide `taproot_internal_key_hex` (32-byte x-only internal key); optionally provide `taproot_metadata_hash_hex` for the AnchorCommitTxBuilder root/metadata leaf, otherwise the AmbientAI epoch leaf is used. The verifier recomputes the BIP341 output key and matches it to a txid-bound output. A witness item alone or a caller-asserted output key is not proof of the commitment. Witness-only evidence and arbitrary script trees are not supported by this proof format.
+
+### Native v49 regtest checkpoint proofs (1.4.0)
+
+Obtain each commitment from the separately authenticated bridge evidence and the
+canonical tip record plus its SHA-256 from an independently trusted regtest
+validating node/channel. Never derive these pins solely from the attachment.
+The explicit verifier-selected confirmation floor must be between 3 and 16.
+
+```sh
+ailee-verify verify-bridge-anchor --attachment ./attachment.json \
+  --commitment "$BRIDGE_COMMITMENT" --tip ./tip.json \
+  --tip-sha256 "$TIP_SHA256" --minimum-confirmations 3
+
+ailee-verify verify-bridge-pair-anchors \
+  --a-attachment ./a.json --a-commitment "$A_COMMITMENT" \
+  --b-attachment ./b.json --b-commitment "$B_COMMITMENT" \
+  --tip ./tip.json --tip-sha256 "$TIP_SHA256" --minimum-confirmations 3
+```
+
+A successful single verdict has `inclusion_verified: true`; require
+`confirmation_qualified: true` as well for a confirmation-qualified result.
+The pair requires `pair_inclusion_verified: true` and
+`pair_confirmation_qualified: true`. `anchor_order` is `a_before_b`,
+`b_before_a`, or `unresolved` (insufficient depth or same anchor height).
+The two transactions and commitments must be distinct. Invalid evidence,
+a stale proof supplied against a different selected tip, or malformed pins
+fail nonzero; no affirmative verdict is emitted.
+
+The input is the exact closed v49 attachment/tip schema, compact canonical JSON
+without trailing newline, legacy transaction only, one Merkle sibling, 1–16
+regtest headers, and the canonical 32-byte OP_RETURN commitment. These commands
+do not authenticate the original bridge stage or pair manifest, replay the
+heartbeat, prove independent operators, or replay the reorganization journal.
+A verifier must independently select the new tip and re-evaluate the proofs
+after a reorganization; rejection alone does not establish orphaning.
+
+For a public reproducible fixture from the repository root:
+
+```sh
+V=sdk/ailee-verify/tests/fixtures/bridge-regtest-v1
+ailee-verify verify-bridge-pair-anchors \
+  --a-attachment "$V/requalified-a.json" \
+  --a-commitment 0e4a987cf84fc686040405134c65768dac73c5624ea5a7919e63f23ae2f1a536 \
+  --b-attachment "$V/requalified-b.json" \
+  --b-commitment 7d7ea8a0a6c28c05de04735a934ef3d7d196472622b0745c8a729038ea17700e \
+  --tip "$V/requalified-tip.json" \
+  --tip-sha256 6fefbd35d7fc440ce86fedb1ba8926bb6c81fc0ccac1d3ae1b52b1827905f2cd \
+  --minimum-confirmations 3
+```
+
+Expected: A has six confirmations, B has three, and conditional anchor order
+is `a_before_b`. These are synthetic regtest qualification pins, not production
+trust inputs.
 
 ### Federated learning replay trust boundary
 
