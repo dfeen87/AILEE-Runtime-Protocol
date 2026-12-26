@@ -107,3 +107,148 @@ physical time or historical execution, independent administration,
 completeness, global non-equivocation, mainnet anchoring and live finality.
 The source heartbeat remains a local simulation. This reader never accesses
 a wallet or node and makes no change to Bitcoin consensus or published SDKs.
+
+## 49D conditional view and recovery
+
+The [settlement CLI](../pilots/bridge/settlement.py) has no RPC client.
+It appends public evidence to a separate private directory and derives the
+view anew. No mutable status field, checkpoint update, reimport, signing,
+automatic trust update or publisher-supplied boolean exists. All 49C
+nonclaims apply to every successful view and every refusal.
+
+### Independent observation
+
+W, the relying party, holds the existing bridge approval, binary pins and
+a fixed local minimum (3 through 8 in this narrower profile). W selects
+an active regtest tip from its validating node **before** seeing the proof,
+walks backwards at most eight headers and reads the node tip again. Accept
+only a stable sample. The [disposable lab](../pilots/bridge/tests/test_settlement.py)
+uses two independent reads of chain, sync state, height, best hash and
+genesis, plus at most eight raw header calls (12 CLI calls per sample).
+An inaccessible node yields no tip. The harness has the same bounded
+transport as 49C. A synchronized node is assumed to validate its active
+chain. Neither this reader nor the public exporter determines chainwork.
+
+The local selection is SHA-256 of one canonical, closed
+`ailee-bridge-regtest-observation/1` object, at most 4,096 bytes.
+
+| Field | Required value |
+| --- | --- |
+| `version`, `network` | Observation version above and `regtest` |
+| `commitment`, `stage_sha256` | Reverified D and SHA-256 of the entire original stage |
+| `generation`, `previous` | Next integer from 1 to 16 and W's previous selection digest, 64 zeroes for generation 1 |
+| `minimum_confirmations` | Exact local policy, constant across all generations |
+| `tip`, `tip_sha256` | Independent 49C tip object and digest, both null for outage |
+| `recent_headers` | Raw lowercase 80-byte headers, **tip first**, exactly min(8, height) entries excluding genesis, empty on outage |
+| `attachment_sha256` | Digest of the exact proposed 49C proof or null if no proof, always null on outage |
+
+W binds the candidate bytes to prevent a different delivery at the same
+generation. A digest authenticates a selection only under W's external
+retention. It says nothing about inclusion. W keeps a single monotonic
+cursor outside the journal, serializes selection, and fences off the
+previous view as soon as it selects a new generation. Keep the proposed
+bytes and pin across interruption and retry exactly. If the proposal
+cannot be validated, quarantine it and report no current verdict. Never
+read a fallback pin from the journal, exporter or an old result. Never
+promote a result whose selection is no longer current. Loss or joint
+rollback of the external cursor and storage is outside this pilot.
+This is a single local verifier trust assumption. There is no autonomous
+freshness or independent administration claim.
+
+### Reconciliation rules
+
+Every invocation verifies Bridge/1 first, then authenticates the entire
+contiguous selection chain under W's supplied head before projecting any
+status. Replay includes all historical inclusion proofs through the
+pinned 1.3.0 binary. Each ancestry window is checked by recomputing
+display-order header hashes and following the previous-block field from
+the pinned tip. For shallow windows check the genesis parent too. The
+highest matching height shared with the previous available window is the
+common ancestor. No shared block in bounds means refusal, even for an
+honest long extension. Detached hashes cannot return in a later window.
+A selected tip can recur only on exact retry of the latest record.
+After an outage this deliberately requires a new node tip.
+
+Each `ailee-bridge-regtest-view/1` reports generation, selection digest,
+scope, depth, inclusion, minimum, tip coordinates, common height when
+known, and the nonclaims. Current transaction and anchor fields exist
+only for a freshly verified inclusion.
+
+| Evidence under W's selection | Derived status |
+| --- | --- |
+| No tip, no proof | `unavailable`, retain last available window and anchor for later comparison |
+| Active view without proof or tracked anchor | `absent`, no statement about all transactions on the chain |
+| Tracked anchor without proof or established conflict | `unknown`, including when the new tip is below the anchor |
+| Different active hash **at the tracked anchor height** with a common ancestor | `orphaned`, identify the old block separately, clear current inclusion and depth |
+| Exact 49C inclusion on the active window | `regtest_included` below the minimum or `regtest_confirmation_qualified` at or above it |
+
+A different tip, inability to contact the node, missing file or smaller
+height alone cannot establish orphaning. Missing promised evidence,
+invalid proofs and conflicting authorizations are errors. Record a
+positive orphan transition before a replacement. A different active
+anchor is otherwise refused. A new proof must again bind D and reach
+the minimum on its own. No depth transfers, even if the txid repeats.
+The original proof remains valid historical evidence at its own pin
+under 49C.
+
+### Durable evidence
+
+Use a disjoint, stable 0700 directory on a private local filesystem with
+working locks, atomic hard links and fsync. Cooperating writers lock the
+directory exclusively, readers share it. Files `01.json` through `16.json`
+are immutable single-link 0400 canonical `ailee-bridge-regtest-entry/1`
+objects up to 32,768 bytes each. Exactly three fields are allowed,
+`version`, `observation` and `attachment` (object or null). There is no
+separate mutable pointer. Each call scans at most 20 entries plus one
+overflow check, reads at most 16 records and replays at most 16 native
+proofs in addition to Bridge/1. Existing 15-second native invocation
+and 10-second lock limits apply. Reaching the limit stops publication.
+There is no pruning or automatic cursor reset.
+
+The v48 create-only writer fsyncs the temporary file, links without
+replacement, unlinks its temporary name and syncs the directory. An
+identical last record can be replayed and synced again. A dropped reply
+does not advance the generation twice. A crash before link can leave
+a private unreferenced temporary file. Up to four such names are ignored.
+A two-link record after interruption, gap, corruption, divergent write or
+uncertain read is refused. Preserve the evidence for manual recovery.
+No result from a failed operation can serve as a current view.
+
+### Repeat the experiment
+
+Follow the 49C setup and use a fresh private scratch location. For the
+original 57 bridge regressions select `test_contract.py` and `test_bridge.py`
+explicitly under `pilots/bridge/tests`. Later tests additionally require
+the retained 49B review sample and Core pins.
+
+```sh
+python -B -m pytest -o addopts='' -q -s -p no:cacheprovider \
+  --basetemp="$scratch/settlement" pilots/bridge/tests/test_settlement.py
+run="$scratch/settlement/trajectory0"
+bridge_view() {
+    python -B -m pilots.bridge.settlement "$@" \
+      --bridge "$BRIDGE_SAMPLE" --approval-sha256 "$BRIDGE_APPROVAL" \
+      --clock "$BRIDGE_CLOCK" --clock-sha256 "$BRIDGE_CLOCK_SHA256" \
+      --verifier "$BRIDGE_VERIFY" --verifier-sha256 "$BRIDGE_VERIFY_SHA256" \
+      --minimum-confirmations 3 --journal "$run/journal" \
+      --selection-sha256 "$W_SELECTION"
+}
+# The lab's verifier-side selection for the terminal positive observation.
+# In operation retain the current cursor separately from all delivered files.
+W_SELECTION=$(cat "$run/10.pin")
+bridge_view status
+bridge_view record --observation "$run/10.obs" --attachment "$run/10.proof"
+```
+
+The harness queries unavailability after actually stopping Core and
+advances a separate native REGTEST_OBSERVATION clock against that outage.
+The tick transition from 60 to 120 creates no new Bridge/1 history.
+After recovery it shows an extension, then a rollback above the anchor
+that reduces depth to two. It requalifies, invalidates the actual anchor
+at 102, generates three replacement blocks with empty transaction lists,
+then mines the original synthetic transaction again and waits for two
+additional blocks. `trajectory.json` records the before/after byte hashes,
+observed tips, transaction, blocks, proof identifiers and local elapsed
+milliseconds. These times measure the test only. The depth-bound refusal
+after a nine-block jump runs against a separate journal copy. The harness
+disposes of the miner, cookie and node. No network is deployed.
