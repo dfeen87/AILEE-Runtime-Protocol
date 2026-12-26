@@ -189,3 +189,114 @@ From the repository root using the installed SDK and existing dependencies, run 
 python -B -m pytest -o addopts='' -q -p no:cacheprovider pilots/bridge/tests/test_contract.py
 python -B -m pilots.bridge.tests.test_contract | cmp - pilots/bridge/tests/vector.json
 ```
+
+## 49B pilot and reproduction
+
+[Boundary](../pilots/bridge/boundary.py) validates the independent enrollment,
+both public trust files and the prospective challenge. The lab retains
+`open_digest`'s inputs before the first ordinary operator call. `rollover`
+verifies a one-event bundle with the standalone native replay and returns
+the report and C. `select` repeats the clock, checks the original C and both
+signed requests against the immutable handoff and returns S. It must run
+before witness release. The [lab](../pilots/bridge/tests/lab.py) drives
+the existing RPC/2 permit path with separate witness and relying clients
+and routes only A's enrolled exchange endpoint to a disposable loopback
+mTLS listener. B's row and retained head do not advance during A's step.
+Disposable negative fixtures re-sign altered data only in tests. Production
+bridge functions consume public bytes and have no access to client or
+signer handles.
+
+[Native execution](../pilots/bridge/native.py) uses v48 checked executable
+snapshots and scrubbed, bounded subprocesses. The offline verifier must
+report exactly `ailee-verify 1.3.0`. The live operator's version check is
+unchanged. Source JSON is bounded to 4,096 container starts plus commas.
+The independently supplied approval JSON is limited to 4,096 bytes and
+the enrollment to 32,768.
+
+[Evidence](../pilots/bridge/evidence.py) derives the manifest and checks
+the native package and chain reports, including the v47 genesis decision.
+The v47 report's `retained_relation=unpinned` describes the absence of a
+previous **execution checkpoint** at an enrolled empty row. Both the
+enrollment and the terminal **custody** references are mandatory.
+`stage` writes `<run_id>-a-e1.cbor` once under a private directory lock.
+The closed deterministic CBOR map has six fields. `version` is
+`ailee-bridge-stage/1`, `commitment` is D, and `manifest`, `package`,
+`clock` and `chain` are byte strings of the canonical manifest, exact
+unanchored v47 package, compact native JSON and compact JSON receipt array.
+Verification reconstructs the whole stage from its public evidence and
+independent local pins. It never reads a success flag or accesses live
+state. Scrubbed native calls use disposable scratch. Only staging creates
+persistent bridge files. Interrupted writes can leave an unreferenced
+temporary file. An ambiguous hard link is refused.
+
+### Run a fresh qualification
+
+Use a non-root shell at the repository root with Python 3.11, installed
+non-editable ailee-interop 1.1.0, existing requirements, Node 24, and
+two separately installed executables. Supply the absolute approved 1.2.0
+path in `AILEE_VERIFY_BIN` and the absolute 1.3.0 path and independent
+SHA-256 in `BRIDGE_VERIFY` and `BRIDGE_VERIFY_SHA256`. Use local private
+scratch outside any synchronized folder. The fixed clock binary can be
+built and pinned from the reviewed source as follows.
+
+```sh
+set -eu
+umask 077
+unset PYTHONPATH
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 AILEE_INTEROP_REQUIRE_HISTORY_TESTS=1
+scratch=$(mktemp -d)
+scratch=$(cd "$scratch" && pwd -P)
+cmake -S . -B "$scratch/build" -DCMAKE_BUILD_TYPE=Release -DAILEE_USE_RUST_PROVER=OFF
+cmake --build "$scratch/build" --target ailee_dual_clock -j 6
+export BRIDGE_CLOCK="$scratch/build/ailee_dual_clock"
+BRIDGE_CLOCK_SHA256=$(shasum -a 256 "$BRIDGE_CLOCK" | cut -d ' ' -f 1)
+export BRIDGE_CLOCK_SHA256
+"$AILEE_VERIFY_BIN" --version
+"$BRIDGE_VERIFY" --version
+ailee-interop --version
+python -B -m pytest -o addopts='' -q -s -p no:cacheprovider \
+  --basetemp="$scratch/bridge" pilots/bridge/tests
+```
+
+The test prints `BRIDGE_49` with the verified manifest, digest and
+nonclaims. It compares repeat v47 exports, independent CLI processes and
+the read-only API. Fresh labs generate new role keys, challenge and
+signed records, so only repeats of the **same** inputs must match.
+Never distribute the pytest scratch tree. It contains disposable keys.
+
+### Stage and independently verify an existing closure
+
+Provision three disjoint directories, mode 0700. Use regular single-link
+files without group or world write access. Keep the approval digest on a
+separate protected channel. The CLI accepts no issuer, executor, witness
+or custodian signing credentials.
+
+| Location | Required material |
+| --- | --- |
+| `$PINS` | W's preapproved `enrollment.json` from `CustodianPin.to_dict()`, A and B public `a.cbor` and `b.cbor` trust files, and independently retained `approval.json` |
+| `$SOURCES` | `clock.json` from rollover, `package.cbor` from export, `receipts.json` containing the retained enrollment receipt followed by the ordered extension |
+| `$STORE` | Private durable stage directory, writable only during publication |
+
+The approval object contains exactly `version` (`ailee-bridge-approval/1`),
+`challenge`, `enrollment_sha256` (compact enrollment JSON), `selection`
+(S), `head_seq` and `head_digest` (W's own completed retained head).
+`APPROVAL_SHA256` is the independently retained SHA-256 of compact approval
+JSON. Reject an unknown or outdated approval. Never compute this pin from
+a delivery. A reader needs only its local approval materials, approved
+executables and the staged file.
+
+```sh
+check_bridge() {
+    python -B -m pilots.bridge "$@" --pins "$PINS" --store "$STORE" \
+      --approval-sha256 "$APPROVAL_SHA256" \
+      --clock "$BRIDGE_CLOCK" --clock-sha256 "$BRIDGE_CLOCK_SHA256" \
+      --verifier "$BRIDGE_VERIFY" --verifier-sha256 "$BRIDGE_VERIFY_SHA256"
+}
+check_bridge stage --sources "$SOURCES"
+check_bridge verify
+```
+
+On a verification failure the CLI exits nonzero and grants no authority.
+Preserve conflicting evidence for review. A future 49C verifier should
+open the immutable stage read-only and bind a distinct attachment to D.
+No existing v47 checkpoint or simulated observation qualifies that attachment.
