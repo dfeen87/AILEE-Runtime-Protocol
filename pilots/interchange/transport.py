@@ -1,17 +1,28 @@
-"""Phase 47C default-off bounded peer transport (local file staging & mTLS HTTPS).
+"""Phase 47C/47F default-off bounded peer transport (local file staging & mTLS HTTPS).
 
 Strictly pull-only and content-addressed. Transport authentication (TLS 1.3 mTLS,
 optional SPKI pins, optional bearer token file) is kept separate from evidence
 authentication (offline ailee-verify against independently pinned trust roots).
 No discovery, gossip, consensus, caller-supplied file paths, redirects, proxies,
 or outbound requests driven by untrusted evidence.
+
+Phase 47F hardening:
+- Absolute monotonic deadlines across TLS handshake, header ingestion, body reads,
+  and server writes (not just per-operation socket idle timeouts).
+- Custom bounded raw HTTP/1.1 request and response parsers enforcing line/byte/count
+  limits during ingestion, rejecting obs-fold, bare LF, invalid header tokens, and
+  ambiguous/duplicate framing headers.
+- Advisory directory locking (fcntl.flock) for outbox staging/reads.
+- Redacted static HTTP error details and separate auth-failure rate limiting.
+- Strict schema validation of untrusted index JSON payloads.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hmac
-import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -20,8 +31,8 @@ import stat
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,9 +44,13 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from .contract import (
     FORMAT_VERSION,
     MAX_PACKAGE_BYTES,
+    SINGLE_PROFILE,
+    CATALOG_PROFILE,
+    EXPECTED_EPOCH,
     InterchangeError,
     atomic_write_new,
     is_hex,
+    is_strict_int,
     parse_package,
     read_regular_file,
     require,
@@ -52,6 +67,7 @@ MIN_BEARER_BYTES = 32
 MAX_CERT_BYTES = 65_536
 MAX_KEY_BYTES = 16_384
 MAX_REQUEST_LINE_BYTES = 2_048
+MAX_STATUS_LINE_BYTES = 1_024
 MAX_HEADER_BYTES = 8_192
 MAX_HEADERS = 32
 MAX_RATE_CLIENTS = 1_024
@@ -64,18 +80,36 @@ MIN_TIMEOUT_S = 0.5
 MAX_TIMEOUT_S = 30.0
 MAX_RETRIES_LIMIT = 3
 MAX_RETRY_BACKOFF_S = 2.0
+MAX_RECV_CHUNK = 16_384
+MAX_HEADER_CHUNK = 512
 
 _PACKAGE_ROUTE_RE = re.compile(r"^/interchange/v1/packages/([0-9a-f]{64})$")
 _INDEX_ROUTE = "/interchange/v1/index"
 _BEARER_RE = re.compile(r"^[!-~]{32,256}$")
 _DIGITS_RE = re.compile(r"^[0-9]+$")
+_STATUS_CODE_RE = re.compile(r"^[0-9]{3}$")
+_TCHAR_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_INDEX_TOP_KEYS = frozenset(("format", "metadata_is_untrusted", "max_packages", "packages"))
+_INDEX_ENTRY_KEYS = frozenset(
+    (
+        "package_sha256",
+        "bytes",
+        "history_id",
+        "history_profile",
+        "epoch",
+        "event_count",
+        "checkpoint_digest",
+        "witness_included",
+    )
+)
+_KNOWN_PROFILES = frozenset((SINGLE_PROFILE, CATALOG_PROFILE))
 
 
 def _check_private_dir(path: Path, code: str = "ERR_TRANSPORT_OUTBOX") -> None:
     try:
         info = path.lstat()
     except OSError as exc:
-        raise InterchangeError(code, f"directory unavailable: {exc}") from exc
+        raise InterchangeError(code, "directory unavailable") from exc
     require(
         stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
         code,
@@ -83,18 +117,43 @@ def _check_private_dir(path: Path, code: str = "ERR_TRANSPORT_OUTBOX") -> None:
     )
 
 
+@contextmanager
+def _outbox_lock(outbox_dir: Path, *, exclusive: bool):
+    _check_private_dir(outbox_dir, "ERR_TRANSPORT_OUTBOX")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        dir_fd = os.open(outbox_dir, flags)
+    except OSError as exc:
+        raise InterchangeError("ERR_TRANSPORT_OUTBOX", "outbox directory unavailable") from exc
+    try:
+        info = os.fstat(dir_fd)
+        require(
+            stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
+            "ERR_TRANSPORT_OUTBOX",
+            "directory must be non-symlink, owned by current user, and mode 0700",
+        )
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(dir_fd, mode)
+        try:
+            yield
+        finally:
+            fcntl.flock(dir_fd, fcntl.LOCK_UN)
+    finally:
+        os.close(dir_fd)
+
+
 def _check_secret_file(path: Path, limit: int, code: str = "ERR_TRANSPORT_CONFIG") -> bytes:
     try:
         return read_regular_file(path, limit, secret=True)
     except InterchangeError as exc:
-        raise InterchangeError(code, f"unsafe secret file {path.name}: {exc.detail}") from exc
+        raise InterchangeError(code, f"unsafe secret file: {exc.code}") from exc
 
 
 def _check_public_file(path: Path, limit: int, code: str = "ERR_TRANSPORT_CONFIG") -> bytes:
     try:
         return read_regular_file(path, limit, secret=False)
     except InterchangeError as exc:
-        raise InterchangeError(code, f"unsafe file {path.name}: {exc.detail}") from exc
+        raise InterchangeError(code, f"unsafe file: {exc.code}") from exc
 
 
 def load_bearer_token(path: Path) -> str:
@@ -120,7 +179,7 @@ def cert_spki_sha256_from_der(der_bytes: bytes) -> str:
         cert = x509.load_der_x509_certificate(der_bytes)
         spki_der = cert.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     except Exception as exc:
-        raise InterchangeError("ERR_TRANSPORT_TLS", f"invalid X.509 certificate: {exc}") from exc
+        raise InterchangeError("ERR_TRANSPORT_TLS", "invalid X.509 certificate") from exc
     return sha256_bytes(spki_der).hex()
 
 
@@ -130,7 +189,7 @@ def cert_spki_sha256_from_pem_file(path: Path) -> str:
         cert = x509.load_pem_x509_certificate(raw)
         spki_der = cert.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     except Exception as exc:
-        raise InterchangeError("ERR_TRANSPORT_CONFIG", f"invalid PEM certificate: {exc}") from exc
+        raise InterchangeError("ERR_TRANSPORT_CONFIG", "invalid PEM certificate") from exc
     return sha256_bytes(spki_der).hex()
 
 
@@ -150,17 +209,25 @@ def _check_enabled(enabled_flag: bool) -> None:
     require(raw == "1", "ERR_TRANSPORT_DISABLED", "peer transport is default-off")
 
 
+def _check_bounded_float(value: Any, low: float, high: float, name: str) -> float:
+    require(type(value) in (int, float), "ERR_TRANSPORT_CONFIG", f"{name} must be numeric")
+    fval = float(value)
+    require(math.isfinite(fval) and low <= fval <= high, "ERR_TRANSPORT_CONFIG", f"{name} must be in [{low}, {high}]")
+    return fval
+
+
 def _check_timeout(value: float, name: str) -> float:
-    require(
-        type(value) in (int, float) and MIN_TIMEOUT_S <= float(value) <= MAX_TIMEOUT_S,
-        "ERR_TRANSPORT_CONFIG",
-        f"{name} must be in [{MIN_TIMEOUT_S}, {MAX_TIMEOUT_S}] seconds",
-    )
-    return float(value)
+    return _check_bounded_float(value, MIN_TIMEOUT_S, MAX_TIMEOUT_S, name)
 
 
-def _read_outbox_package(outbox_dir: Path, digest: str) -> tuple[bytes, Any]:
-    _check_private_dir(outbox_dir, "ERR_TRANSPORT_OUTBOX")
+def _remaining_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.0:
+        raise TimeoutError("deadline exceeded")
+    return remaining
+
+
+def _read_outbox_package_locked(outbox_dir: Path, digest: str) -> tuple[bytes, Any]:
     require(is_hex(digest, 64), "ERR_TRANSPORT_CONFIG", "package_sha256 must be 64 lowercase hex characters")
     path = outbox_dir / f"{digest}{PACKAGE_SUFFIX}"
     try:
@@ -168,7 +235,7 @@ def _read_outbox_package(outbox_dir: Path, digest: str) -> tuple[bytes, Any]:
     except FileNotFoundError as exc:
         raise InterchangeError("ERR_TRANSPORT_NOT_FOUND", "package not found in outbox") from exc
     except OSError as exc:
-        raise InterchangeError("ERR_TRANSPORT_OUTBOX", f"cannot stat outbox entry: {exc}") from exc
+        raise InterchangeError("ERR_TRANSPORT_OUTBOX", "cannot stat outbox entry") from exc
     require(
         stat.S_ISREG(info.st_mode)
         and info.st_uid == os.geteuid()
@@ -181,7 +248,7 @@ def _read_outbox_package(outbox_dir: Path, digest: str) -> tuple[bytes, Any]:
     try:
         raw = read_regular_file(path, MAX_PACKAGE_BYTES, secret=True)
     except InterchangeError as exc:
-        raise InterchangeError("ERR_TRANSPORT_OUTBOX", exc.detail) from exc
+        raise InterchangeError("ERR_TRANSPORT_OUTBOX", exc.code) from exc
     actual = sha256_bytes(raw).hex()
     require(actual == digest, "ERR_TRANSPORT_OUTBOX", "outbox package digest mismatch")
     try:
@@ -191,9 +258,14 @@ def _read_outbox_package(outbox_dir: Path, digest: str) -> tuple[bytes, Any]:
     return raw, parsed
 
 
-def _list_outbox_entries(outbox_dir: Path) -> list[dict[str, Any]]:
-    _check_private_dir(outbox_dir, "ERR_TRANSPORT_OUTBOX")
+def _read_outbox_package(outbox_dir: Path, digest: str) -> tuple[bytes, Any]:
+    with _outbox_lock(outbox_dir, exclusive=False):
+        return _read_outbox_package_locked(outbox_dir, digest)
+
+
+def _list_outbox_entries_locked(outbox_dir: Path) -> list[dict[str, Any]]:
     names = sorted(os.listdir(outbox_dir))
+    require(len(names) <= MAX_OUTBOX_PACKAGES, "ERR_TRANSPORT_OUTBOX", "outbox exceeds maximum package count")
     entries = []
     for name in names:
         if name.startswith(".") and ".tmp-" in name:
@@ -201,7 +273,7 @@ def _list_outbox_entries(outbox_dir: Path) -> list[dict[str, Any]]:
         require(name.endswith(PACKAGE_SUFFIX), "ERR_TRANSPORT_OUTBOX", "unexpected file in outbox")
         digest = name[: -len(PACKAGE_SUFFIX)]
         require(is_hex(digest, 64), "ERR_TRANSPORT_OUTBOX", "invalid outbox filename")
-        raw, parsed = _read_outbox_package(outbox_dir, digest)
+        raw, parsed = _read_outbox_package_locked(outbox_dir, digest)
         entries.append(
             {
                 "package_sha256": digest,
@@ -214,34 +286,57 @@ def _list_outbox_entries(outbox_dir: Path) -> list[dict[str, Any]]:
                 "witness_included": parsed.witness_raw is not None,
             }
         )
-        require(len(entries) <= MAX_OUTBOX_PACKAGES, "ERR_TRANSPORT_OUTBOX", "outbox exceeds maximum package count")
     return entries
+
+
+def _list_outbox_entries(outbox_dir: Path) -> list[dict[str, Any]]:
+    with _outbox_lock(outbox_dir, exclusive=False):
+        return _list_outbox_entries_locked(outbox_dir)
 
 
 def stage_package(*, outbox_dir: Path, package_path: Path) -> dict[str, Any]:
     """Validate and stage an exported interchange package by content digest into a 0700 outbox."""
-    _check_private_dir(outbox_dir, "ERR_TRANSPORT_OUTBOX")
     raw = _check_public_file(package_path, MAX_PACKAGE_BYTES, "ERR_TRANSPORT_CONFIG")
     parsed = parse_package(raw)
     digest = parsed.package_sha256
-    existing_entries = [n for n in os.listdir(outbox_dir) if n.endswith(PACKAGE_SUFFIX)]
-    dest = outbox_dir / f"{digest}{PACKAGE_SUFFIX}"
-    if dest.exists() or dest.is_symlink():
-        existing_raw, _ = _read_outbox_package(outbox_dir, digest)
-        require(existing_raw == raw, "ERR_TRANSPORT_OUTBOX", "conflicting file at staged digest")
-        return {
-            "package_sha256": digest,
-            "bytes": len(raw),
-            "staged": False,
-            "already_staged": True,
-            "history_id": parsed.history_id,
-            "event_count": parsed.event_count,
-        }
-    require(len(existing_entries) < MAX_OUTBOX_PACKAGES, "ERR_TRANSPORT_OUTBOX", "outbox package cap reached")
-    try:
-        atomic_write_new(dest, raw)
-    except InterchangeError as exc:
-        raise InterchangeError("ERR_TRANSPORT_EXISTS", exc.detail) from exc
+    with _outbox_lock(outbox_dir, exclusive=True):
+        existing_names = os.listdir(outbox_dir)
+        for name in existing_names:
+            if name.startswith(".") and ".tmp-" in name:
+                raise InterchangeError("ERR_TRANSPORT_OUTBOX", "incomplete temp file found in outbox")
+            require(
+                name.endswith(PACKAGE_SUFFIX) and is_hex(name[: -len(PACKAGE_SUFFIX)], 64),
+                "ERR_TRANSPORT_OUTBOX",
+                "unexpected file in outbox",
+            )
+        dest = outbox_dir / f"{digest}{PACKAGE_SUFFIX}"
+        if dest.exists() or dest.is_symlink():
+            existing_raw, _ = _read_outbox_package_locked(outbox_dir, digest)
+            require(existing_raw == raw, "ERR_TRANSPORT_OUTBOX", "conflicting file at staged digest")
+            return {
+                "package_sha256": digest,
+                "bytes": len(raw),
+                "staged": False,
+                "already_staged": True,
+                "history_id": parsed.history_id,
+                "event_count": parsed.event_count,
+            }
+        require(len(existing_names) < MAX_OUTBOX_PACKAGES, "ERR_TRANSPORT_OUTBOX", "outbox package cap reached")
+        try:
+            atomic_write_new(dest, raw)
+        except InterchangeError as exc:
+            if "already exists" in exc.detail:
+                existing_raw, _ = _read_outbox_package_locked(outbox_dir, digest)
+                require(existing_raw == raw, "ERR_TRANSPORT_OUTBOX", "conflicting file at staged digest")
+                return {
+                    "package_sha256": digest,
+                    "bytes": len(raw),
+                    "staged": False,
+                    "already_staged": True,
+                    "history_id": parsed.history_id,
+                    "event_count": parsed.event_count,
+                }
+            raise InterchangeError("ERR_TRANSPORT_OUTBOX", "outbox write failed") from exc
     return {
         "package_sha256": digest,
         "bytes": len(raw),
@@ -259,7 +354,7 @@ def fetch_file_package(*, source_dir: Path, package_sha256: str, out_path: Path)
     try:
         atomic_write_new(out_path, raw)
     except InterchangeError as exc:
-        raise InterchangeError("ERR_TRANSPORT_EXISTS", exc.detail) from exc
+        raise InterchangeError("ERR_TRANSPORT_EXISTS", "output write failed") from exc
     return {
         "transport": "local_file",
         "package_sha256": package_sha256,
@@ -290,6 +385,158 @@ def _parse_endpoint(endpoint: str) -> tuple[str, int]:
     return host, port
 
 
+class _DeadlineSocketReader:
+    """Bounded socket reader enforcing an absolute monotonic deadline before every recv()."""
+
+    def __init__(self, sock: socket.socket, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+        self._buf = bytearray()
+
+    def _fill(self, max_chunk: int) -> bool:
+        self._sock.settimeout(_remaining_timeout(self._deadline))
+        chunk = self._sock.recv(max_chunk)
+        if not chunk:
+            return False
+        self._buf.extend(chunk)
+        return True
+
+    def read_crlf_line(self, max_bytes: int, *, too_long_code: str, error_cls: type[Exception] | None = None) -> bytes:
+        while True:
+            nl = self._buf.find(b"\n")
+            if nl != -1:
+                if nl + 1 > max_bytes:
+                    raise _HttpParseError(431, too_long_code, "line exceeds bound")
+                line = bytes(self._buf[: nl + 1])
+                del self._buf[: nl + 1]
+                if not line.endswith(b"\r\n"):
+                    raise _HttpParseError(400, too_long_code, "bare LF forbidden")
+                payload = line[:-2]
+                if b"\r" in payload or b"\x00" in payload:
+                    raise _HttpParseError(400, too_long_code, "control character in line")
+                return payload
+            if len(self._buf) >= max_bytes:
+                raise _HttpParseError(431, too_long_code, "line exceeds bound")
+            need = min(MAX_HEADER_CHUNK, max_bytes - len(self._buf))
+            if not self._fill(need):
+                if self._buf:
+                    raise _HttpParseError(400, too_long_code, "truncated line")
+                return b"" if max_bytes < 0 else _EOF_MARKER  # type: ignore[return-value]
+
+    def read_exact(self, length: int, *, max_bytes: int) -> bytes:
+        if length < 0 or length > max_bytes:
+            raise _HttpParseError(400, "ERR_TRANSPORT_RESPONSE", "body length outside bound")
+        if length == 0:
+            return b""
+        out = bytearray()
+        if self._buf:
+            take = min(length, len(self._buf))
+            out.extend(self._buf[:take])
+            del self._buf[:take]
+        while len(out) < length:
+            need = min(MAX_RECV_CHUNK, length - len(out))
+            self._sock.settimeout(_remaining_timeout(self._deadline))
+            chunk = self._sock.recv(need)
+            if not chunk:
+                raise _HttpParseError(400, "ERR_TRANSPORT_RESPONSE", "truncated body")
+            out.extend(chunk)
+        return bytes(out)
+
+
+_EOF_MARKER = b"\x00EOF\x00"
+
+
+class _HttpParseError(Exception):
+    def __init__(self, status: int, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
+def _parse_headers_bounded(reader: _DeadlineSocketReader, *, error_code: str) -> dict[str, list[str]]:
+    headers: dict[str, list[str]] = {}
+    total_bytes = 0
+    count = 0
+    while True:
+        remaining = (MAX_HEADER_BYTES - total_bytes) + 2
+        line = reader.read_crlf_line(remaining, too_long_code=error_code)
+        if line is _EOF_MARKER:
+            raise _HttpParseError(400, error_code, "truncated headers")
+        if line == b"":
+            return headers
+        total_bytes += len(line) + 2
+        if total_bytes > MAX_HEADER_BYTES:
+            raise _HttpParseError(431, error_code, "headers exceed byte limit")
+        count += 1
+        if count > MAX_HEADERS:
+            raise _HttpParseError(431, error_code, "too many headers")
+        # Reject legacy obs-fold header continuation lines strictly.
+        if line[0:1] in (b" ", b"\t"):
+            raise _HttpParseError(400, error_code, "folded headers forbidden")
+        colon = line.find(b":")
+        if colon <= 0:
+            raise _HttpParseError(400, error_code, "malformed header line")
+        raw_name = line[:colon]
+        if _TCHAR_RE.fullmatch(raw_name) is None:
+            raise _HttpParseError(400, error_code, "invalid header name token")
+        raw_val = line[colon + 1 :]
+        for byte in raw_val:
+            if (byte < 0x20 and byte != 0x09) or byte == 0x7F:
+                raise _HttpParseError(400, error_code, "control character in header value")
+        name = raw_name.decode("ascii").lower()
+        value = raw_val.strip(b" \t").decode("latin-1")
+        headers.setdefault(name, []).append(value)
+
+
+def _send_all_deadline(sock: socket.socket, data: bytes, deadline: float) -> None:
+    view = memoryview(data)
+    sent = 0
+    while sent < len(data):
+        sock.settimeout(_remaining_timeout(deadline))
+        n = sock.send(view[sent : sent + MAX_RECV_CHUNK])
+        if n <= 0:
+            raise OSError("socket send returned 0")
+        sent += n
+
+
+def _http_reason(status: int) -> str:
+    return {
+        200: "OK",
+        400: "Bad Request",
+        401: "Unauthorized",
+        403: "Forbidden",
+        404: "Not Found",
+        405: "Method Not Allowed",
+        408: "Request Timeout",
+        429: "Too Many Requests",
+        431: "Request Header Fields Too Large",
+        503: "Service Unavailable",
+    }.get(status, "Error")
+
+
+def _format_http_response(
+    status: int,
+    content_type: str,
+    body: bytes,
+    *,
+    extra_headers: dict[str, str] | None = None,
+) -> bytes:
+    lines = [
+        f"HTTP/1.1 {status} {_http_reason(status)}",
+        "Server: ailee-interchange",
+        f"Content-Type: {content_type}",
+        f"Content-Length: {len(body)}",
+        "Cache-Control: no-store",
+        "X-Content-Type-Options: nosniff",
+        "Connection: close",
+    ]
+    if extra_headers:
+        for k, v in extra_headers.items():
+            lines.append(f"{k}: {v}")
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body
+
+
 class _SlidingRateLimiter:
     def __init__(self, max_requests: int, window_s: float) -> None:
         self._max_requests = max_requests
@@ -303,7 +550,6 @@ class _SlidingRateLimiter:
         with self._lock:
             if key not in self._hits:
                 if len(self._hits) >= MAX_RATE_CLIENTS:
-                    # Prune expired entries first; fail closed if still saturated.
                     expired = [k for k, dq in self._hits.items() if not dq or dq[-1] <= cutoff]
                     for k in expired:
                         del self._hits[k]
@@ -337,11 +583,8 @@ class ExchangeConfig:
     enabled: bool = False
 
 
-class ExchangeServer(ThreadingHTTPServer):
+class ExchangeServer:
     """Default-off TLS 1.3 mTLS read-only content-addressed interchange server."""
-
-    allow_reuse_address = True
-    daemon_threads = True
 
     def __init__(self, config: ExchangeConfig) -> None:
         _check_enabled(config.enabled)
@@ -353,15 +596,17 @@ class ExchangeServer(ThreadingHTTPServer):
         require(type(config.port) is int and 0 <= config.port <= 65535, "ERR_TRANSPORT_CONFIG", "invalid port")
         timeout_s = _check_timeout(config.request_timeout_s, "request_timeout_s")
         require(type(config.rate_limit_requests) is int and 1 <= config.rate_limit_requests <= 10_000, "ERR_TRANSPORT_CONFIG", "invalid rate_limit_requests")
-        require(type(config.rate_limit_window_s) in (int, float) and 0.1 <= float(config.rate_limit_window_s) <= 3600.0, "ERR_TRANSPORT_CONFIG", "invalid rate_limit_window_s")
+        window_s = _check_bounded_float(config.rate_limit_window_s, 0.1, 3600.0, "rate_limit_window_s")
         require(type(config.max_concurrent) is int and 1 <= config.max_concurrent <= MAX_CONCURRENT_LIMIT, "ERR_TRANSPORT_CONFIG", "invalid max_concurrent")
 
         self.config = config
         self.request_timeout_s = timeout_s
         self.allowed_client_spkis = _parse_spki_pins(config.allowed_client_spki_sha256)
         self.bearer_token = load_bearer_token(config.bearer_token_file) if config.bearer_token_file is not None else None
-        self.rate_limiter = _SlidingRateLimiter(config.rate_limit_requests, float(config.rate_limit_window_s))
+        self.rate_limiter = _SlidingRateLimiter(config.rate_limit_requests, window_s)
+        self.auth_fail_limiter = _SlidingRateLimiter(max(config.rate_limit_requests, 10), window_s)
         self._slots = threading.BoundedSemaphore(config.max_concurrent)
+        self._stop_event = threading.Event()
 
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -371,211 +616,241 @@ class ExchangeServer(ThreadingHTTPServer):
             ctx.load_verify_locations(cafile=str(config.client_ca))
             ctx.load_cert_chain(certfile=str(config.server_cert), keyfile=str(config.server_key))
         except (OSError, ssl.SSLError) as exc:
-            raise InterchangeError("ERR_TRANSPORT_TLS", f"TLS context setup failed: {exc}") from exc
+            raise InterchangeError("ERR_TRANSPORT_TLS", "TLS context setup failed") from exc
         self._ssl_ctx = ctx
 
         # Validate existing outbox contents eagerly at startup.
         _list_outbox_entries(config.outbox_dir)
 
         try:
-            super().__init__((config.host, config.port), _ExchangeHandler)
+            infos = socket.getaddrinfo(config.host, config.port, type=socket.SOCK_STREAM)
+            family, socktype, proto, _, sockaddr = infos[0]
+            raw_sock = socket.socket(family, socktype, proto)
+            raw_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            raw_sock.bind(sockaddr)
+            raw_sock.listen(min(config.max_concurrent * 2, 64))
         except OSError as exc:
-            raise InterchangeError("ERR_TRANSPORT_CONFIG", f"bind failed: {exc}") from exc
-        self.socket = self._ssl_ctx.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
+            raise InterchangeError("ERR_TRANSPORT_CONFIG", "bind failed") from exc
+        self._raw_sock = raw_sock
+        self.server_address = raw_sock.getsockname()
+        self.socket = self._ssl_ctx.wrap_socket(raw_sock, server_side=True, do_handshake_on_connect=False)
 
-    def _drop_saturated(self, request: Any) -> None:
-        # Close immediately without blocking the accept loop on a client TLS handshake.
-        self.shutdown_request(request)
+    def serve_forever(self, poll_interval: float = 0.2) -> None:
+        self._stop_event.clear()
+        self.socket.settimeout(poll_interval)
+        while not self._stop_event.is_set():
+            try:
+                conn, client_addr = self.socket.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                if self._stop_event.is_set():
+                    break
+                continue
+            self._dispatch_connection(conn, client_addr)
 
-    def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._slots.acquire(blocking=False):
-            self._drop_saturated(request)
-            return
-        thread = threading.Thread(
-            target=self._bounded_process_request_thread,
-            args=(request, client_address),
-            daemon=True,
-        )
-        thread.start()
+    def shutdown(self) -> None:
+        self._stop_event.set()
 
-    def _bounded_process_request_thread(self, request: Any, client_address: Any) -> None:
+    def server_close(self) -> None:
+        self._stop_event.set()
         try:
-            request.settimeout(self.request_timeout_s)
-            if isinstance(request, ssl.SSLSocket):
-                request.do_handshake()
-            self.finish_request(request, client_address)
+            self.socket.close()
+        except OSError:
+            pass
+
+    def _safe_close(self, conn: socket.socket) -> None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+    def _dispatch_connection(self, conn: ssl.SSLSocket, client_addr: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            # Drop immediately when saturated; never block accept loop or spawn unbounded threads.
+            self._safe_close(conn)
+            return
+        try:
+            thread = threading.Thread(
+                target=self._handle_connection,
+                args=(conn, client_addr),
+                daemon=True,
+            )
+            thread.start()
+        except BaseException:
+            self._safe_close(conn)
+            self._slots.release()
+
+    def _send_error(
+        self,
+        conn: ssl.SSLSocket,
+        deadline: float,
+        status: int,
+        code: str,
+        detail: str,
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        body = json.dumps({"error": code, "detail": detail}).encode("utf-8")
+        raw = _format_http_response(status, "application/json", body, extra_headers=extra_headers)
+        _send_all_deadline(conn, raw, deadline)
+
+    def _handle_connection(self, conn: ssl.SSLSocket, client_addr: Any) -> None:
+        deadline = time.monotonic() + self.request_timeout_s
+        try:
+            conn.settimeout(_remaining_timeout(deadline))
+            conn.do_handshake()
+            reader = _DeadlineSocketReader(conn, deadline)
+            req_line = reader.read_crlf_line(MAX_REQUEST_LINE_BYTES, too_long_code="ERR_TRANSPORT_RESPONSE")
+            if req_line is _EOF_MARKER or req_line == b"":
+                return
+            parts = req_line.split(b" ")
+            if len(parts) != 3 or not all(parts):
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "malformed request line")
+                return
+            method_b, target_b, version_b = parts
+            if _TCHAR_RE.fullmatch(method_b) is None:
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "invalid method token")
+                return
+            if version_b != b"HTTP/1.1":
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "HTTP/1.1 required")
+                return
+            try:
+                method = method_b.decode("ascii")
+                path = target_b.decode("ascii")
+            except UnicodeDecodeError:
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "non-ASCII request line")
+                return
+            if not path.startswith("/"):
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "invalid request target")
+                return
+
+            headers = _parse_headers_bounded(reader, error_code="ERR_TRANSPORT_RESPONSE")
+            if method != "GET":
+                self._send_error(
+                    conn, deadline, 405, "ERR_TRANSPORT_RESPONSE", "only GET is permitted", extra_headers={"Allow": "GET"}
+                )
+                return
+            if len(headers.get("host", [])) != 1:
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "exact single Host header required")
+                return
+
+            client_id = self._authenticate(conn, deadline, headers, client_addr)
+            if client_id is None:
+                return
+            allowed, retry_after = self.rate_limiter.allow(client_id)
+            if not allowed:
+                self._send_error(
+                    conn, deadline, 429, "ERR_TRANSPORT_RATE_LIMITED", "rate limit exceeded",
+                    extra_headers={"Retry-After": str(retry_after)},
+                )
+                return
+
+            if "transfer-encoding" in headers:
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "Transfer-Encoding forbidden on GET")
+                return
+            cl_values = headers.get("content-length", [])
+            if cl_values and (len(cl_values) != 1 or cl_values[0] != "0"):
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "request body forbidden on GET")
+                return
+            if "?" in path or "#" in path or "\\" in path or ".." in path or "%" in path:
+                self._send_error(conn, deadline, 404, "ERR_TRANSPORT_NOT_FOUND", "invalid route")
+                return
+
+            if path == _INDEX_ROUTE:
+                try:
+                    entries = _list_outbox_entries(self.config.outbox_dir)
+                except InterchangeError as exc:
+                    self._send_error(conn, deadline, 503, exc.code, "outbox unavailable")
+                    return
+                payload = json.dumps(
+                    {
+                        "format": INDEX_FORMAT,
+                        "metadata_is_untrusted": True,
+                        "max_packages": MAX_OUTBOX_PACKAGES,
+                        "packages": entries,
+                    },
+                    sort_keys=True,
+                ).encode("utf-8")
+                if len(payload) > MAX_INDEX_BYTES:
+                    self._send_error(conn, deadline, 503, "ERR_TRANSPORT_OUTBOX", "index exceeds maximum bound")
+                    return
+                _send_all_deadline(conn, _format_http_response(200, "application/json", payload), deadline)
+                return
+
+            match = _PACKAGE_ROUTE_RE.fullmatch(path)
+            if match is None:
+                self._send_error(conn, deadline, 404, "ERR_TRANSPORT_NOT_FOUND", "unknown route")
+                return
+            digest = match.group(1)
+            try:
+                raw, _ = _read_outbox_package(self.config.outbox_dir, digest)
+            except InterchangeError as exc:
+                status = 404 if exc.code == "ERR_TRANSPORT_NOT_FOUND" else 503
+                msg = "package not found" if status == 404 else "outbox unavailable"
+                self._send_error(conn, deadline, status, exc.code, msg)
+                return
+            resp = _format_http_response(
+                200,
+                "application/cbor",
+                raw,
+                extra_headers={
+                    "X-AILEE-Interchange-Format": FORMAT_VERSION,
+                    "X-AILEE-Package-SHA256": digest,
+                },
+            )
+            _send_all_deadline(conn, resp, deadline)
+        except _HttpParseError as exc:
+            try:
+                self._send_error(conn, deadline, exc.status, exc.code, exc.detail)
+            except (OSError, ssl.SSLError):
+                pass
         except (OSError, ssl.SSLError):
             pass
         except Exception:
-            self.handle_error(request, client_address)
+            try:
+                self._send_error(conn, deadline, 503, "ERR_TRANSPORT_UNAVAILABLE", "internal transport error")
+            except (OSError, ssl.SSLError):
+                pass
         finally:
-            self.shutdown_request(request)
+            self._safe_close(conn)
             self._slots.release()
 
-    def handle_error(self, request: Any, client_address: Any) -> None:
-        # Suppress tracebacks that could expose internal paths or request metadata.
-        pass
-
-
-class _ExchangeHandler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    server_version = "ailee-interchange"
-    sys_version = ""
-
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        return
-
-    def setup(self) -> None:
-        self.timeout = self.server.request_timeout_s  # type: ignore[attr-defined]
-        super().setup()
-
-    def _send_json_error(self, status: int, code: str, detail: str, *, extra_headers: dict[str, str] | None = None) -> None:
-        body = json.dumps({"error": code, "detail": detail}).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Connection", "close")
-        if extra_headers:
-            for k, v in extra_headers.items():
-                self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
-        self.close_connection = True
-
-    def _send_bytes(self, status: int, content_type: str, body: bytes, *, extra_headers: dict[str, str] | None = None) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Connection", "close")
-        if extra_headers:
-            for k, v in extra_headers.items():
-                self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
-        self.close_connection = True
-
-    def handle_one_request(self) -> None:
-        self.close_connection = True
-        try:
-            raw_line = self.rfile.readline(MAX_REQUEST_LINE_BYTES + 1)
-            if not raw_line:
-                return
-            if len(raw_line) > MAX_REQUEST_LINE_BYTES or not raw_line.endswith(b"\n"):
-                self.requestline = ""
-                self.request_version = "HTTP/1.1"
-                self.command = ""
-                self._send_json_error(431, "ERR_TRANSPORT_RESPONSE", "request line too large")
-                return
-            self.raw_requestline = raw_line
-            if not self.parse_request():
-                return
-            # Bound total header count and bytes manually (re-checked via headers).
-            header_items = self.headers.items()
-            total_hdr = sum(len(k) + len(v) + 4 for k, v in header_items)
-            if len(header_items) > MAX_HEADERS or total_hdr > MAX_HEADER_BYTES:
-                self._send_json_error(431, "ERR_TRANSPORT_RESPONSE", "request headers exceed bound")
-                return
-            if self.command != "GET":
-                self._send_json_error(405, "ERR_TRANSPORT_RESPONSE", "only GET is permitted")
-                return
-            self.do_GET()
-            self.wfile.flush()
-        except (OSError, ssl.SSLError):
-            return
-
-    def _authenticate_transport(self) -> str | None:
-        srv: ExchangeServer = self.server  # type: ignore[assignment]
-        peer_der = self.connection.getpeercert(binary_form=True)
+    def _authenticate(
+        self, conn: ssl.SSLSocket, deadline: float, headers: dict[str, list[str]], client_addr: Any
+    ) -> str | None:
+        peer_der = conn.getpeercert(binary_form=True)
         if not peer_der:
-            self._send_json_error(401, "ERR_TRANSPORT_AUTH", "client certificate required")
+            self._send_error(conn, deadline, 401, "ERR_TRANSPORT_AUTH", "client certificate required")
             return None
         client_spki = cert_spki_sha256_from_der(peer_der)
-        if srv.allowed_client_spkis and client_spki not in srv.allowed_client_spkis:
-            self._send_json_error(403, "ERR_TRANSPORT_AUTH", "client certificate SPKI not allowlisted")
+        if self.allowed_client_spkis and client_spki not in self.allowed_client_spkis:
+            allowed_fail, retry_after = self.auth_fail_limiter.allow(f"spki:{client_spki}")
+            if not allowed_fail:
+                self._send_error(
+                    conn, deadline, 429, "ERR_TRANSPORT_RATE_LIMITED", "rate limit exceeded",
+                    extra_headers={"Retry-After": str(retry_after)},
+                )
+                return None
+            self._send_error(conn, deadline, 403, "ERR_TRANSPORT_AUTH", "client certificate SPKI not allowlisted")
             return None
-        if srv.bearer_token is not None:
-            auth_headers = self.headers.get_all("Authorization") or []
+        if self.bearer_token is not None:
+            auth_headers = headers.get("authorization", [])
             if len(auth_headers) != 1:
-                self._send_json_error(401, "ERR_TRANSPORT_AUTH", "missing or duplicate authorization header")
+                self._send_error(conn, deadline, 401, "ERR_TRANSPORT_AUTH", "missing or duplicate authorization header")
                 return None
             scheme, sep, token = auth_headers[0].partition(" ")
-            if sep != " " or scheme != "Bearer" or not _compare_bearer(token, srv.bearer_token):
-                self._send_json_error(401, "ERR_TRANSPORT_AUTH", "invalid bearer credential")
+            if sep != " " or scheme != "Bearer" or not _compare_bearer(token, self.bearer_token):
+                allowed_fail, retry_after = self.auth_fail_limiter.allow(f"auth:{client_spki}")
+                if not allowed_fail:
+                    self._send_error(
+                        conn, deadline, 429, "ERR_TRANSPORT_RATE_LIMITED", "rate limit exceeded",
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
+                    return None
+                self._send_error(conn, deadline, 401, "ERR_TRANSPORT_AUTH", "invalid bearer credential")
                 return None
         return client_spki
-
-    def do_GET(self) -> None:
-        srv: ExchangeServer = self.server  # type: ignore[assignment]
-        client_id = self._authenticate_transport()
-        if client_id is None:
-            return
-        allowed, retry_after = srv.rate_limiter.allow(client_id)
-        if not allowed:
-            self._send_json_error(
-                429,
-                "ERR_TRANSPORT_RATE_LIMITED",
-                "rate limit exceeded",
-                extra_headers={"Retry-After": str(retry_after)},
-            )
-            return
-        # Reject unexpected request bodies or ambiguous framing on GET.
-        if self.headers.get("Transfer-Encoding") is not None:
-            self._send_json_error(400, "ERR_TRANSPORT_RESPONSE", "Transfer-Encoding forbidden on GET")
-            return
-        cl_values = self.headers.get_all("Content-Length") or []
-        if cl_values:
-            if len(cl_values) != 1 or cl_values[0] != "0":
-                self._send_json_error(400, "ERR_TRANSPORT_RESPONSE", "request body forbidden on GET")
-                return
-        # Strictly reject query strings, fragments, and non-normalized paths.
-        if "?" in self.path or "#" in self.path or "\\" in self.path or ".." in self.path or "%" in self.path:
-            self._send_json_error(404, "ERR_TRANSPORT_NOT_FOUND", "invalid route")
-            return
-        if self.path == _INDEX_ROUTE:
-            try:
-                entries = _list_outbox_entries(srv.config.outbox_dir)
-            except InterchangeError as exc:
-                self._send_json_error(503, exc.code, exc.detail)
-                return
-            payload = json.dumps(
-                {
-                    "format": INDEX_FORMAT,
-                    "metadata_is_untrusted": True,
-                    "max_packages": MAX_OUTBOX_PACKAGES,
-                    "packages": entries,
-                },
-                sort_keys=True,
-            ).encode("utf-8")
-            if len(payload) > MAX_INDEX_BYTES:
-                self._send_json_error(503, "ERR_TRANSPORT_OUTBOX", "index exceeds maximum bound")
-                return
-            self._send_bytes(200, "application/json", payload)
-            return
-
-        match = _PACKAGE_ROUTE_RE.fullmatch(self.path)
-        if match is None:
-            self._send_json_error(404, "ERR_TRANSPORT_NOT_FOUND", "unknown route")
-            return
-        digest = match.group(1)
-        try:
-            raw, _ = _read_outbox_package(srv.config.outbox_dir, digest)
-        except InterchangeError as exc:
-            status = 404 if exc.code == "ERR_TRANSPORT_NOT_FOUND" else 503
-            self._send_json_error(status, exc.code, exc.detail)
-            return
-        self._send_bytes(
-            200,
-            "application/cbor",
-            raw,
-            extra_headers={
-                "X-AILEE-Interchange-Format": FORMAT_VERSION,
-                "X-AILEE-Package-SHA256": digest,
-            },
-        )
 
 
 def _build_client_ssl(ca_cert: Path, client_cert: Path, client_key: Path) -> ssl.SSLContext:
@@ -591,21 +866,77 @@ def _build_client_ssl(ca_cert: Path, client_cert: Path, client_key: Path) -> ssl
         ctx.load_verify_locations(cafile=str(ca_cert))
         ctx.load_cert_chain(certfile=str(client_cert), keyfile=str(client_key))
     except (OSError, ssl.SSLError) as exc:
-        raise InterchangeError("ERR_TRANSPORT_TLS", f"client TLS setup failed: {exc}") from exc
+        raise InterchangeError("ERR_TRANSPORT_TLS", "client TLS setup failed") from exc
     return ctx
 
 
-def _read_exact_bounded(resp: http.client.HTTPResponse, *, max_bytes: int, require_non_empty: bool) -> bytes:
-    if resp.getheader("Transfer-Encoding") is not None:
-        raise InterchangeError("ERR_TRANSPORT_RESPONSE", "Transfer-Encoding not permitted")
-    cl_headers = resp.headers.get_all("Content-Length") or []
-    require(len(cl_headers) == 1 and _DIGITS_RE.fullmatch(cl_headers[0]) is not None, "ERR_TRANSPORT_RESPONSE", "missing or invalid Content-Length")
+def _read_bounded_http_response(
+    sock: ssl.SSLSocket,
+    deadline: float,
+    *,
+    expected_content_type: str,
+    max_bytes: int,
+    require_non_empty: bool,
+) -> tuple[bytes, dict[str, str]]:
+    reader = _DeadlineSocketReader(sock, deadline)
+    try:
+        status_line = reader.read_crlf_line(MAX_STATUS_LINE_BYTES, too_long_code="ERR_TRANSPORT_RESPONSE")
+        if status_line is _EOF_MARKER or status_line == b"":
+            raise InterchangeError("ERR_TRANSPORT_RESPONSE", "empty HTTP response")
+        parts = status_line.split(b" ", 2)
+        if len(parts) < 2 or parts[0] != b"HTTP/1.1" or _STATUS_CODE_RE.fullmatch(parts[1].decode("ascii", "ignore")) is None:
+            raise InterchangeError("ERR_TRANSPORT_RESPONSE", "malformed HTTP status line")
+        status = int(parts[1].decode("ascii"))
+        headers = _parse_headers_bounded(reader, error_code="ERR_TRANSPORT_RESPONSE")
+    except _HttpParseError as exc:
+        raise InterchangeError(exc.code, exc.detail) from exc
+    except ssl.SSLError as exc:
+        raise InterchangeError("ERR_TRANSPORT_TLS", "TLS error reading response") from exc
+    except (TimeoutError, OSError) as exc:
+        raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", "response timed out or connection dropped") from exc
+
+    if 300 <= status < 400:
+        raise InterchangeError("ERR_TRANSPORT_REDIRECT", f"redirect {status} refused")
+    if status in (401, 403):
+        raise InterchangeError("ERR_TRANSPORT_AUTH", f"transport auth failed ({status})")
+    if status == 404:
+        raise InterchangeError("ERR_TRANSPORT_NOT_FOUND", "package not found on peer")
+    if status == 429:
+        raise InterchangeError("ERR_TRANSPORT_RATE_LIMITED", "peer rate limit exceeded")
+    if status >= 500:
+        raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", f"peer server error ({status})")
+    if status != 200:
+        raise InterchangeError("ERR_TRANSPORT_RESPONSE", f"unexpected HTTP status {status}")
+
+    ct_headers = headers.get("content-type", [])
+    require(len(ct_headers) == 1 and ct_headers[0] == expected_content_type, "ERR_TRANSPORT_RESPONSE", "unexpected Content-Type")
+    require("transfer-encoding" not in headers, "ERR_TRANSPORT_RESPONSE", "Transfer-Encoding not permitted")
+    cl_headers = headers.get("content-length", [])
+    require(
+        len(cl_headers) == 1 and _DIGITS_RE.fullmatch(cl_headers[0]) is not None,
+        "ERR_TRANSPORT_RESPONSE",
+        "missing or invalid Content-Length",
+    )
     expected_len = int(cl_headers[0])
     min_len = 1 if require_non_empty else 0
     require(min_len <= expected_len <= max_bytes, "ERR_TRANSPORT_RESPONSE", "Content-Length outside allowed bound")
-    body = resp.read(max_bytes + 1)
-    require(len(body) == expected_len, "ERR_TRANSPORT_RESPONSE", "response length mismatch")
-    return body
+    fmt_headers = headers.get("x-ailee-interchange-format", [])
+    sha_headers = headers.get("x-ailee-package-sha256", [])
+    require(len(fmt_headers) <= 1 and len(sha_headers) <= 1, "ERR_TRANSPORT_RESPONSE", "duplicate interchange headers")
+
+    try:
+        body = reader.read_exact(expected_len, max_bytes=max_bytes)
+    except _HttpParseError as exc:
+        raise InterchangeError(exc.code, exc.detail) from exc
+    except ssl.SSLError as exc:
+        raise InterchangeError("ERR_TRANSPORT_TLS", "TLS error reading response body") from exc
+    except (TimeoutError, OSError) as exc:
+        raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", "response body timed out or connection dropped") from exc
+
+    return body, {
+        "X-AILEE-Interchange-Format": fmt_headers[0] if fmt_headers else "",
+        "X-AILEE-Package-SHA256": sha_headers[0] if sha_headers else "",
+    }
 
 
 def _https_get(
@@ -629,91 +960,81 @@ def _https_get(
     c_timeout = _check_timeout(connect_timeout_s, "connect_timeout_s")
     r_timeout = _check_timeout(read_timeout_s, "read_timeout_s")
     require(type(max_retries) is int and 0 <= max_retries <= MAX_RETRIES_LIMIT, "ERR_TRANSPORT_CONFIG", "invalid max_retries")
-    require(type(retry_backoff_s) in (int, float) and 0.0 <= float(retry_backoff_s) <= MAX_RETRY_BACKOFF_S, "ERR_TRANSPORT_CONFIG", "invalid retry_backoff_s")
+    backoff = _check_bounded_float(retry_backoff_s, 0.0, MAX_RETRY_BACKOFF_S, "retry_backoff_s")
     if server_spki_sha256 is not None:
         require(is_hex(server_spki_sha256, 64), "ERR_TRANSPORT_CONFIG", "invalid server_spki_sha256")
     bearer = load_bearer_token(bearer_token_file) if bearer_token_file is not None else None
     ctx = _build_client_ssl(ca_cert, client_cert, client_key)
 
-    headers = {"Accept": expected_content_type, "Connection": "close"}
+    host_header = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    req_lines = [
+        f"GET {route} HTTP/1.1",
+        f"Host: {host_header}",
+        f"Accept: {expected_content_type}",
+        "Connection: close",
+    ]
     if bearer is not None:
-        headers["Authorization"] = f"Bearer {bearer}"
+        req_lines.append(f"Authorization: Bearer {bearer}")
+    req_bytes = ("\r\n".join(req_lines) + "\r\n\r\n").encode("ascii")
 
     last_error: InterchangeError | None = None
     for attempt in range(max_retries + 1):
-        conn = http.client.HTTPSConnection(host, port, timeout=c_timeout, context=ctx)
+        raw_sock: socket.socket | None = None
+        tls_sock: ssl.SSLSocket | None = None
         try:
+            connect_deadline = time.monotonic() + c_timeout
             try:
-                conn.connect()
-            except (ssl.SSLError, socket.gaierror) as exc:
-                if isinstance(exc, ssl.SSLError):
-                    raise InterchangeError("ERR_TRANSPORT_TLS", f"TLS handshake failed: {exc}") from exc
-                raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", f"connect failed: {exc}") from exc
+                raw_sock = socket.create_connection((host, port), timeout=_remaining_timeout(connect_deadline))
+                tls_sock = ctx.wrap_socket(raw_sock, server_hostname=host, do_handshake_on_connect=False)
+                raw_sock = None
+                tls_sock.settimeout(_remaining_timeout(connect_deadline))
+                tls_sock.do_handshake()
+            except ssl.SSLError as exc:
+                raise InterchangeError("ERR_TRANSPORT_TLS", "TLS handshake failed") from exc
             except (OSError, TimeoutError) as exc:
-                raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", f"connect failed: {exc}") from exc
+                raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", "connect failed") from exc
 
-            # Verify optional server SPKI pin BEFORE sending the HTTP request or bearer token.
+            # Verify TLS 1.3 and optional server SPKI pin BEFORE sending the HTTP request or bearer token.
+            require(tls_sock.version() == "TLSv1.3", "ERR_TRANSPORT_TLS", "TLS 1.3 required")
             if server_spki_sha256 is not None:
-                peer_der = conn.sock.getpeercert(binary_form=True)  # type: ignore[union-attr]
+                peer_der = tls_sock.getpeercert(binary_form=True)
                 require(peer_der is not None, "ERR_TRANSPORT_TLS", "missing peer certificate")
                 actual_spki = cert_spki_sha256_from_der(peer_der)
                 require(actual_spki == server_spki_sha256, "ERR_TRANSPORT_TLS", "server certificate SPKI mismatch")
 
-            conn.sock.settimeout(r_timeout)  # type: ignore[union-attr]
+            req_deadline = time.monotonic() + r_timeout
             try:
-                conn.putrequest("GET", route, skip_accept_encoding=True)
-                for k, v in headers.items():
-                    conn.putheader(k, v)
-                conn.endheaders()
-                resp = conn.getresponse()
+                _send_all_deadline(tls_sock, req_bytes, req_deadline)
             except ssl.SSLError as exc:
-                raise InterchangeError("ERR_TRANSPORT_TLS", f"TLS error during request: {exc}") from exc
-            except (OSError, http.client.HTTPException, TimeoutError) as exc:
-                raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", f"request failed: {exc}") from exc
+                raise InterchangeError("ERR_TRANSPORT_TLS", "TLS error sending request") from exc
+            except (OSError, TimeoutError) as exc:
+                raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", "request send failed") from exc
 
-            status = resp.status
-            if 300 <= status < 400:
-                raise InterchangeError("ERR_TRANSPORT_REDIRECT", f"redirect {status} refused")
-            if status in (401, 403):
-                raise InterchangeError("ERR_TRANSPORT_AUTH", f"transport auth failed ({status})")
-            if status == 404:
-                raise InterchangeError("ERR_TRANSPORT_NOT_FOUND", "package not found on peer")
-            if status == 429:
-                last_error = InterchangeError("ERR_TRANSPORT_RATE_LIMITED", "peer rate limit exceeded")
-                if attempt < max_retries:
-                    time.sleep(float(retry_backoff_s) * (attempt + 1))
-                    continue
-                raise last_error
-            if status >= 500:
-                last_error = InterchangeError("ERR_TRANSPORT_UNAVAILABLE", f"peer server error ({status})")
-                if attempt < max_retries:
-                    time.sleep(float(retry_backoff_s) * (attempt + 1))
-                    continue
-                raise last_error
-            if status != 200:
-                raise InterchangeError("ERR_TRANSPORT_RESPONSE", f"unexpected HTTP status {status}")
-
-            ct_headers = resp.headers.get_all("Content-Type") or []
-            require(
-                len(ct_headers) == 1 and ct_headers[0] == expected_content_type,
-                "ERR_TRANSPORT_RESPONSE",
-                f"unexpected Content-Type: {ct_headers}",
+            return _read_bounded_http_response(
+                tls_sock,
+                req_deadline,
+                expected_content_type=expected_content_type,
+                max_bytes=max_bytes,
+                require_non_empty=require_non_empty,
             )
-            body = _read_exact_bounded(resp, max_bytes=max_bytes, require_non_empty=require_non_empty)
-            resp_headers = {
-                "X-AILEE-Interchange-Format": resp.getheader("X-AILEE-Interchange-Format") or "",
-                "X-AILEE-Package-SHA256": resp.getheader("X-AILEE-Package-SHA256") or "",
-            }
-            return body, resp_headers
         except InterchangeError as exc:
-            # Never retry TLS, SPKI, auth, redirect, response-shape, or not-found errors.
-            if exc.code == "ERR_TRANSPORT_UNAVAILABLE" and attempt < max_retries:
+            # Retry ONLY transient connection/timeout/5xx/429 errors; never TLS/SPKI/auth/redirect/response errors.
+            if exc.code in ("ERR_TRANSPORT_UNAVAILABLE", "ERR_TRANSPORT_RATE_LIMITED") and attempt < max_retries:
                 last_error = exc
-                time.sleep(float(retry_backoff_s) * (attempt + 1))
+                time.sleep(backoff * (attempt + 1))
                 continue
             raise
         finally:
-            conn.close()
+            if tls_sock is not None:
+                try:
+                    tls_sock.close()
+                except OSError:
+                    pass
+            if raw_sock is not None:
+                try:
+                    raw_sock.close()
+                except OSError:
+                    pass
 
     assert last_error is not None
     raise last_error
@@ -769,7 +1090,7 @@ def fetch_https_package(
     try:
         atomic_write_new(out_path, body)
     except InterchangeError as exc:
-        raise InterchangeError("ERR_TRANSPORT_EXISTS", exc.detail) from exc
+        raise InterchangeError("ERR_TRANSPORT_EXISTS", "output write failed") from exc
     return {
         "transport": "https_mtls",
         "package_sha256": package_sha256,
@@ -781,6 +1102,26 @@ def fetch_https_package(
         "evidence_verified": False,
         "offline_import_required": True,
     }
+
+
+def _reject_index_float(_: str) -> Any:
+    raise InterchangeError("ERR_TRANSPORT_RESPONSE", "floats forbidden in index JSON")
+
+
+def _reject_index_constant(_: str) -> Any:
+    raise InterchangeError("ERR_TRANSPORT_RESPONSE", "non-finite constants forbidden in index JSON")
+
+
+def _validate_index_entry(entry: Any) -> None:
+    require(type(entry) is dict and set(entry.keys()) == _INDEX_ENTRY_KEYS, "ERR_TRANSPORT_RESPONSE", "invalid index entry fields")
+    require(is_hex(entry["package_sha256"], 64), "ERR_TRANSPORT_RESPONSE", "invalid index package_sha256")
+    require(is_strict_int(entry["bytes"], 1, MAX_PACKAGE_BYTES), "ERR_TRANSPORT_RESPONSE", "invalid index bytes")
+    require(is_hex(entry["history_id"], 32), "ERR_TRANSPORT_RESPONSE", "invalid index history_id")
+    require(entry["history_profile"] in _KNOWN_PROFILES, "ERR_TRANSPORT_RESPONSE", "invalid index history_profile")
+    require(is_strict_int(entry["epoch"], EXPECTED_EPOCH, EXPECTED_EPOCH), "ERR_TRANSPORT_RESPONSE", "invalid index epoch")
+    require(is_strict_int(entry["event_count"], 1, 16), "ERR_TRANSPORT_RESPONSE", "invalid index event_count")
+    require(is_hex(entry["checkpoint_digest"], 64), "ERR_TRANSPORT_RESPONSE", "invalid index checkpoint_digest")
+    require(type(entry["witness_included"]) is bool, "ERR_TRANSPORT_RESPONSE", "invalid index witness_included")
 
 
 def fetch_https_index(
@@ -813,6 +1154,7 @@ def fetch_https_index(
         max_retries=max_retries,
         retry_backoff_s=retry_backoff_s,
     )
+
     def _no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for k, v in pairs:
@@ -822,19 +1164,27 @@ def fetch_https_index(
         return out
 
     try:
-        doc = json.loads(body.decode("utf-8", errors="strict"), object_pairs_hook=_no_dups)
+        doc = json.loads(
+            body.decode("utf-8", errors="strict"),
+            object_pairs_hook=_no_dups,
+            parse_float=_reject_index_float,
+            parse_constant=_reject_index_constant,
+        )
     except InterchangeError:
         raise
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise InterchangeError("ERR_TRANSPORT_RESPONSE", f"invalid index JSON: {exc}") from exc
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise InterchangeError("ERR_TRANSPORT_RESPONSE", "invalid index JSON") from exc
     require(
         type(doc) is dict
-        and doc.get("format") == INDEX_FORMAT
-        and doc.get("metadata_is_untrusted") is True
-        and doc.get("max_packages") == MAX_OUTBOX_PACKAGES
-        and type(doc.get("packages")) is list
+        and set(doc.keys()) == _INDEX_TOP_KEYS
+        and doc["format"] == INDEX_FORMAT
+        and doc["metadata_is_untrusted"] is True
+        and is_strict_int(doc["max_packages"], MAX_OUTBOX_PACKAGES, MAX_OUTBOX_PACKAGES)
+        and type(doc["packages"]) is list
         and len(doc["packages"]) <= MAX_OUTBOX_PACKAGES,
         "ERR_TRANSPORT_RESPONSE",
         "unexpected index payload",
     )
+    for entry in doc["packages"]:
+        _validate_index_entry(entry)
     return doc
