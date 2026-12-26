@@ -33,6 +33,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      # The released v48 runtime requires exactly verifier 1.2.0. Do not
+      # silently repin operators when the standalone verifier advances.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5bb81fa997e53ce11ec969912b7a082b14fec6de
+          path: v48-verifier-source
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -66,12 +73,17 @@ jobs:
           # checks the actual installed package tree and RECORD.
           python -m pip install -r requirements.txt 'sdk/ailee-interop[dev]'
           rustup toolchain install 1.93.1 --profile minimal
-          cargo +1.93.1 install --locked --path sdk/ailee-verify --root "$RUN_ROOT/verify"
+          cargo +1.93.1 install --locked --path v48-verifier-source/sdk/ailee-verify --root "$RUN_ROOT/verify"
           export AILEE_VERIFY_BIN="$RUN_ROOT/verify/bin/ailee-verify"
           export PATH="$RUN_ROOT/verify/bin:$PATH"
           "$AILEE_VERIFY_BIN" --version
           ailee-interop --version
           python -B -m pytest -o addopts='' -q -p no:cacheprovider --basetemp="$RUN_ROOT/network" pilots/network/tests
+          # Keep the running lab pinned to 1.2.0 while qualifying the
+          # new relying-party candidate as a separate offline executable.
+          cargo +1.93.1 install --locked --path sdk/ailee-verify --root "$RUN_ROOT/candidate"
+          PYTHONPATH=. python -B sdk/ailee-verify/tests/custody_runtime_qualification.py \
+            --candidate "$RUN_ROOT/candidate/bin/ailee-verify"
   # Keep frozen historical workflows byte-identical. Build both native
   # executables here and independently require the exact two test verdicts.
   native-regressions:

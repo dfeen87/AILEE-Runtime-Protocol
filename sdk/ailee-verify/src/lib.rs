@@ -2,6 +2,7 @@ pub mod bitcoin;
 pub mod cbor;
 pub mod conformance;
 pub mod crypto;
+pub mod custody;
 pub mod dual_clock;
 pub mod error;
 pub mod federated;

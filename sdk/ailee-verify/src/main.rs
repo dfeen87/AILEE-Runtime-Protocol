@@ -157,6 +157,14 @@ enum Commands {
         #[command(flatten)]
         checks: ailee_verify::history::InterchangeChecks,
     },
+    /// Verify a bounded offline v48 receipt chain against independent custody pins.
+    VerifyCustodyChain {
+        /// JSON array: retained receipt followed by at most 64 contiguous receipts.
+        #[arg(long)]
+        receipts: PathBuf,
+        #[command(flatten)]
+        pins: ailee_verify::custody::CustodyPins,
+    },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
         #[arg(long)]
@@ -513,6 +521,9 @@ fn main() {
         }
         Commands::VerifyHistoryInterchange { package, history_id, trust, trust_sha256, checks } => {
             ailee_verify::history::verify_history_interchange(&package, &history_id, &trust, &trust_sha256, &checks)
+        }
+        Commands::VerifyCustodyChain { receipts, pins } => {
+            ailee_verify::custody::verify_custody_chain(&receipts, &pins)
         }
         Commands::VerifyFederatedRound { bundle } => {
             read_cli_file(&bundle).and_then(|raw| {
