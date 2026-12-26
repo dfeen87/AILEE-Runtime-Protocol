@@ -87,7 +87,15 @@ class MetadataCheckTests(unittest.TestCase):
         wire_spec = (ROOT / "spec/v1/WIRE_SPEC_V1.md").read_text(encoding="utf-8")
         self.assertRegex(sdk_pyproject, r'(?m)^version = "1\.0\.0"$')
         self.assertIn('__version__ = "1.0.0"', sdk_init)
-        self.assertRegex(rust_cargo, r'(?m)^version = "1\.0\.[0-9]+"$')
+        # Additive verifier features may advance the independent v1 minor
+        # release. The wire contract stays frozen; the Python SDK remains 1.0.0.
+        rust_version = re.search(r'(?m)^version = "(1\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"$', rust_cargo)
+        self.assertIsNotNone(rust_version, "Rust verifier must retain stable major-version 1 compatibility")
+        rust_lock = (ROOT / "sdk/ailee-verify/Cargo.lock").read_text(encoding="utf-8")
+        locked_versions = re.findall(r'(?m)^\[\[package\]\]\nname = "ailee-verify"\nversion = "([^"\n]+)"$', rust_lock)
+        self.assertEqual(locked_versions, [rust_version.group(1)], "Verifier manifest and lockfile must agree")
+        rust_readme = (ROOT / "sdk/ailee-verify/README.md").read_text(encoding="utf-8")
+        self.assertEqual(rust_readme.splitlines()[0], f"# `ailee-verify` (`v{rust_version.group(1)}`)")
         self.assertIn("anchored to `v42.0.0`", wire_spec)
 
     def test_phase43_spec_cddl_and_error_code_parity(self):
