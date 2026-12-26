@@ -40,3 +40,21 @@ Real API regressions cover malformed and wrong-shape CBOR without a reservation,
 ## Shared bearer input boundary
 
 The auth layer compares exact encoded strings using `compare_digest`, avoiding a non-ASCII `str` exception. It does not normalize Unicode, guarantee header transport encoding, or replace the signed grant and trust pin. Use generated high-entropy ASCII bearer keys. Local unit and loopback regression details, including the failed runs, are in STATUS.md. This is one narrow fix, not completion of the adversarial review.
+
+## Bounded measurement reproduction
+
+From the worktree root with the isolated Python 3.11 API test environment described above and a cached Rust 1.93.1 toolchain/dependencies, run the following. The independent CLI install is local and offline. The script imports qualification test helpers, so the venv must include their dependencies and Python optimization must be off.
+
+```sh
+export API_VENV=/absolute/path/to/python311-venv
+(
+  set -eu
+  MEASURE_ROOT=$(mktemp -d)
+  trap 'rm -rf "$MEASURE_ROOT"' EXIT
+  cargo +1.93.1 install --offline --locked --path sdk/ailee-verify --root "$MEASURE_ROOT/verify"
+  AILEE_VERIFY_BIN="$MEASURE_ROOT/verify/bin/ailee-verify" PYTHONPATH=.:sdk/ailee-interop \
+    "$API_VENV/bin/python" -m pilots.runtime_execution.measure_phase6
+)
+```
+
+The script provisions disposable state, runs two loopback API processes, validates 16 sequential mixed commits and duplicates across the processes, and checks five independent CLI replays of the final history. It reports individual samples and min/median/max with setup and signing excluded. Context, three actual observations, an intentional optimization-guard failure and limitations are recorded in STATUS.md. This is not a production performance claim; interruptions that cannot run cleanup may leave temporary artifacts.

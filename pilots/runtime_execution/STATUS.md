@@ -144,3 +144,20 @@ The targeted command was `AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PY
 After the shared bearer change, the same final root regression command described above was repeated with the temporary build aliases and independently installed catalog CLI: 171 passed, 13 subtests passed, one Pydantic deprecation warning, no skips, in 23.75s. The trap removed the aliases and their absence was checked. This was a bounded local regression, not closure of the broader review.
 
 The post-change full pilot/API command `AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=sdk/ailee-interop "$API_VENV/bin/python" -m pytest -o addopts='' -q pilots/execution_history/tests pilots/runtime_execution/tests` passed 185 in 67.95s. This includes the new shared-auth cases; Phase 6 remains incomplete.
+
+## Bounded loopback measurements — Phase 6 still incomplete
+The qualification-only `measure_phase6.py` uses fresh temporary role keys and durable state, two real loopback API processes, 16 sequential new requests (8 add and 8 multiply, balanced across the servers), and a duplicate sent to the other process after each commit. It checks each output and digest, byte-identical duplicate evidence, and independently replays the final 16-event history five times. Server/key setup and grant signing are excluded; new/duplicate timings cover the HTTP request through response, and replay includes bundle file and CLI startup. Cleanup occurs on normal exit and Python exceptions, not a guarantee after forced termination. This is a small serial local observation, not a load, scaling, hostile-host or production benchmark.
+
+On macOS 26.7.4 arm64, Python 3.11.14, Node 24.3.0, with the independently offline-installed catalog CLI in `$VERIFY_V2_ROOT/bin/ailee-verify` and the isolated API venv, the exact final runs were:
+
+```sh
+PERF_DIR=$(mktemp -d); echo "Performance log directory: $PERF_DIR"
+(set -o pipefail; AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=.:sdk/ailee-interop "$API_VENV/bin/python" -m pilots.runtime_execution.measure_phase6 2>&1 | tee "$PERF_DIR/run1.log")
+(set -o pipefail; AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=.:sdk/ailee-interop "$API_VENV/bin/python" -m pilots.runtime_execution.measure_phase6 2>&1 | tee "$PERF_DIR/run2.log")
+```
+
+Both completed successfully. Milliseconds as min / median / max (n per run): run 1: new add (8) 71.394 / 82.656 / 93.686; new multiply (8) 72.564 / 79.551 / 89.228; duplicate (16) 3.071 / 5.883 / 15.848; Rust replay (5) 5.095 / 5.257 / 6.168. Run 2: new add 73.564 / 80.939 / 94.773; new multiply 74.510 / 78.718 / 88.689; duplicate 3.015 / 5.792 / 14.963; Rust replay 4.815 / 5.075 / 5.662. No throughput or latency guarantee follows.
+
+An intentional guard check with the same environment and `"$API_VENV/bin/python" -O -m pilots.runtime_execution.measure_phase6` exited 1 with `RuntimeError: run without Python -O`: the reused test helpers rely on assertions. Earlier exploratory measurements preceded balancing new requests across both servers and are not used as final evidence. The complete adversarial review, independent validation and qualification remain open; Phase 6 is explicitly incomplete.
+
+The reproduction block in QUALIFICATION_PHASE6.md was then run as a one-line subshell using the same `$API_VENV`, freshly installing the CLI into a disposable root with `cargo +1.93.1 install --offline --locked --path sdk/ailee-verify --root "$MEASURE_ROOT/verify"` before the script. It exited 0 and the trap removed the installed root. This third run (same counts, min / median / max ms) measured add 74.568 / 80.249 / 96.198; multiply 74.672 / 81.176 / 90.169; duplicate 3.207 / 5.782 / 17.266; replay 5.906 / 6.135 / 278.954. The first replay sample was 278.954 ms, followed by 6.950, 6.135, 6.025 and 5.906 ms; cold process/filesystem effects are included and not controlled. The small sample is not a percentile estimate.
