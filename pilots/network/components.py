@@ -13,7 +13,14 @@ blocked for Phases 48C/48D.
 
 from __future__ import annotations
 
+import base64
+import csv
 import datetime as dt
+import fcntl
+import io
+import sys
+from contextlib import contextmanager
+from functools import wraps
 import errno
 import hashlib
 import json
@@ -43,6 +50,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, ExtensionOID
 from pilots.execution_history import operator, producer, profile as h, witness
 from pilots.interchange import contract, transport
 from pilots.network import topology
+from pilots.network._sdk import SDK_TREE
 from pilots.runtime_execution import auth_profile, catalog_operator
 
 COMPONENT_VERSION = "ailee-operator-component/1"
@@ -255,6 +263,36 @@ def check_private_dir(path: Path, code: str = "ERR_OP_UNSAFE_FILE") -> os.stat_r
     return info
 
 
+@contextmanager
+def directory_lock(directory: Path, *, timeout: float = 10.0, shared: bool = False):
+    """All cooperating writers lock the stable directory, never a replaceable file."""
+    info = check_private_dir(directory)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        until = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                require(time.monotonic() < until, "ERR_OP_BUSY", "component lock unavailable")
+                time.sleep(0.01)
+        require(os.path.samestat(info, os.fstat(fd)) and os.path.samestat(info, check_private_dir(directory)),
+                "ERR_OP_STATE_CORRUPT", "component directory changed")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def serialized(func):
+    @wraps(func)
+    def locked(*args, **kwargs):
+        directory = args[0] if args else kwargs[func.__code__.co_varnames[0]]
+        with directory_lock(directory):
+            return func(*args, **kwargs)
+    return locked
+
+
 def read_checked_file(
     path: Path,
     limit: int,
@@ -293,7 +331,9 @@ def read_checked_file(
         else:
             require((mode & 0o022) == 0, code, f"writable public file forbidden: {path.name}")
         raw = stream.read(limit + 1)
-        require(len(raw) == info.st_size, code, f"file changed while reading: {path.name}")
+        after = os.fstat(stream.fileno())
+        require(os.path.samestat(info, path.lstat()) and info.st_ctime_ns == after.st_ctime_ns
+                and len(raw) == info.st_size, code, f"file changed while reading: {path.name}")
         return raw, info
 
 
@@ -308,9 +348,8 @@ def atomic_write_new_mode(path: Path, raw: bytes, mode: int = 0o600) -> None:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(raw)
                 stream.flush()
+                os.fchmod(stream.fileno(), mode)
                 os.fsync(stream.fileno())
-            if mode != 0o600:
-                os.chmod(tmp, mode)
             try:
                 os.link(tmp, path)
             except FileExistsError as exc:
@@ -486,8 +525,9 @@ def run_scrubbed(
     return rc, stdout, stderr
 
 
-def _run_json_ok(cmd: list[str], *, cwd: Path, env: dict[str, str], err_code: str = "ERR_OP_SUBCOMMAND") -> dict[str, Any]:
-    rc, stdout, stderr = run_scrubbed(cmd, cwd=cwd, env=env)
+def _run_json_ok(cmd: list[str], *, sdk_pin: str, cwd: Path, env: dict[str, str], err_code: str = "ERR_OP_SUBCOMMAND") -> dict[str, Any]:
+    with executable_snapshot(cmd[0], sdk_pin, kind="interop") as (prefix, _):
+        rc, stdout, stderr = run_scrubbed([*prefix, *cmd[1:]], cwd=cwd, env=env)
     if rc != 0:
         detail = err_code
         if stderr:
@@ -503,35 +543,96 @@ def _run_json_ok(cmd: list[str], *, cwd: Path, env: dict[str, str], err_code: st
     return parse_strict_json(stdout, max_bytes=MAX_STDOUT_BYTES, code="ERR_OP_SUBCOMMAND")
 
 
-def check_pinned_binary(path_str: Any, expected_sha256: Any, *, kind: str) -> dict[str, str]:
-    require(kind in ("interop", "verifier", "node"), "ERR_OP_BINARY", "unknown binary kind")
-    require(type(path_str) is str and Path(path_str).is_absolute(), "ERR_OP_BINARY", f"{kind} path must be absolute")
-    _check_hex64_nonzero(expected_sha256, f"{kind}_sha256")
-    path = Path(path_str)
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+def _copy_sdk(launcher: Path, launcher_bytes: bytes, dest: Path, expected_record: str | None) -> str:
+    record = _find_interop_record(launcher)
+    require(record is not None, "ERR_OP_BINARY", "missing or ambiguous SDK RECORD")
+    raw, _ = read_checked_file(record, 262144, code="ERR_OP_BINARY")
+    digest = sha256_bytes(raw).hex()
+    require(expected_record is None or digest == expected_record, "ERR_OP_BINARY_HASH", "SDK RECORD mismatch")
+    inventory = {}
+    launcher_ok = False
+    site = record.parent.parent
     try:
-        fd = os.open(path, flags)
-    except FileNotFoundError as exc:
-        raise OperatorError("ERR_OP_BINARY", f"{kind} binary missing") from exc
-    except OSError as exc:
-        raise OperatorError("ERR_OP_BINARY", f"{kind} binary unsafe or symlink") from exc
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode), "ERR_OP_BINARY", f"{kind} binary must be a regular file")
-        require((info.st_mode & 0o022) == 0, "ERR_OP_BINARY", f"{kind} binary must not be group/world writable")
-        require(os.access(path, os.X_OK), "ERR_OP_BINARY", f"{kind} binary must be executable")
-        h_obj = hashlib.sha256()
-        while True:
-            chunk = stream.read(65536)
-            if not chunk:
-                break
-            h_obj.update(chunk)
-        actual_sha = h_obj.hexdigest()
-    require(actual_sha == expected_sha256, "ERR_OP_BINARY_HASH", f"{kind} binary SHA-256 mismatch")
+        for name, encoded, size in csv.reader(io.StringIO(raw.decode("utf8")), strict=True):
+            if name == "../../../bin/ailee-interop":
+                require(not launcher_ok, "ERR_OP_BINARY", "duplicate launcher")
+                launcher_ok = True
+                body = launcher_bytes
+            elif name.startswith("ailee_interop/"):
+                path = Path(name)
+                require(".." not in path.parts and str(path) == name, "ERR_OP_BINARY")
+                if "__pycache__" in path.parts and name.endswith(".pyc"):
+                    continue  # Never copied or executed.
+                require(len(inventory) < 32 and name not in inventory, "ERR_OP_BINARY_HASH")
+                body, _ = read_checked_file(site / path, 1024 * 1024, code="ERR_OP_BINARY")
+                inventory[name] = sha256_bytes(body).hex()
+                target = dest / path
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                target.write_bytes(body)
+                target.chmod(0o400)
+            else:
+                continue
+            expected = base64.urlsafe_b64encode(sha256_bytes(body)).decode().rstrip("=")
+            require(encoded == "sha256=" + expected and size == str(len(body)), "ERR_OP_BINARY_HASH", "SDK file mismatch")
+    except OperatorError:
+        raise
+    except (ValueError, csv.Error, OSError) as exc:
+        raise OperatorError("ERR_OP_BINARY", "invalid installed SDK") from exc
+    tree = "".join(f"{name} {inventory[name]}\n" for name in sorted(inventory))
+    require(launcher_ok and sha256_bytes(tree.encode()).hex() == SDK_TREE,
+            "ERR_OP_BINARY_HASH", "SDK contents differ from pinned release")
+    root = site / "ailee_interop"
+    actual = set()
+    for file in root.rglob("*"):
+        require(not file.is_symlink(), "ERR_OP_BINARY", "linked SDK file")
+        if file.is_file() and not ("__pycache__" in file.parts and file.suffix == ".pyc"):
+            actual.add(str(file.relative_to(site)))
+    require(actual == set(inventory), "ERR_OP_BINARY_HASH", "extra or missing SDK files")
+    return digest
 
+
+@contextmanager
+def executable_snapshot(path_str, expected_sha256, *, kind, expected_record=None):
+    """Run only the bytes read from checked descriptors in private scratch.
+
+    The operator Python interpreter and cryptography installation are trusted
+    host prerequisites. Do not execute an installed script's shebang or pycs.
+    """
+    require(kind in ("interop", "verifier", "node"), "ERR_OP_BINARY")
+    require(type(path_str) is str and path_str.isprintable() and Path(path_str).is_absolute(),
+            "ERR_OP_BINARY", "absolute binary path required")
+    _check_hex64_nonzero(expected_sha256, "binary pin")
+    path = Path(path_str)
+    try:
+        raw, info = read_checked_file(path, 256 * 1024 * 1024, code="ERR_OP_BINARY")
+        require(info.st_mode & 0o111 and os.access(path, os.X_OK), "ERR_OP_BINARY", "not executable")
+        require(sha256_bytes(raw).hex() == expected_sha256, "ERR_OP_BINARY_HASH", "binary hash mismatch")
+    except (OSError, OperatorError) as exc:
+        if isinstance(exc, OperatorError) and exc.code == "ERR_OP_BINARY_HASH":
+            raise
+        raise OperatorError("ERR_OP_BINARY", "missing or unsafe executable") from exc
+    with tempfile.TemporaryDirectory(prefix="ailee-bin-") as name:
+        root = Path(name)
+        target = root / kind
+        target.write_bytes(raw)
+        target.chmod(0o500)
+        record = None
+        prefix = [str(target)]
+        if kind == "interop":
+            record = _copy_sdk(path, raw, root, expected_record)
+            # Only the verified tree is first on sys.path. -S avoids .pth files.
+            import cryptography
+            deps = Path(cryptography.__file__).resolve().parents[1]
+            bootstrap = ("import sys,runpy;sys.path.insert(0,sys.argv[1]);sys.path.append(sys.argv[2]);"
+                         "del sys.argv[:3];runpy.run_path(sys.argv[0],run_name='__main__')")
+            prefix = [sys.executable, "-I", "-S", "-B", "-c", bootstrap, name, str(deps), str(target)]
+        yield prefix, record
+
+
+def check_pinned_binary(path_str: Any, expected_sha256: Any, *, kind: str, expected_record=None) -> dict[str, str]:
     env = {"PATH": ""} if kind == "verifier" else {"PATH": _MIN_SAFE_ENV_PATH}
-    with tempfile.TemporaryDirectory(prefix="ailee-bincheck-") as tmp:
-        rc, stdout, _ = run_scrubbed([str(path), "--version"], cwd=Path(tmp), env=env, timeout_s=10.0)
+    with executable_snapshot(path_str, expected_sha256, kind=kind, expected_record=expected_record) as (prefix, record):
+        rc, stdout, _ = run_scrubbed([*prefix, "--version"], cwd=Path(prefix[-1]).parent, env=env, timeout_s=10.0)
     require(rc == 0, "ERR_OP_BINARY", f"{kind} --version failed")
     version_text = stdout.decode("utf-8", errors="strict").strip()
     if kind == "verifier":
@@ -545,7 +646,8 @@ def check_pinned_binary(path_str: Any, expected_sha256: Any, *, kind: str) -> di
             "ERR_OP_BINARY_VERSION",
             f"unsupported node version: {version_text}",
         )
-    return {"path": str(path), "sha256": actual_sha, "version": version_text}
+    return {"path": path_str, "sha256": expected_sha256, "version": version_text,
+            **({"record_sha256": record} if record else {})}
 
 
 def _find_interop_record(interop_bin: Path) -> Path | None:
@@ -570,17 +672,10 @@ def verify_artifacts(
     require_non_root()
     checked: dict[str, Any] = {}
     if interop_bin is not None or interop_sha256 is not None:
-        checked["interop"] = check_pinned_binary(interop_bin, interop_sha256, kind="interop")
-        record = _find_interop_record(Path(interop_bin))  # type: ignore[arg-type]
-        if interop_record_sha256 is not None:
-            require(record is not None, "ERR_OP_BINARY", "ailee_interop 1.1.0 RECORD not found")
-            rec_bytes, _ = read_checked_file(record, 262_144, code="ERR_OP_BINARY")  # type: ignore[arg-type]
-            rec_sha = sha256_bytes(rec_bytes).hex()
-            require(rec_sha == interop_record_sha256, "ERR_OP_BINARY_HASH", "interop RECORD SHA-256 mismatch")
-            checked["interop"]["record_sha256"] = rec_sha
-        elif record is not None:
-            rec_bytes, _ = read_checked_file(record, 262_144, code="ERR_OP_BINARY")
-            checked["interop"]["record_sha256"] = sha256_bytes(rec_bytes).hex()
+        checked["interop"] = check_pinned_binary(interop_bin, interop_sha256, kind="interop",
+                                                  expected_record=interop_record_sha256)
+    else:
+        require(interop_record_sha256 is None, "ERR_OP_CONFIG")
     if verifier_bin is not None or verifier_sha256 is not None:
         checked["verifier"] = check_pinned_binary(verifier_bin, verifier_sha256, kind="verifier")
     if node_bin is not None or node_sha256 is not None:
@@ -674,8 +769,8 @@ def _validate_leaf_cert(
         eku = cert.extensions.get_extension_for_oid(ExtensionOID.EXTENDED_KEY_USAGE).value
         want = ExtendedKeyUsageOID.SERVER_AUTH if role == "server" else ExtendedKeyUsageOID.CLIENT_AUTH
         require(want in eku, "ERR_OP_TLS", f"{role} certificate missing required EKU")
-    except x509.ExtensionNotFound:
-        pass
+    except x509.ExtensionNotFound as exc:
+        raise OperatorError("ERR_OP_TLS", "missing leaf EKU") from exc
     if role == "server":
         require(expected_ip is not None, "ERR_OP_CONFIG", "server IP required for SAN check")
         try:
@@ -741,13 +836,34 @@ def _validate_edge_tls(
 def _check_config_common(cfg: dict[str, Any], *, expected_role: str | None = None) -> str:
     require(cfg.get("version") == COMPONENT_VERSION, "ERR_OP_CONFIG", "unsupported component config version")
     role = cfg.get("role")
-    require(role in _ROLE_FIELDS, "ERR_OP_CONFIG", "invalid component role")
+    require(type(role) is str and role in _ROLE_FIELDS, "ERR_OP_CONFIG", "invalid component role")
     if expected_role is not None:
         require(role == expected_role, "ERR_OP_CONFIG", f"expected role {expected_role}")
     require(cfg.keys() == _ROLE_FIELDS[role], "ERR_OP_CONFIG", "invalid component config fields")
     _check_node_id(cfg["node_id"])
     require(type(cfg["enabled"]) is bool, "ERR_OP_CONFIG", "enabled must be boolean")
     require(contract.is_strict_int(cfg["generation"], 1, MAX_GENERATION), "ERR_OP_CONFIG", "invalid generation")
+    for field, value in cfg.items():
+        if field.endswith(("_sha256", "_pub_hex")) or field in ("witness_key", "policy_digest"):
+            _check_hex64_nonzero(value, field)
+        elif field.endswith("_bin"):
+            require(type(value) is str and value.startswith("/") and value.isprintable()
+                    and ".." not in Path(value).parts, "ERR_OP_CONFIG", "invalid artifact path")
+    if role in ("producer", "witness"):
+        require(contract.is_hex(cfg["history_id"], 32) and contract.is_strict_int(cfg["epoch"], 1, 1)
+                and cfg["history_profile"] in (contract.CATALOG_PROFILE, contract.SINGLE_PROFILE),
+                "ERR_OP_CONFIG", "invalid history scope")
+    if role == "witness":
+        _check_node_id(cfg["peer_id"])
+    if role == "server":
+        _check_private_endpoint(cfg["endpoint"])
+        require(type(cfg["bearer_token_enabled"]) is bool, "ERR_OP_CONFIG", "invalid bearer flag")
+    if role == "relying":
+        ids, pins = cfg["peer_ids"], cfg["local_trust_sha256s"]
+        require(type(ids) is list and len(ids) == 2 and all(_check_node_id(i) for i in ids)
+                and ids == sorted(set(ids)) and cfg["node_id"] not in ids
+                and type(pins) is list and all(contract.is_hex(pin, 64) for pin in pins)
+                and pins == sorted(set(pins)), "ERR_OP_CONFIG", "invalid local enrollment")
     return role
 
 
@@ -808,7 +924,7 @@ def init_producer(
                 "--history-id", history_id,
                 "--profile", runtime_profile,
             ],
-            cwd=Path(tmp_name),
+            sdk_pin=interop_sha256, cwd=Path(tmp_name),
             env={"PATH": node_path_dir},
         )
         trust_raw, _ = read_checked_file(stage / "roles/trust.cbor", contract.MAX_TRUST_BYTES, secret=True)
@@ -956,6 +1072,7 @@ def init_server(
     try:
         (directory / "outbox").mkdir(mode=0o700)
         (directory / "run").mkdir(mode=0o700)
+        atomic_write_new_mode(directory / "run/managed", b"ailee-local-lease/1\n")
         tls_dir = directory / "tls"
         tls_dir.mkdir(mode=0o700)
         atomic_write_new_mode(tls_dir / "server-ca.pem", checked["server_ca_raw"], 0o600)
@@ -1198,7 +1315,7 @@ def init_relying(
 
         store_dir = directory / "store"
         safe_env = {"PATH": _MIN_SAFE_ENV_PATH}
-        _run_json_ok([interop["path"], "history", "init-recipient", "--directory", str(store_dir)], cwd=directory, env=safe_env)
+        _run_json_ok([interop["path"], "history", "init-recipient", "--directory", str(store_dir)], sdk_pin=interop_sha256, cwd=directory, env=safe_env)
 
         local_pins_sorted: list[str] = []
         for l_pin, l_raw in sorted(loaded_locals, key=lambda x: x[0]):
@@ -1208,7 +1325,7 @@ def init_relying(
             atomic_write_new_mode(l_dest, l_raw, 0o600)
             _run_json_ok(
                 [interop["path"], "history", "register-local", "--directory", str(store_dir), "--trust", str(l_dest), "--trust-sha256", l_pin],
-                cwd=directory,
+                sdk_pin=interop_sha256, cwd=directory,
                 env=safe_env,
             )
             local_pins_sorted.append(l_pin)
@@ -1228,7 +1345,7 @@ def init_relying(
                     "--witness-key", peer["witness_key"],
                     "--require-witness",
                 ],
-                cwd=directory,
+                sdk_pin=interop_sha256, cwd=directory,
                 env=safe_env,
             )
             require(
@@ -1289,20 +1406,58 @@ def init_relying(
     }
 
 
-def _check_sqlite_file(path: Path, *, max_bytes: int) -> None:
-    _, info = read_checked_file(path, max_bytes, secret=True, code="ERR_OP_UNSAFE_FILE")
-    require(info.st_size >= 4096, "ERR_OP_STATE_CORRUPT", f"sqlite file too small: {path.name}")
-    uri = path.absolute().as_uri() + "?mode=ro"
+def check_lease_directory(directory: Path) -> None:
+    check_private_dir(directory / "run")
+    marker, _ = read_checked_file(directory / "run/managed", 64, secret=True, code="ERR_OP_IDENTITY")
+    require(marker == b"ailee-local-lease/1\n", "ERR_OP_IDENTITY", "unmanaged server directory")
+
+
+def _sqlite_info(path: Path, max_bytes: int) -> os.stat_result:
+    # Closing an unrelated descriptor here releases the process's POSIX locks.
     try:
-        db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=3)
+        info = path.lstat()
+    except FileNotFoundError as exc:
+        raise OperatorError("ERR_OP_STATE_MISSING", "missing database") from exc
+    except OSError as exc:
+        raise OperatorError("ERR_OP_UNSAFE_FILE", "database stat failed") from exc
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= max_bytes,
+            "ERR_OP_UNSAFE_FILE", "unsafe database")
+    require(info.st_size >= 4096, "ERR_OP_STATE_CORRUPT", "truncated database")
+    return info
+
+
+def _same_database(path, info, limit):
+    require(os.path.samestat(info, _sqlite_info(path, limit)), "ERR_OP_STATE_CORRUPT", "database replaced")
+
+
+def _check_sqlite_file(path: Path, *, max_bytes: int) -> os.stat_result:
+    info = _sqlite_info(path, max_bytes)
+    try:
+        db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, isolation_level=None, timeout=3)
         try:
+            _same_database(path, info, max_bytes)
             db.execute("PRAGMA trusted_schema=OFF")
-            require(db.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)], "ERR_OP_STATE_CORRUPT", f"quick_check failed: {path.name}")
-            require(db.execute("PRAGMA journal_mode").fetchone() == ("delete",), "ERR_OP_STATE_CORRUPT", f"unsafe journal_mode: {path.name}")
+            db.execute("BEGIN")
+            require(db.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)], "ERR_OP_STATE_CORRUPT")
+            require(db.execute("PRAGMA journal_mode").fetchone() == ("delete",), "ERR_OP_STATE_CORRUPT")
+            _same_database(path, info, max_bytes)
         finally:
             db.close()
     except sqlite3.Error as exc:
-        raise OperatorError("ERR_OP_STATE_CORRUPT", f"sqlite error on {path.name}") from exc
+        raise OperatorError("ERR_OP_STATE_CORRUPT", "database integrity check failed") from exc
+    return info
+
+
+@contextmanager
+def journal_transaction(path: Path):
+    limit = 1024 * 1024
+    info = _check_sqlite_file(path, max_bytes=limit)
+    with producer._transaction(path) as db:
+        _same_database(path, info, limit)
+        yield db
+        _same_database(path, info, limit)
+    _same_database(path, info, limit)
 
 
 def validate_component(
@@ -1348,10 +1503,9 @@ def validate_component(
             "producer role key does not match trust.cbor",
         )
         db_path = directory / "local_state.db"
-        _check_sqlite_file(db_path, max_bytes=1024 * 1024)
         # Validate sealed journal contents match this exact trust scope.
         try:
-            with producer._transaction(db_path) as db:
+            with journal_transaction(db_path) as db:
                 if catalog_mode:
                     from pilots.runtime_execution import journal
 
@@ -1378,7 +1532,7 @@ def validate_component(
         tls_dir = directory / "tls"
         check_private_dir(outbox)
         check_private_dir(tls_dir)
-        check_private_dir(directory / "run")
+        check_lease_directory(directory)
         for pem_name in ("server-ca.pem", "client-ca.pem", "server.pem"):
             read_checked_file(tls_dir / pem_name, transport.MAX_CERT_BYTES, secret=True, code="ERR_OP_UNSAFE_FILE")
         checked = _validate_edge_tls(
@@ -1444,10 +1598,9 @@ def validate_component(
             "witness.key does not match configured witness_key",
         )
         w_db = signer_dir / "witness.db"
-        _check_sqlite_file(w_db, max_bytes=1024 * 1024)
         # Verify signed witness checkpoint integrity directly.
         try:
-            with producer._transaction(w_db) as db:
+            with journal_transaction(w_db) as db:
                 stored = producer._snapshot(db)
             saved = h.canonical(stored)
             h.fields(saved, "checkpoint", "signature")
@@ -1457,7 +1610,8 @@ def validate_component(
             count = prior["count"]
             require(type(count) is int and 0 <= count <= h.MAX_EVENTS, "ERR_OP_STATE_CORRUPT", "invalid witness count")
             require(
-                prior == witness.checkpoint(scope, count, prior["head"], catalog=catalog_mode),
+                contract.is_bstr32(prior["head"]) and (count > 0 or prior["head"] == h.GENESIS)
+                and prior == witness.checkpoint(scope, count, prior["head"], catalog=catalog_mode),
                 "ERR_OP_STATE_CORRUPT",
                 "witness checkpoint scope mismatch",
             )
@@ -1511,7 +1665,7 @@ def validate_component(
             pid = peer["peer_id"]
             raw, _ = read_checked_file(trust_dir / f"{pid}.cbor", contract.MAX_TRUST_BYTES, secret=True, code="ERR_OP_TRUST")
             trust_files[pid] = raw
-            witness_keys[pid] = peer["witness_key"]
+            witness_keys[pid] = peer.get("witness_key")
         topo_doc = _parse_and_validate_topology_file(topo_raw, trust_files, witness_keys)
 
         # Verify store.key does not overlap peer/witness keys or fixture keys.
@@ -1519,7 +1673,7 @@ def validate_component(
         require(len(seal_raw) == 32, "ERR_OP_STATE_CORRUPT", "store.key must be 32 bytes")
         seal_pub = Ed25519PrivateKey.from_private_bytes(seal_raw).public_key().public_bytes_raw()
         require(seal_pub not in _FIXTURE_KEYS, "ERR_OP_ROLE_OVERLAP", "store.key overlaps fixture key")
-        _check_sqlite_file(store_dir / "peer_store.db", max_bytes=contract.MAX_PEER_STORE_BYTES)
+        store_info = _check_sqlite_file(store_dir / "peer_store.db", max_bytes=contract.MAX_PEER_STORE_BYTES)
 
         # Verify per-edge TLS files and local inspect against installed SDK 1.1.0.
         if cfg["local_trust_sha256s"]:
@@ -1571,7 +1725,7 @@ def validate_component(
                     "--peer-trust-sha256", peer["trust_sha256"],
                     "--history-id", peer["history_id"],
                 ],
-                cwd=directory,
+                sdk_pin=cfg["interop_sha256"], cwd=directory,
                 env=safe_env,
                 err_code="ERR_OP_STORE_INVALID",
             )
@@ -1581,6 +1735,7 @@ def validate_component(
                 f"stored policy differs from topology for peer {pid}",
             )
             require(insp.get("local_execution_authorized") is False, "ERR_OP_AUTHORITY", "unexpected authority flag")
+            _same_database(store_dir / "peer_store.db", store_info, contract.MAX_PEER_STORE_BYTES)
             peer_status[pid] = {
                 "history_id": peer["history_id"],
                 "row_version": insp["row_version"],
@@ -1608,31 +1763,37 @@ def validate_component(
     }
 
 
+@serialized
 def set_enabled(
     directory: Path,
     *,
     enabled: bool,
     expected_generation: int,
     reason: str,
+    expected_config_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Explicitly flip enabled/disabled with a higher local generation (no external fence)."""
     require_non_root()
     require(type(enabled) is bool, "ERR_OP_CONFIG", "enabled must be boolean")
     require(contract.is_strict_int(expected_generation, 1, MAX_GENERATION - 1), "ERR_OP_CONFIG", "invalid or exhausted generation")
     _check_reason(reason)
-    cfg, _ = load_component_config(directory)
+    cfg, digest = load_component_config(directory)
+    require(expected_config_sha256 is None or expected_config_sha256 == digest, "ERR_OP_CONFIG_CHANGED")
+    require(not enabled or expected_generation < MAX_GENERATION - 1, "ERR_OP_CONFIG", "reserve final disable")
     require(cfg["generation"] == expected_generation, "ERR_OP_GENERATION_MISMATCH", "expected_generation does not match current config")
 
-    if enabled:
-        validate_component(directory)
-    elif cfg["role"] == "server":
+    if cfg["role"] == "server":
         from pilots.network.lifecycle import is_server_running
 
         require(not is_server_running(directory), "ERR_OP_RUNNING", "stop server before disabling")
 
+    if enabled:
+        require(validate_component(directory)["config_sha256"] == digest, "ERR_OP_CONFIG_CHANGED")
+    require(load_component_config(directory)[1] == digest, "ERR_OP_CONFIG_CHANGED")
     updated = {**cfg, "enabled": enabled, "generation": expected_generation + 1}
     raw = encode_canonical_json(updated)
     atomic_replace_private(directory / "config.json", raw)
+    require(load_component_config(directory)[1] == sha256_bytes(raw).hex(), "ERR_OP_CONFIG_CHANGED")
     return {
         "role": updated["role"],
         "node_id": updated["node_id"],

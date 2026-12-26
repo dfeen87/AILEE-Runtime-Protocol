@@ -13,6 +13,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__":
+    from ._sdk import isolated_sdk
+    try:
+        _runtime = isolated_sdk()
+    except (OSError, ValueError, ImportError):
+        print(json.dumps({"error": "ERR_OP_BINARY_HASH", "local_execution_authorized": False,
+                          "operational_authority": False}), file=sys.stderr)
+        sys.exit(1)
+
 from .components import (
     BLOCKED_STATUS,
     OperatorError,
@@ -170,6 +179,7 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             enabled=args.enabled == "true",
             expected_generation=args.expected_generation,
             reason=args.reason,
+            expected_config_sha256=args.expected_config_sha256,
         )
     if cmd == "start":
         return start_component(
@@ -289,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     p_en.add_argument("--directory", type=Path, required=True)
     p_en.add_argument("--enabled", choices=("true", "false"), required=True)
     p_en.add_argument("--expected-generation", type=int, required=True)
+    p_en.add_argument("--expected-config-sha256")
     p_en.add_argument("--reason", required=True)
 
     p_start = sub.add_parser("start", allow_abbrev=False)
@@ -324,7 +335,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         result = _dispatch(args)
-    except OperatorError as exc:
+    except (OSError, OperatorError) as exc:
+        if isinstance(exc, OSError):
+            exc = OperatorError("ERR_OP_IO", "operation interrupted, inspect durable state")
         print(
             json.dumps(
                 {

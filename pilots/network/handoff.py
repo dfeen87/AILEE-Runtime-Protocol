@@ -20,18 +20,25 @@ from __future__ import annotations
 
 import os
 import stat
+import sqlite3
 import tempfile
 from pathlib import Path
 from typing import Any
 
+from ailee_interop.cbor import encode_cbor
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from ailee_interop.crypto import sha256_bytes
 
-from pilots.execution_history import producer, profile as h, witness
+from pilots.execution_history import operator, producer, profile as h, witness
 from pilots.interchange import contract
 
 from .components import (
     BLOCKED_STATUS,
-    MAX_CONFIG_BYTES,
+    MAX_GENERATION,
+    executable_snapshot,
+    journal_transaction,
+    serialized,
     OperatorError,
     _base_epistemics,
     _check_hex64_nonzero,
@@ -50,7 +57,8 @@ from .components import (
 )
 
 HANDOFF_REQUEST_VERSION = "ailee-signing-handoff-request/1"
-HANDOFF_RESPONSE_VERSION = "ailee-signing-handoff-response/1"
+HANDOFF_RESPONSE_VERSION = "ailee-signing-handoff-response/2"
+_RESPONSE_DOMAIN = b"ailee-signing-handoff-response/2\x00"
 MAX_HANDOFF_JSON_BYTES = 4096
 
 _REQUEST_FIELDS = frozenset({
@@ -62,6 +70,7 @@ _REQUEST_FIELDS = frozenset({
 _RESPONSE_FIELDS = frozenset({
     "version", "peer_id", "generation", "history_id", "history_profile", "epoch",
     "trust_sha256", "policy_digest", "witness_key",
+    "request_sha256", "response_signature",
     "bundle_sha256", "checkpoint_digest", "checkpoint_sha256", "witness_sig_sha256",
     "event_count", "head",
     "replay_verified_before_sign", "witness_db_replay_performed",
@@ -70,19 +79,8 @@ _RESPONSE_FIELDS = frozenset({
 })
 
 
-class _WitnessSignArgs:
-    def __init__(self, *, directory: Path, trust: Path, trust_sha256: str, witness_key: str, bundle: Path, out: Path) -> None:
-        self.command = "sign"
-        self.directory = directory
-        self.trust = trust
-        self.trust_sha256 = trust_sha256
-        self.witness_key = witness_key
-        self.bundle = bundle
-        self.out = out
-
-
-def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
-    return (info.st_dev, info.st_ino, info.st_size, stat.S_IMODE(info.st_mode), info.st_mtime_ns)
+def _stat_identity(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, stat.S_IMODE(info.st_mode), info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _verify_bundle_offline(
@@ -123,7 +121,11 @@ def _verify_bundle_offline(
             prev_f = tmp / "previous.cbor"
             atomic_write_new_mode(prev_f, previous_checkpoint, 0o600)
             cmd.extend(["--previous", str(prev_f), "--previous-digest", previous_digest])  # type: ignore[list-item]
-        rc, stdout, stderr = run_scrubbed(cmd, cwd=tmp, env={"PATH": ""})
+        with executable_snapshot(verifier_bin, verifier_sha256, kind="verifier") as (prefix, _):
+            rc, stdout, stderr = run_scrubbed(prefix + cmd[1:], cwd=tmp, env={"PATH": ""}, timeout_s=15)
+        for f, expected in ((bundle_f, bundle_raw), (trust_f, trust_raw), (tmp / "previous.cbor", previous_checkpoint)):
+            if expected is not None:
+                require(read_checked_file(f, len(expected), secret=True)[0] == expected, "ERR_OP_HANDOFF_MUTATED")
         if rc != 0:
             err_line = stderr.decode("utf-8", errors="replace").strip().splitlines()[:1]
             code = err_line[0].split(":", 1)[0].strip() if err_line else "ERR_VERIFIER_FAILED"
@@ -143,6 +145,21 @@ def _verify_bundle_offline(
         "ERR_OP_VERIFIER_MISMATCH",
         "verifier report failed epistemic/binding assertions",
     )
+    try:
+        _, _, profile, _, policy = contract.load_v46_trust_bytes(trust_raw, trust_sha256)
+        bundle = h.canonical(bundle_raw)
+        count, head = len(bundle["events"]), bundle["head"]
+        _, expected_cp, digest = contract.make_checkpoint(history_id, policy, count, head)
+        require(cp_raw == expected_cp and report.get("checkpoint_digest") == digest.hex()
+                and report.get("profile") == profile and report.get("policy_digest") == policy.hex()
+                and report.get("assessment") == "matched_offline_operator_replay"
+                and report.get("prefix_linked") is True and report.get("locally_pinned_policy") is True
+                and report.get("historical_execution_verified") is False
+                and contract.is_strict_int(report.get("epoch"), 1, 1)
+                and contract.is_strict_int(report.get("count"), count, count)
+                and report.get("head") == head.hex(), "ERR_OP_VERIFIER_MISMATCH")
+    except (contract.InterchangeError, h.PilotError, KeyError, TypeError) as exc:
+        raise OperatorError("ERR_OP_VERIFIER_MISMATCH") from exc
     return report, cp_raw
 
 
@@ -156,6 +173,11 @@ def _read_immutable_handoff_request(handoff_dir: Path) -> tuple[dict[str, Any], 
     )
     req = parse_strict_json(req_raw, max_bytes=MAX_HANDOFF_JSON_BYTES, code="ERR_OP_HANDOFF")
     require(req.keys() == _REQUEST_FIELDS, "ERR_OP_HANDOFF", "invalid handoff request fields")
+    require(contract.is_strict_int(req["event_count"], 1, h.MAX_EVENTS)
+            and contract.is_strict_int(req["generation"], 1, MAX_GENERATION)
+            and contract.is_strict_int(req["epoch"], 1, 1)
+            and contract.is_hex(req["head"], 64) and contract.is_hex(req["checkpoint_digest"], 64),
+            "ERR_OP_HANDOFF", "invalid request metadata")
     require(req["version"] == HANDOFF_REQUEST_VERSION, "ERR_OP_HANDOFF", "unsupported handoff request version")
     require(
         req["remote_signing"] is False and req["local_execution_authorized"] is False,
@@ -192,6 +214,7 @@ def _recheck_immutable_handoff_request(
     )
 
 
+@serialized
 def prepare_handoff(
     producer_dir: Path,
     *,
@@ -200,7 +223,7 @@ def prepare_handoff(
 ) -> dict[str, Any]:
     """Create an immutable 0700/0400 signing handoff request from a producer bundle."""
     require_non_root()
-    validate_component(producer_dir, expected_role="producer")
+    validate_component(producer_dir, expected_role="producer", check_binaries=False)
     cfg, _ = load_component_config(producer_dir, expected_role="producer")
     require(cfg["enabled"] is True, "ERR_OP_DISABLED", "producer component is disabled by default; explicitly enable before handoff")
     require(not out_dir.exists() and not out_dir.is_symlink(), "ERR_OP_EXISTS", "handoff out_dir already exists")
@@ -261,6 +284,7 @@ def prepare_handoff(
     }
 
 
+@serialized
 def sign_handoff(
     witness_dir: Path,
     *,
@@ -293,73 +317,54 @@ def sign_handoff(
         "handoff request scope disagrees with enrolled witness pins",
     )
 
-    # Check current witness DB count so advances cannot skip explicit prior-checkpoint preflight.
-    with producer._transaction(witness_dir / "signer/witness.db") as db:
-        saved = h.canonical(producer._snapshot(db))
-    current_count = saved["checkpoint"]["count"]
-    if current_count > 0 and req["event_count"] > current_count:
-        require(
-            previous_checkpoint is not None and previous_digest is not None,
-            "ERR_OP_PRIOR_REQUIRED",
-            "advancing past genesis requires --previous-checkpoint and --previous-digest",
-        )
-
-    prev_raw: bytes | None = None
+    prev_raw = None
     if previous_checkpoint is not None:
-        prev_raw, _ = read_checked_file(
+        prev_raw, prev_info = read_checked_file(
             previous_checkpoint, contract.MAX_CHECKPOINT_BYTES,
             allowed_modes=frozenset((0o400, 0o444, 0o600)), code="ERR_OP_HANDOFF",
         )
     trust_raw, _ = read_checked_file(witness_dir / "trust.cbor", contract.MAX_TRUST_BYTES, secret=True)
-    report, cp_raw = _verify_bundle_offline(
-        verifier_bin=cfg["verifier_bin"],
-        verifier_sha256=cfg["verifier_sha256"],
-        trust_raw=trust_raw,
-        trust_sha256=cfg["trust_sha256"],
-        history_id=cfg["history_id"],
-        bundle_raw=bundle_raw,
-        previous_checkpoint=prev_raw,
-        previous_digest=previous_digest,
-    )
-    require(
-        report["checkpoint_digest"] == req["checkpoint_digest"]
-        and report["count"] == req["event_count"]
-        and report["head"] == req["head"],
-        "ERR_OP_HANDOFF_MISMATCH",
-        "verified bundle differs from handoff request metadata",
-    )
-
-    # Keep the original handoff directory immutable through signing.
-    _recheck_immutable_handoff_request(handoff_dir, req_id, bun_id, bundle_raw, req_sha)
-    with tempfile.TemporaryDirectory(prefix="ailee-handoff-sign-") as tmp_name:
-        tmp = Path(tmp_name)
-        os.chmod(tmp, 0o700)
-        bundle_copy = tmp / "bundle.cbor"
-        sig_tmp = tmp / "witness.sig"
-        atomic_write_new_mode(bundle_copy, bundle_raw, 0o600)
-        try:
-            sig_res = witness.execute(
-                _WitnessSignArgs(
-                    directory=witness_dir / "signer",
-                    trust=witness_dir / "trust.cbor",
-                    trust_sha256=cfg["trust_sha256"],
-                    witness_key=cfg["witness_key"],
-                    bundle=bundle_copy,
-                    out=sig_tmp,
-                )
+    scope, catalog, _, _, _ = contract.load_v46_trust_bytes(trust_raw, cfg["trust_sha256"])
+    pub = bytes.fromhex(cfg["witness_key"])
+    key = operator.load_key(witness_dir / "signer/witness.key", pub)
+    # Hold BEGIN IMMEDIATE from admission through the original journal CAS.
+    # A second local signer cannot validate against one prior and commit against another.
+    try:
+        with journal_transaction(witness_dir / "signer/witness.db") as db:
+            saved = producer._snapshot(db)
+            current = h.canonical(saved)["checkpoint"]
+            count = current["count"]
+            require(contract.is_strict_int(count, 0, h.MAX_EVENTS), "ERR_OP_STATE_CORRUPT")
+            if prev_raw is not None:
+                require(count > 0 and prev_raw == encode_cbor(current)
+                        and previous_digest == h.digest("checkpoint", current).hex(),
+                        "ERR_OP_PRIOR_MISMATCH", "prior must equal the retained signed head")
+            elif count > 0 and req["event_count"] > count:
+                raise OperatorError("ERR_OP_PRIOR_REQUIRED", "current checkpoint and digest required")
+            report, cp_raw = _verify_bundle_offline(
+                verifier_bin=cfg["verifier_bin"], verifier_sha256=cfg["verifier_sha256"],
+                trust_raw=trust_raw, trust_sha256=cfg["trust_sha256"],
+                history_id=cfg["history_id"], bundle_raw=bundle_raw,
+                previous_checkpoint=prev_raw, previous_digest=previous_digest,
             )
-        except h.PilotError as exc:
-            raise OperatorError(str(exc), "witness signing refused") from exc
-        sig_raw, _ = read_checked_file(sig_tmp, contract.MAX_WITNESS_BYTES, secret=True, code="ERR_OP_HANDOFF")
-
-    require(
-        sig_res["checkpoint_digest"] == report["checkpoint_digest"]
-        and sig_res["count"] == report["count"]
-        and sig_res["witness_key"] == cfg["witness_key"],
-        "ERR_OP_HANDOFF_MISMATCH",
-        "witness signature metadata disagrees with verified checkpoint",
-    )
-    _recheck_immutable_handoff_request(handoff_dir, req_id, bun_id, bundle_raw, req_sha)
+            require(report["checkpoint_digest"] == req["checkpoint_digest"]
+                    and report["count"] == req["event_count"] and report["head"] == req["head"],
+                    "ERR_OP_HANDOFF_MISMATCH")
+            bundle = h.canonical(bundle_raw)
+            witness.check_extension(saved, pub, scope, bundle["events"], catalog=catalog)
+            if prev_raw is not None:
+                raw, info = read_checked_file(previous_checkpoint, contract.MAX_CHECKPOINT_BYTES,
+                                              allowed_modes=frozenset((0o400, 0o444, 0o600)))
+                require(raw == prev_raw and _stat_identity(info) == _stat_identity(prev_info), "ERR_OP_PRIOR_MISMATCH")
+            _recheck_immutable_handoff_request(handoff_dir, req_id, bun_id, bundle_raw, req_sha)
+            sig_raw = witness.signed(key, h.canonical(cp_raw))
+            if count == report["count"]:
+                require(sig_raw == saved, "ERR_OP_HANDOFF_MISMATCH")
+            else:
+                producer._replace(db, saved, sig_raw)
+    except (sqlite3.Error, h.PilotError) as exc:
+        raise OperatorError(str(exc) if isinstance(exc, h.PilotError) else "ERR_OP_STATE_CORRUPT",
+                            "witness transaction refused") from exc
 
     resp = {
         "version": HANDOFF_RESPONSE_VERSION,
@@ -385,13 +390,22 @@ def sign_handoff(
         "operational_authority": False,
         "independence_proven": False,
     }
-    resp_raw = encode_canonical_json(resp)
-    out_dir.mkdir(mode=0o700)
-    atomic_write_new_mode(out_dir / "witness.sig", sig_raw, 0o400)
-    atomic_write_new_mode(out_dir / "checkpoint.cbor", cp_raw, 0o400)
-    atomic_write_new_mode(out_dir / "handoff-response.json", resp_raw, 0o400)
-    sync_directory(out_dir)
-    sync_directory(out_dir.parent)
+    # The v47 signature covers the checkpoint only. The separate offline
+    # response binds both generations, exact request, bundle and replay claim.
+    resp["request_sha256"] = req_sha
+    resp["response_signature"] = key.sign(_RESPONSE_DOMAIN + encode_canonical_json(resp)).hex()
+    try:
+        _recheck_immutable_handoff_request(handoff_dir, req_id, bun_id, bundle_raw, req_sha)
+        out_dir.mkdir(mode=0o700)
+        atomic_write_new_mode(out_dir / "witness.sig", sig_raw, 0o400)
+        atomic_write_new_mode(out_dir / "checkpoint.cbor", cp_raw, 0o400)
+        atomic_write_new_mode(out_dir / "handoff-response.json", encode_canonical_json(resp), 0o400)
+        sync_directory(out_dir)
+        sync_directory(out_dir.parent)
+        _recheck_immutable_handoff_request(handoff_dir, req_id, bun_id, bundle_raw, req_sha)
+    except (OSError, OperatorError) as exc:
+        raise OperatorError("ERR_OP_WITNESS_COMMITTED",
+                            "signed head retained, publication uncertain, retry same request with fresh output") from exc
     return {
         "signed": True,
         "handoff_version": HANDOFF_RESPONSE_VERSION,
@@ -410,6 +424,18 @@ def sign_handoff(
     }
 
 
+def _response_snapshot(directory):
+    check_private_dir(directory)
+    parts = []
+    for name, limit in (("handoff-response.json", MAX_HANDOFF_JSON_BYTES),
+                        ("witness.sig", contract.MAX_WITNESS_BYTES),
+                        ("checkpoint.cbor", contract.MAX_CHECKPOINT_BYTES)):
+        data, info = read_checked_file(directory / name, limit, allowed_modes=frozenset((0o400,)), code="ERR_OP_HANDOFF")
+        parts.append((data, _stat_identity(info)))
+    return parts
+
+
+@serialized
 def verify_handoff_response(
     producer_dir: Path,
     *,
@@ -420,7 +446,7 @@ def verify_handoff_response(
     """Verify an immutable public witness response against the original request and pinned key."""
     require_non_root()
     _check_hex64_nonzero(expected_witness_key, "expected_witness_key")
-    validate_component(producer_dir, expected_role="producer")
+    validate_component(producer_dir, expected_role="producer", check_binaries=False)
     cfg, _ = load_component_config(producer_dir, expected_role="producer")
     req, bundle_raw, req_id, bun_id, req_sha = _read_immutable_handoff_request(handoff_dir)
     require(
@@ -432,18 +458,16 @@ def verify_handoff_response(
         "handoff request disagrees with producer pins",
     )
 
-    check_private_dir(response_dir)
-    resp_raw, _ = read_checked_file(
-        response_dir / "handoff-response.json", MAX_HANDOFF_JSON_BYTES, allowed_modes=frozenset((0o400,)), code="ERR_OP_HANDOFF"
-    )
-    sig_raw, _ = read_checked_file(
-        response_dir / "witness.sig", contract.MAX_WITNESS_BYTES, allowed_modes=frozenset((0o400,)), code="ERR_OP_HANDOFF"
-    )
-    cp_raw, _ = read_checked_file(
-        response_dir / "checkpoint.cbor", contract.MAX_CHECKPOINT_BYTES, allowed_modes=frozenset((0o400,)), code="ERR_OP_HANDOFF"
-    )
+    require(cfg["enabled"] is True, "ERR_OP_DISABLED")
+    require(req["history_profile"] == cfg["history_profile"] and req["epoch"] == cfg["epoch"]
+            and req["generation"] == cfg["generation"], "ERR_OP_PIN_MISMATCH")
+    snapshot = _response_snapshot(response_dir)
+    resp_raw, sig_raw, cp_raw = (part[0] for part in snapshot)
     resp = parse_strict_json(resp_raw, max_bytes=MAX_HANDOFF_JSON_BYTES, code="ERR_OP_HANDOFF")
     require(resp.keys() == _RESPONSE_FIELDS, "ERR_OP_HANDOFF", "invalid handoff response fields")
+    require(contract.is_strict_int(resp["generation"], 1, MAX_GENERATION)
+            and contract.is_strict_int(resp["event_count"], 1, h.MAX_EVENTS)
+            and contract.is_strict_int(resp["epoch"], 1, 1), "ERR_OP_HANDOFF")
     require(resp["version"] == HANDOFF_RESPONSE_VERSION, "ERR_OP_HANDOFF", "unsupported handoff response version")
     require(
         resp["remote_signing"] is False
@@ -482,15 +506,29 @@ def verify_handoff_response(
     w_pub = bytes.fromhex(expected_witness_key)
     try:
         witness.check_key(scope, w_pub)
+        signature = resp.pop("response_signature")
+        require(contract.is_even_lower_hex(signature) and len(signature) == 128, "ERR_OP_SIGNATURE_INVALID")
+        Ed25519PublicKey.from_public_bytes(w_pub).verify(bytes.fromhex(signature),
+                                                        _RESPONSE_DOMAIN + encode_canonical_json(resp))
+        require(resp["request_sha256"] == req_sha, "ERR_OP_HANDOFF_MISMATCH")
         cp_body, expected_cp_raw, expected_cp_digest = contract.make_checkpoint(
             scope.history_id, policy_digest, req["event_count"], bytes.fromhex(req["head"])
         )
         require(cp_raw == expected_cp_raw and expected_cp_digest.hex() == req["checkpoint_digest"], "ERR_OP_HANDOFF_MISMATCH", "checkpoint bytes mismatch")
         wit_doc = contract.parse_witness_envelope(sig_raw, cp_body)
         h.verify(w_pub, "witness", cp_body, wit_doc["signature"])
-    except (contract.InterchangeError, h.PilotError) as exc:
+    except (contract.InterchangeError, h.PilotError, InvalidSignature) as exc:
         raise OperatorError("ERR_OP_SIGNATURE_INVALID", "witness signature verification failed") from exc
 
+    report, replay_cp = _verify_bundle_offline(
+        verifier_bin=cfg["verifier_bin"], verifier_sha256=cfg["verifier_sha256"],
+        trust_raw=trust_raw, trust_sha256=cfg["trust_sha256"],
+        history_id=cfg["history_id"], bundle_raw=bundle_raw,
+    )
+    require(replay_cp == cp_raw and report["checkpoint_digest"] == req["checkpoint_digest"]
+            and report["head"] == req["head"] and report["count"] == req["event_count"],
+            "ERR_OP_HANDOFF_MISMATCH")
+    require(snapshot == _response_snapshot(response_dir), "ERR_OP_HANDOFF_MUTATED")
     _recheck_immutable_handoff_request(handoff_dir, req_id, bun_id, bundle_raw, req_sha)
     return {
         "response_valid": True,

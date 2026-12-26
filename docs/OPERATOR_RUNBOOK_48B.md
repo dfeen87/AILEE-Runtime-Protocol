@@ -77,7 +77,7 @@ during independent-node execution.
    ```
 
 3. **Install the minimal Phase 48B operator runtime closure outside the repo**:
-   Copy only the exact 20 files below (preserving relative paths under `$OP_ROOT`),
+   Copy only the exact 22 files below (preserving relative paths under `$OP_ROOT`),
    verify their SHA-256 digests, and run outside the repository with
    `$VENV_PY -B -m pilots.network` and `cwd` outside the checkout. Note: the
    local scratch venv reused pre-installed `cryptography` 51.0.1 / `cffi`
@@ -97,10 +97,12 @@ during independent-node execution.
    | `pilots/interchange/contract.py` | `7a3e61f38c11a76bc7a575332916527905df6b8ff6036e0b5c2dbbe75cf86dde` |
    | `pilots/interchange/transport.py` | `d237d8a6faa016ab6ed8edd23c77d2419783cc0f98bb16e42ec0073fb0948503` |
    | `pilots/network/__init__.py` | `753ef413af6017ab4370bd886939e37919285cce07004c269d1a5247c1741c3e` |
-   | `pilots/network/__main__.py` | `4078f9ff05f6b22495aae5eff248e1980cc0360bacbc4c21e9e2f2533f210666` |
-   | `pilots/network/components.py` | `ce9191a10015bfc671245d61c6818d29353115a97b09649a467e15caed5d279e` |
-   | `pilots/network/handoff.py` | `fed30f0fb5939518b4e2d31674bf64420f9addc1045a38ef38bd3d8a38921cac` |
-   | `pilots/network/lifecycle.py` | `119271d9614b9de16cef42c897a9ebd721ec28bad312eb6107606d3beea989dd` |
+   | `pilots/network/__main__.py` | `ca991426109f2b1880ccc8b168919d022222c33f97bba302cde8c9c32b0e607e` |
+   | `pilots/network/_sdk.py` | `efa31624aa2ed023e590b0f3ee7991f3245d75d601eaa4b7fe384e1c2aa7c720` |
+   | `pilots/network/_serve.py` | `cc8a214e14f49b854436ed2f335f2e9deed1850abf3b04c3aae553c938987735` |
+   | `pilots/network/components.py` | `94da275d1049f43d61dfe36430d0fa7e2f44bcdb0c0ef2308a0312e966aac4d7` |
+   | `pilots/network/handoff.py` | `2050092b4aeea9a23ce9f05acae947f77fce73a12c6cdd4299eeb8a9479890d8` |
+   | `pilots/network/lifecycle.py` | `2ebf2a8ae263d1238a4e44fc8b51b92ad4ebe8083728ff676f493a0a79eb2463` |
    | `pilots/network/topology.py` | `2c73103f08fa4e282abed0a0663c2738e91e1a45da8d200dbc193802c72ed89f` |
    | `pilots/runtime_execution/auth_profile.py` | `8ead08258fb678bd24e882dada925e6f8677b4ffa1afaf4399a3e5360139271d` |
    | `pilots/runtime_execution/catalog_operator.py` | `31bf9d2e39f94a2c5c262c76060ea60f627207f0adba526634b0eec79219b553` |
@@ -229,8 +231,23 @@ Run each command under its designated non-root account. Every component starts
      --reason "completed window"
    ```
    Calling `start` on `producer`, `witness`, or `relying` fails with
-   `ERR_OP_NO_DAEMON`. `stop` verifies PID, `lstart`, and `transport-serve`
-   before signaling `SIGTERM` and refuses to signal unrelated recycled PIDs.
+   `ERR_OP_NO_DAEMON`. Supply `--expected-config-sha256` to `set-enabled`
+   for a digest comparison in addition to the mandatory generation. All
+   transitions serialize on the private directory. A running server must
+   stop before a generation change. Reserve the final generation for disable.
+
+   Use a fresh supervised server directory. An old server with no
+   `run/managed` marker requires a separately verified shutdown and fresh
+   provisioning. Never fabricate the marker. Keep any old outbox evidence.
+   Start waits for exact readiness, durable PID record and transfer of the
+   lifetime lease to the listener. Before transfer, parent loss closes the
+   control pipe. After transfer the child monitors the exact PID record and
+   config. Stop checks the lease, startup time, nonce, full command digest,
+   endpoint, generation and pins. It removes the record and waits for the
+   lease to drain. It never signals a process looked up from a PID file.
+   Missing or ambiguous identity with an active lease means unknown.
+   Inspect and retry status after revocation. A timeout or sync error is
+   never confirmation of shutdown.
 
 ## Controlled immutable signing handoff
 
@@ -259,6 +276,20 @@ Run each command under its designated non-root account. Every component starts
    `handoff-sign` checks immutability before and after execution, replays the
    bundle with pinned `ailee-verify 1.2.0` (`env -i PATH=''`), and refuses to
    advance `witness.db` on replay mismatch, fork, or rollback.
+   Compare the independently retained prior bytes and checkpoint digest
+   to the current signed journal entry inside the admission transaction.
+   An older valid prefix is insufficient. For duplicate recovery at the
+   current head, omit both prior arguments or supply the exact current
+   pair. Do not supply the former parent of that head.
+
+   The offline response now requires `ailee-signing-handoff-response/2`.
+   The old witness envelope only signs the checkpoint. A second signature
+   covers the domain (ASCII version followed by a zero byte) and canonical
+   response JSON excluding `response_signature`, including SHA-256 of the
+   exact request, bundle and artifacts, generations via the request and
+   response, and replay claims. Reject v1 replies. The producer independently
+   authenticates and replays the same immutable bundle and recomputes the
+   checkpoint before returning success. This leaves all v47 bytes unchanged.
 4. **Return only public `$HANDOFF_RESP_DIR` offline; producer verifies & stages**:
    ```sh
    "$VENV_PY" -B -m pilots.network handoff-verify-response \
@@ -284,8 +315,30 @@ Run each command under its designated non-root account. Every component starts
   request directory and a fresh `--out-dir`; never issue a new nonce.
 - After a stage interruption, retry `transport-stage` with the exact same
   original package bytes per [47G recovery](INTERCHANGE_TRANSPORT_47C.md#23-phase-47g-recovery).
-- A stale `server.pid.json` is cleared by `stop` without signaling unrelated
-  processes.
+- Treat `ERR_OP_WITNESS_COMMITTED` as a retained head with uncertain
+  publication. Preserve partial output for inspection. Never publish it
+  on the strength of a file existing. Recover to a fresh name as above.
+- A stale `server.pid.json` may be cleared only after excluding a live
+  lease and ambiguous ownership. Never signal a PID by command substring.
 - Do not enable recurring pulls, claim external rollback detection, or claim
   separate-host/admin independence until Phases 48C/48D implement those gates
   and independent lab evidence is countersigned.
+
+### Operator trust boundary
+
+The CLI snapshots the 32 SDK source and data files before its imports.
+For SDK subprocesses it also compares the installed launcher and every
+copied file to RECORD, and checks the release tree digest in `_sdk.py`.
+A valid launcher or a rewritten RECORD alone is insufficient. Child
+processes use verified private copies, isolated Python startup or the
+pinned native executable. Only the files needed at server startup are
+staged. No cached bytecode is loaded from the SDK installation.
+
+Use a trusted interpreter, startup environment, operator closure,
+cryptography installation, OS and private local filesystem with working
+SQLite locks, flock, atomic rename and directory sync. Direct SDK shell
+commands still require a protected, preverified installation throughout.
+In-process callers must likewise load trusted modules. These controls
+serialize cooperating local operators. They cannot exclude a privileged
+writer or detect restoration of the entire host. No external signing
+fence or independent rollback protection has been qualified.
