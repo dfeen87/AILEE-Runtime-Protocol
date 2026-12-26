@@ -599,8 +599,12 @@ def executable_snapshot(path_str, expected_sha256, *, kind, expected_record=None
     host prerequisites. Do not execute an installed script's shebang or pycs.
     """
     require(kind in ("interop", "verifier", "node"), "ERR_OP_BINARY")
-    require(type(path_str) is str and path_str.isprintable() and Path(path_str).is_absolute(),
-            "ERR_OP_BINARY", "absolute binary path required")
+    require(
+        type(path_str) is str and 1 <= len(path_str) <= 4096
+        and path_str.startswith("/") and path_str.isprintable()
+        and Path(path_str).is_absolute() and ".." not in Path(path_str).parts,
+        "ERR_OP_BINARY", "absolute binary path without '..' required",
+    )
     _check_hex64_nonzero(expected_sha256, "binary pin")
     path = Path(path_str)
     try:

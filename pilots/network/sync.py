@@ -10,6 +10,7 @@ from __future__ import annotations
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 
 from pilots.execution_history import profile as h
@@ -17,6 +18,7 @@ from pilots.interchange import contract, importer, store
 from . import _sync_io as io, components as c
 from ._disposable import DisposableReference, REF_ERROR, STATE_MAX
 from .components import OperatorError, require
+from .custodian import CustodianPin, ERR_REQUIRED, LocalCustodianClient
 
 VERSION = "ailee-local-pull-state/1"
 MAX_ROUNDS = 128
@@ -31,18 +33,46 @@ QUOTA = "ERR_SYNC_QUOTA"
 inventory = io.inventory
 
 
-def _public(status, **values):
+def _public(status, *, run=None, peer_id=None, **values):
+    extra = {}
+    if run is not None and not getattr(run.ref, "is_disposable", True):
+        extra["custody_mode"] = run.ref.mode
+        extra["custody_independence_proven"] = False
+        extra["cross_host_custody"] = "blocked_48e"
+        if peer_id is not None:
+            seq, r_digest = run.ref.retained_head(peer_id)
+            extra["custodian_seq"] = seq
+            extra["custodian_record_digest"] = r_digest
+        return dict(**c._base_epistemics(), status=status, disposable_test_only=False,
+                    independent_reference=False, **extra, **values)
     return dict(**c._base_epistemics(), status=status, disposable_test_only=True,
                 independent_reference=False, **values)
 
 
 def open_run(directory, *, run_id, expected_config_sha256, expected_generation,
-             authorize=False, create=False, reference=None, disposable_test=False):
-    """Require fresh affirmative authorization on every process open, including resume."""
+             authorize=False, create=False, reference=None, disposable_test=False,
+             custodian_pin=None):
+    """Require fresh affirmative authorization on every process open, including resume.
+
+    Refuses operation without either an explicit local 48D custodian + pin
+    (`LocalCustodianClient` + `CustodianPin`, `disposable_test=False`) or an
+    explicit disposable 48C test reference (`disposable_test=True`). Never
+    falls back from a missing/invalid custodian to the disposable adapter.
+    """
     c.require_non_root()
     require(authorize is True and type(create) is bool, "ERR_SYNC_AUTHORIZATION")
-    require(disposable_test is True and type(reference) is DisposableReference, REF_ERROR)
-    c._check_disjoint_paths([directory, reference.root], "test reference")
+    if disposable_test is True:
+        require(type(reference) is DisposableReference and custodian_pin is None, REF_ERROR)
+    else:
+        require(
+            disposable_test is False
+            and type(reference) is LocalCustodianClient
+            and isinstance(custodian_pin, CustodianPin)
+            and reference.pin == custodian_pin,
+            ERR_REQUIRED,
+            "independent custody required; disposable fallback refused",
+        )
+    c._check_disjoint_paths([directory, reference.root], "reference")
     c._check_hex64_nonzero(run_id, "run ID")
     with c.directory_lock(directory):
         cfg, digest = c.load_component_config(directory, expected_role="relying")
@@ -86,9 +116,9 @@ class _Run:
         try:
             return self.workers[peer_id].step()
         except (OperatorError, contract.InterchangeError) as exc:
-            return _public("blocked", error=exc.code)
+            return _public("blocked", run=self, peer_id=peer_id, error=exc.code)
         except OSError:
-            return _public("blocked", error="ERR_SYNC_IO")
+            return _public("blocked", run=self, peer_id=peer_id, error="ERR_SYNC_IO")
 
     def tick(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -118,10 +148,10 @@ class _Run:
             if state["phase"] == "poll":
                 worker.finish(state, "discarded")
             else:
-                worker.save(state)
+                worker.save(state, transition="reenable", reason=reason)
             worker.generation = state["generation"]
             worker.due = time.monotonic_ns() + self.interval
-            return _public("resumed", generation=worker.generation)
+            return _public("resumed", run=self, peer_id=peer_id, generation=worker.generation)
 
     def disable_peer(self, peer_id, *, expected_generation, reason):
         c._check_reason(reason)
@@ -135,13 +165,14 @@ class _Run:
             state["controls"].append(dict(action="disable", generation=expected_generation + 1,
                                           reason=reason, round=state["round"]))
             state.update(enabled=False, generation=expected_generation + 1)
-            worker.save(state)
+            worker.save(state, transition="disable", reason=reason)
         # Do not wait on the worker while holding its commit gate.
         with c.directory_lock(worker.slot, timeout=ROUND_NS / 1e9):
             with c.directory_lock(self.directory):
                 final = worker.load()
                 require(not final["enabled"] and final["generation"] == expected_generation + 1, FENCE)
-                return _public("disabled", generation=final["generation"], pending=final["intent"] is not None)
+                return _public("disabled", run=self, peer_id=peer_id,
+                               generation=final["generation"], pending=final["intent"] is not None)
 
 
 class _Peer:
@@ -208,7 +239,8 @@ class _Peer:
                 STATE)
         return state
 
-    def save(self, state, *, initial=False):
+    def save(self, state, *, initial=False, transition="state_sync",
+             package_sha256=None, decision_sha256=None, reason=None):
         # W's gate is held. A late worker never overwrites an intervening disable.
         old = None
         if not initial:
@@ -218,7 +250,13 @@ class _Peer:
         state["revision"] += 1
         raw = c.encode_canonical_json(state)
         require(len(raw) <= STATE_MAX, QUOTA)
-        self.run.ref.replace(self.pid, old, raw)
+        if getattr(self.run.ref, "is_disposable", True):
+            self.run.ref.replace(self.pid, old, raw)
+        else:
+            self.run.ref.replace(
+                self.pid, old, raw, transition=transition,
+                package_sha256=package_sha256, decision_sha256=decision_sha256, reason=reason,
+            )
         if initial:
             c.atomic_write_new_mode(self.path, raw)
         else:
@@ -281,10 +319,10 @@ class _Peer:
             with c.directory_lock(self.run.directory):
                 state = self.load()
                 if not state["enabled"]:
-                    return _public("disabled")
+                    return _public("disabled", run=self.run, peer_id=self.pid)
                 require(state["generation"] == self.generation, FENCE)
                 if state["hold"]:
-                    return _public("held", error=state["hold"])
+                    return _public("held", run=self.run, peer_id=self.pid, error=state["hold"])
                 now = time.monotonic_ns()
                 if self.seen != state["revision"]:
                     self.seen, self.due = state["revision"], now + self.run.interval
@@ -294,9 +332,9 @@ class _Peer:
                         state["hold"] = "ERR_SYNC_RECOVERY_INTERRUPTED"
                     return self.finish(state, "interrupted", error=state["hold"])
                 if state["round"] >= MAX_ROUNDS:
-                    return _public("exhausted", pending=bool(state["intent"]))
+                    return _public("exhausted", run=self.run, peer_id=self.pid, pending=bool(state["intent"]))
                 if now < self.due:
-                    return _public("waiting")
+                    return _public("waiting", run=self.run, peer_id=self.pid)
                 self.check_files(state)
                 self.fence(state)
                 recovery = state["intent"] is not None
@@ -326,7 +364,7 @@ class _Peer:
                 require(state["remaining"][kind] > 0, STATE)
                 state["remaining"][kind] -= 1
                 state["attempts"] += 1
-                self.save(state)
+                self.save(state, transition="reserve_attempt")
             try:
                 return io.fetch(self.peer, files, state["selected"], lambda s: self.budget(state, s))
             except contract.InterchangeError as exc:
@@ -387,10 +425,12 @@ class _Peer:
                     c.atomic_write_new_mode(path, pkg.raw)
                     state["retained"].append(pkg.package_sha256)
                 state.update(phase="commit", intent=dict(digest=pkg.package_sha256, target=target))
-                self.save(state)
+                self.save(state, transition="intent", package_sha256=pkg.package_sha256,
+                          decision_sha256=target["decision"])
             # Hold the same gate through the unchanged v47 verifier/CAS and
-            # completion. A separate test signing record cannot rotate under it.
-            with c.directory_lock(self.run.ref.root):
+            # completion. Local custodian owns its own lock per call.
+            ref_lock = c.directory_lock(self.run.ref.root) if getattr(self.run.ref, "is_disposable", True) else nullcontext()
+            with ref_lock:
                 _, prior, _ = self.fence(state)
                 require(io.row(prior) == io.row(snap), "ERR_SYNC_CONTINUITY")
                 if pkg.event_count > prior.state["count"]:
@@ -426,9 +466,14 @@ class _Peer:
                                    version=state["accepted"]["version"], decision=state["accepted"]["decision"]))
         self.due = time.monotonic_ns() + self.run.interval
         state.update(phase="idle", eligible_ns=self.due)
-        self.save(state)
+        if receipt is not None:
+            self.save(state, transition="commit_complete",
+                      package_sha256=receipt["package_sha256"],
+                      decision_sha256=receipt["decision_sha256"])
+        else:
+            self.save(state, transition="state_sync")
         self.due = time.monotonic_ns() + self.run.interval
         if receipt and time.monotonic_ns() >= state["deadline_ns"]:
-            return _public("blocked", error=DEADLINE)
-        return _public(status, peer=self.pid, round=state["round"], attempts=state["attempts"],
-                       error=error, receipt=receipt, recovered=recovered)
+            return _public("blocked", run=self.run, peer_id=self.pid, error=DEADLINE)
+        return _public(status, run=self.run, peer_id=self.pid, peer=self.pid, round=state["round"],
+                       attempts=state["attempts"], error=error, receipt=receipt, recovered=recovered)

@@ -292,9 +292,29 @@ def sign_handoff(
     out_dir: Path,
     previous_checkpoint: Path | None = None,
     previous_digest: str | None = None,
+    custodian: Any | None = None,
+    custodian_pin: Any | None = None,
 ) -> dict[str, Any]:
-    """Verify immutable bundle with pinned verifier, then sign with W's persistent witness."""
+    """Verify immutable bundle with pinned verifier, then sign with W's persistent witness.
+
+    When `custodian` (`LocalCustodianClient`) and `custodian_pin` (`CustodianPin`)
+    are supplied, check custodian continuity BEFORE committing `witness.db`, and
+    durably record the signed head in the custodian BEFORE releasing `witness.sig`
+    or `handoff-response.json`.
+    """
     require_non_root()
+    require((custodian is None) == (custodian_pin is None), "ERR_OP_CONFIG",
+            "supply both custodian and custodian_pin together")
+    if custodian is not None:
+        from .custodian import CustodianPin, ERR_ROLLBACK, LocalCustodianClient
+        require(
+            type(custodian) is LocalCustodianClient
+            and isinstance(custodian_pin, CustodianPin)
+            and custodian.pin == custodian_pin,
+            "ERR_CUSTODY_SCOPE", "valid LocalCustodianClient and matching CustodianPin required",
+        )
+        from .components import _check_disjoint_paths
+        _check_disjoint_paths([witness_dir, custodian.root], "witness and custodian")
     validate_component(witness_dir, expected_role="witness")
     cfg, _ = load_component_config(witness_dir, expected_role="witness")
     require(cfg["enabled"] is True, "ERR_OP_DISABLED", "witness component is disabled by default; explicitly enable before signing")
@@ -316,6 +336,17 @@ def sign_handoff(
         "ERR_OP_PIN_MISMATCH",
         "handoff request scope disagrees with enrolled witness pins",
     )
+    if custodian is not None:
+        pid = cfg["peer_id"]
+        require(
+            pid in custodian_pin.peer_ids
+            and custodian_pin.history_ids[pid] == cfg["history_id"]
+            and custodian_pin.trust_sha256s[pid] == cfg["trust_sha256"]
+            and custodian_pin.policy_digests[pid] == cfg["policy_digest"]
+            and custodian_pin.witness_keys[pid] == cfg["witness_key"],
+            "ERR_CUSTODY_SCOPE", "custodian pin disagrees with witness enrollment",
+        )
+        cust_head_pre = custodian.fresh_read(pid)
 
     prev_raw = None
     if previous_checkpoint is not None:
@@ -335,6 +366,12 @@ def sign_handoff(
             current = h.canonical(saved)["checkpoint"]
             count = current["count"]
             require(contract.is_strict_int(count, 0, h.MAX_EVENTS), "ERR_OP_STATE_CORRUPT")
+            if custodian is not None:
+                c_w = cust_head_pre["new_witness_head"]
+                if count < c_w["count"]:
+                    raise OperatorError(ERR_ROLLBACK, "witness journal behind custodian signed head")
+                if count == c_w["count"] and current["head"].hex() != c_w["head"]:
+                    raise OperatorError("ERR_CUSTODY_CONTINUITY", "witness journal conflicts with custodian signed head")
             if prev_raw is not None:
                 require(count > 0 and prev_raw == encode_cbor(current)
                         and previous_digest == h.digest("checkpoint", current).hex(),
@@ -365,6 +402,33 @@ def sign_handoff(
     except (sqlite3.Error, h.PilotError) as exc:
         raise OperatorError(str(exc) if isinstance(exc, h.PilotError) else "ERR_OP_STATE_CORRUPT",
                             "witness transaction refused") from exc
+
+    # Record signed head in the continuity custodian BEFORE releasing the
+    # witness signature or handoff response. A custodian failure withholds output.
+    if custodian is not None:
+        pid = cfg["peer_id"]
+        c_req_id = sha256_bytes(
+            b"ailee-continuity-1/handoff-sign\x00"
+            + encode_canonical_json({
+                "run_id": custodian_pin.run_id,
+                "peer_id": pid,
+                "request_sha256": req_sha,
+                "witness_sig_sha256": sha256_bytes(sig_raw).hex(),
+            })
+        ).hex()
+        try:
+            custodian.record_signed(
+                {"peer_id": pid, "history_id": cfg["history_id"],
+                 "policy_digest": cfg["policy_digest"], "witness_key": cfg["witness_key"]},
+                sig_raw,
+                bundle_raw=bundle_raw,
+                request_id=c_req_id,
+            )
+        except OperatorError as exc:
+            raise OperatorError(
+                "ERR_OP_WITNESS_COMMITTED",
+                f"signed head retained locally, custodian recording failed ({exc.code}); output withheld",
+            ) from exc
 
     resp = {
         "version": HANDOFF_RESPONSE_VERSION,
