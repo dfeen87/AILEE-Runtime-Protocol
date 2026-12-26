@@ -6,6 +6,60 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 
 ## [Unreleased]
 
+## v46.0.0 — Verifiable Execution Histories
+
+### Added
+
+- Bounded, opt-in ARP execution-history path (`POST /runtime/execution`),
+  default-off. A server-pinned root-signed policy, issuer-signed grant and
+  executor-signed receipt bind the exact module, input, output, nonce and
+  history. The catalog recognizes two exact import-free i32 Wasm modules
+  (add and multiply), not arbitrary Wasm.
+- Durable pre-dispatch SQLite reservations, authenticated snapshots,
+  deterministic duplicate receipts, conflict rejection and persistent holds
+  after ambiguous execution or restart. Mixed histories are bounded to 16
+  events; receipts are returned only after durable commit.
+- Independently installed Rust verifier authenticates the entire supplied
+  prefix and evaluates the authenticated module bytes independently, refusing
+  even correctly signed false output. Per-event reports identify the verified
+  module SHA-256 and operation. Legacy verifier output and frozen Wire Spec v1
+  remain compatible.
+- Retained checkpoints and persistent, separately keyed witnesses for the
+  catalog profile, including deterministic same-head retries and fork/rollback
+  refusal across process restarts. Optional Bitcoin evidence remains conditional
+  on independent pins; synthetic rejection tests do not establish live finality.
+- Reproducible local demo and adversarial tests, with read-only, non-publishing
+  PR CI covering the full runtime API and verifier path.
+
+### Hardening
+
+- Server-selected trust and profile; strict canonical grant and body-size
+  checks, shared bearer-key comparison and removal of credential fragments from
+  logs. Worker input uses stdin rather than process arguments. Invalid grants,
+  conflicts/holds and unavailable/corrupt state have distinct fail-closed results.
+- Two-process tests exercise competing requests, restart/hold behavior, trust
+  substitution, signed false output, full history capacity and corrupted state.
+
+### Qualification and release boundaries
+
+At the local qualified execution-history checkpoint `9ff6458`, the final
+regression report recorded 192 pilot/API tests, 46 Rust tests in each of debug
+and release, 43/43 frozen conformance vectors in both Rust and Python, 16 SDK
+checks, 19 CTest targets and 171 repository tests plus 13 subtests. An independent
+rerun confirmed all 192 pilot/API tests, 9 targeted witness/race tests and 43
+Rust conformance vectors from that checkpoint. Hosted checks must pass on the
+versioned PR head before release. See [qualification details](pilots/runtime_execution/STATUS.md).
+
+This is a bounded research qualification. Replay establishes that the signed
+result matches the specified deterministic computation, not that a particular
+host ran it at a particular time. Separate witness keys and retained state do
+not establish independent administration or global non-equivocation. Native
+WasmEdge and real ZK capabilities remain fail-closed where unsupported. Runtime
+46.0.0, frozen Python interoperability SDK 1.0.0 and standalone Rust verifier
+source 1.0.1 have separate versioning; publishing new verifier features requires
+its own release. No package publication, network deployment or mainnet use is
+implied by this release candidate.
+
 ## v45.0.0 — Runtime and Evidence Hardening
 
 ### Breaking transaction change

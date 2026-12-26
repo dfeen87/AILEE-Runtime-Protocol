@@ -39,3 +39,28 @@ FL replay checks deterministic round arithmetic and reports signature and fixtur
 The supported round strategies are sample-weighted FedAvg, single-winner Krum, coordinate median, and coordinate mean with one value removed at each end when at least three workers participate. Krum uses a configured fault bound and requires at least 2f + 3 workers. Workers are sorted by ID before calculations. Model hashes are SHA-256 of consecutive IEEE-754 binary32 weights serialized little-endian. Epsilon limits account for the maximum reported worker epsilon in a round, in units of 1e-4. This accounting records worker declarations.
 
 `verify-dual-clock` reports checkpoint consistency separately from inclusion under an independently trusted mainnet tip. Pass the tip as `--trusted-mainnet-tip`. Each settled checkpoint requires a `bitcoin_anchor_proof` bound to its transaction, block, local commitment, and confirmations to obtain the conditional mainnet verdict.
+
+### Execution history pilot in this source tree
+
+For locally selected keys, see the [offline operator guide](../../pilots/execution_history/OPERATOR.md)
+and `verify-operator-history --help`. This mode requires an external trust file and pin.
+
+The two unreleased commands below use a separate qualification format.
+From the crate directory after building this checkout, run
+
+```sh
+pilot_history_id=0123456789abcdef0123456789abcdef
+vectors=tests/fixtures/execution-history-v1
+./target/debug/ailee-verify verify-execution-assertions --qualification \
+  --history-id "$pilot_history_id" --bundle "$vectors/two-events.cbor"
+./target/debug/ailee-verify verify-execution-replay --qualification \
+  --history-id "$pilot_history_id" --bundle "$vectors/two-events.cbor"
+```
+
+The first command authenticates fixture signatures, policy and prefix links.
+The second also interprets the exact pinned Wasm and compares every output.
+Only the second can return `replay_verified: true`. The public test keys
+convey no operational authority. Neither verdict establishes historical
+execution, exact time, proof or completeness. Both commands run offline
+without Node or Python. See the [pilot guide](../../pilots/execution_history/README.md)
+for the signed false output and altered module controls.

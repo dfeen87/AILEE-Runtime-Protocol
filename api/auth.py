@@ -41,8 +41,7 @@ def init_api_key() -> str:
         logger.warning("AILEE_API_KEY environment variable not set")
         logger.warning("Generated random API key for this session (in-memory only):")
         logger.warning("")
-        logger.warning(f"  Key prefix (first 8 chars): {_api_key[:8]}...")
-        logger.warning("  Full key written to logs is intentionally omitted for security.")
+        logger.warning("  Key value is omitted from logs.")
         logger.warning("")
         logger.warning("Set AILEE_API_KEY in your hosting provider's environment variables panel.")
         logger.warning("=" * 80)
@@ -71,11 +70,11 @@ async def verify_api_key(
     """
     api_key = get_api_key()
 
-    if not hmac.compare_digest(credentials.credentials, api_key):
-        logger.warning(
-            f"Invalid API key attempt - "
-            f"key_prefix={credentials.credentials[:8] if len(credentials.credentials) >= 8 else 'too_short'}"
-        )
+    # Compare exact code points as bytes; compare_digest rejects non-ASCII str.
+    # surrogatepass also keeps unusual environment strings distinct and reversible.
+    if not hmac.compare_digest(credentials.credentials.encode("utf-8", "surrogatepass"),
+                               api_key.encode("utf-8", "surrogatepass")):
+        logger.warning("Invalid API key attempt")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing API key",

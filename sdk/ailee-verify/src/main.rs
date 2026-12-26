@@ -107,6 +107,43 @@ enum Commands {
         #[arg(long, default_value_t = 1)]
         minimum_confirmations: u64,
     },
+    /// Check synthetic signed history only. No execution replay or operational authority.
+    VerifyExecutionAssertions {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Independently selected 32-digit lowercase hexadecimal history ID.
+        #[arg(long)]
+        history_id: String,
+        /// Explicitly opt into public fixture keys.
+        #[arg(long)]
+        qualification: bool,
+    },
+    /// Authenticate and independently replay the bounded synthetic Wasm prefix offline.
+    VerifyExecutionReplay {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Independently selected 32-digit lowercase hexadecimal history ID.
+        #[arg(long)]
+        history_id: String,
+        /// Explicitly opt into public fixture keys.
+        #[arg(long)]
+        qualification: bool,
+    },
+    /// Replay a local operator's synthetic history against independently selected trust pins.
+    VerifyOperatorHistory {
+        #[arg(long)]
+        bundle: PathBuf,
+        #[arg(long)]
+        history_id: String,
+        /// Local public key pins and signed policy digest. Never part of the evidence.
+        #[arg(long)]
+        trust: PathBuf,
+        /// Lowercase SHA-256 of trust.cbor obtained independently of the publisher.
+        #[arg(long)]
+        trust_sha256: String,
+        #[command(flatten)]
+        checks: ailee_verify::history::HistoryChecks,
+    },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
         #[arg(long)]
@@ -451,6 +488,15 @@ fn main() {
                     .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
                 verify_dual_clock_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
             })
+        }
+        Commands::VerifyExecutionAssertions { bundle, history_id, qualification } => {
+            ailee_verify::history::verify_execution_assertions(&bundle, &history_id, qualification)
+        }
+        Commands::VerifyExecutionReplay { bundle, history_id, qualification } => {
+            ailee_verify::history::verify_execution_replay(&bundle, &history_id, qualification)
+        }
+        Commands::VerifyOperatorHistory { bundle, history_id, trust, trust_sha256, checks } => {
+            ailee_verify::history::verify_operator_history(&bundle, &history_id, &trust, &trust_sha256, &checks)
         }
         Commands::VerifyFederatedRound { bundle } => {
             read_cli_file(&bundle).and_then(|raw| {

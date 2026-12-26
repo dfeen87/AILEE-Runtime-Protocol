@@ -14,7 +14,23 @@
 
 ---
 
-Current Version number: 45.0.0
+Current Version number: 46.0.0
+
+## v46.0.0 — Verifiable Execution Histories
+
+AILEE Runtime Protocol 46 introduces an opt-in, default-off ARP execution-history
+pilot. Separately pinned operator roles authorize two exact bounded Wasm
+workloads; a durable reservation precedes dispatch and a signed receipt binds
+the exact workload, input and output to the history. The standalone Rust
+verifier authenticates the whole prefix and independently replays the bytes.
+Retained checkpoints and a separate persistent witness detect forks and rollback
+relative to their protected prior state. The scope remains a bounded local
+qualification, not proof of historical physical execution, exact time, global
+non-equivocation, arbitrary Wasm execution or live Bitcoin finality.
+
+[Runtime pilot and operator guide](pilots/runtime_execution/README.md) ·
+[Qualification evidence](pilots/runtime_execution/QUALIFICATION_PHASE6.md) ·
+[v46 release notes](CHANGELOG.md#v4600--verifiable-execution-histories)
 
 ## v45.0.0 — Runtime and Evidence Hardening
 
@@ -27,8 +43,8 @@ The standalone verifier distinguishes disclosed commitments, signed consent,
 and private evidence. Bitcoin inclusion is conditional on an independently
 trusted tip, and FL round replay is separate from real training-proof
 verification. The frozen Wire Spec v1 adoption kit has its own versioning and
-qualification scope. The verifiable-execution-history demonstration is a
-separate future milestone. [v45 release notes](CHANGELOG.md#v4500--runtime-and-evidence-hardening)
+qualification scope. The verifiable-execution-history demonstration was a
+separate milestone for v46. [v45 release notes](CHANGELOG.md#v4500--runtime-and-evidence-hardening)
 
 ## v44.0.0 — Zero-Cost Public Protocol Distribution, Verifiable Portal, Operator Registry, Rust Verifier & IETF Draft
 
