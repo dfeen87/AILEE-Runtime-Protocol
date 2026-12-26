@@ -6,7 +6,9 @@ This document prepares the exact gates and draft PR framing for Don and DOT once
 
 ---
 
-## 1. Local Readiness (Completed)
+## 1. Historical local results through 47E
+
+See the [47G qualification record](QUALIFICATION_47G.md) for the review findings and current limits.
 
 - [x] Isolated worktree & branch from exact merged `d7f0330` (PR #276 `ailee-verify 1.1.0`, containing ARP `v46.0.0` `a359fde`).
 - [x] Frozen `spec/v1`, `conformance/v1`, `vcp`, `**/*v45*`, `sdk/ailee-verify` (`1.1.0`), `sdk/ailee-interop` (`1.0.0`), `pilots/execution_history`, `pilots/runtime_execution`, `api`, runtime metadata (`46.0.0`), and `.github/workflows/execution-history.yml` remain byte-identical to `d7f0330`.
@@ -21,7 +23,7 @@ This document prepares the exact gates and draft PR framing for Don and DOT once
 - [ ] **Don's personal repeat run**: Don executes `sh pilots/interchange/demo_47e.sh` on the target Mac with DOT reviewing the output and commits.
 - [ ] **Independent code & security review**: DOT inspects `b887166`, `20ed271`, `fb38175`, `1fe8d12`, and the Phase 47E commit.
 - [ ] **Push & PR (only when authorized)**: push `feature/v47-interoperability` and open a PR against `main`.
-- [ ] **Hosted CI green**: require both `.github/workflows/execution-history.yml` and `.github/workflows/interchange-v47.yml` green on the exact PR head.
+- [ ] Verify hosted CI on the exact head after authorization. The v47 matrix includes v46 tests and its demo. For a separate execution-history result on an interchange-only change, use the frozen workflow’s manual dispatch on that head.
 - [ ] **Version metadata decision**: bump runtime metadata from `46.0.0` to `47.0.0` (along with `CHANGELOG.md`, `docs/RELEASE.md`, and metadata assertions) **only after** all gates above pass. Do **not** overwrite already-released `ailee-verify 1.1.0` or `ailee-interop 1.0.0` versions—neither crate/SDK was modified by v47.
 - [ ] **Optional separate-host / external operator milestone**: only after Don authorizes outreach; treat results as a separately attributable evidence milestone before claiming independently administered deployment.
 

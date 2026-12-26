@@ -5,7 +5,7 @@ Branch: `feature/v47-interoperability`
 Baseline: `d7f0330` (PR #276, `ailee-verify 1.1.0`, containing ARP `v46.0.0` merge commit `a359fde`)
 Prior checkpoint: `8a918f4` (Phases 47A–47E)
 
-Status: **Phase 47F hardening fixes, regression tests, cross-OS read-only CI matrix, and full local qualification are complete. Ready for independent DOT/Astra inspection and Don's repeat run. No push, PR, merge, tag, version bump (`46.0.0` / `ailee-verify 1.1.0` / `ailee-interop 1.0.0` preserved), release, publication, deployment, or mainnet use has occurred.**
+Historical record for `49eb2eb`. The independent review reproduced SQLite lock loss, deadline and verifier cleanup defects, publication failures and CLI side effects. The results below record the original local suite. See [47G](QUALIFICATION_47G.md) for corrective tests and the current qualification status.
 
 ---
 
@@ -88,8 +88,8 @@ Environment: macOS `26.7.4` (`arm64`, UID `501`), isolated Python `3.11.14` venv
 | Offline CMake + CTest (`CARGO_NET_OFFLINE=true`, `-DBUILD_TESTS=ON`) | **19/19 passed** (`4.95s`) | Note: first run omitted `-DBUILD_TESTS=ON`; re-run cleanly with `-DBUILD_TESTS=ON` (compatibility FFI, libp2p stub, real ZK unavailable) |
 | Full repository pytest (with temp `build/` symlink, removed on exit) | **171 passed, 13 subtests passed, 1 warning** (`24.68s`) | Existing Pydantic class-based `config` deprecation warning; 0 failures, 0 skips |
 | Error-matrix parity (`pilots/interchange/*.py` vs `INTEROP_EVIDENCE_PACK_47E.md`) | **45/45 exact match** | `missing_from_doc=[]`, `extra_in_doc=[]` |
-| `.github/workflows/interchange-v47.yml` YAML & policy check | **PASS** | `permissions: contents: read`, matrix `[ubuntu-22.04, macos-14]`, runs `demo_47e.sh` |
-| `git diff --check` & frozen diff vs `d7f0330` | **Clean / empty** | `spec/v1`, `conformance/v1`, `vcp`, `**/*v45*`, `sdk/ailee-verify`, `sdk/ailee-interop`, `pilots/execution_history`, `pilots/runtime_execution`, `api`, `CMakeLists.txt`, `pyproject.toml`, `package.json`, `package-lock.json`, `.github/workflows/execution-history.yml` untouched |
+| Workflow YAML and permissions | Syntax and permissions only | The 43-character setup-python reference did not resolve. The macOS 14 image had retired. No hosted job ran. |
+| `git diff --check d7f0330 49eb2eb` and frozen paths | **Exit 2** for a new blank line at EOF in `pilots/interchange/tests/test_transport.py:940`. Frozen diff empty. | `spec/v1`, `conformance/v1`, `vcp`, `**/*v45*`, `sdk/ailee-verify`, `sdk/ailee-interop`, `pilots/execution_history`, `pilots/runtime_execution`, `api`, `CMakeLists.txt`, `pyproject.toml`, `package.json`, `package-lock.json`, `.github/workflows/execution-history.yml` untouched |
 
 ---
 
@@ -99,7 +99,7 @@ Environment: macOS `26.7.4` (`arm64`, UID `501`), isolated Python `3.11.14` venv
 2. **Whole-host rollback**: restoring an older consistent snapshot of *both* `peer_store.db` and `store.key` remains outside local cryptographic defense. Local signatures alone do not prove freshness or global non-equivocation.
 3. **Fresh unwitnessed recipients**: a recipient with no prior retained checkpoint cannot detect an older valid prefix, withheld suffix, or unseen fork without pinned witness/anchor policy.
 4. **Same-host UID `501` custody overlap**: all local tests and demos execute on one macOS host under one UID; separate directories, keys, and copied verifier binaries are qualification evidence only, not proof of independent human/organizational administration.
-5. **Hosted CI not yet executed**: `.github/workflows/interchange-v47.yml` (`ubuntu-22.04` and `macos-14`) has been validated locally by YAML parsing only because no push/PR has occurred.
+5. The 47F workflow received only local YAML checks. [47G](QUALIFICATION_47G.md) corrects the action reference, runner and path coverage. Hosted CI remains unverified.
 6. **External dependencies & scope**: application-level rate/deadline/header bounds do not replace production reverse-proxy/network DoS controls; independent replay remains limited to the two fixed 41-byte `i32` Wasm modules (`add`, `mul`); no discovery, gossip, consensus, arbitrary Wasm, automated key rotation, live Bitcoin finality, or peer-authorized execution is implemented or claimed.
 7. **Non-blocking note on `test_transport.py`**: `MockHandler` was updated to emit `HTTP/1.1` (`protocol_version = "HTTP/1.1"`) because the transport contract strictly mandates HTTP/1.1. No expected security failure codes were weakened.
 
@@ -110,4 +110,4 @@ Environment: macOS `26.7.4` (`arm64`, UID `501`), isolated Python `3.11.14` venv
 1. Inspect commits `b887166`, `20ed271`, `fb38175`, `1fe8d12`, `8a918f4`, `abfdadf`, `9e7242e`, `5695ef7`, and the Phase 47F docs commit on `feature/v47-interoperability` relative to `d7f0330`.
 2. Independently review `pilots/interchange/transport.py` (absolute deadline math, raw HTTP/1.1 state machine, `auth_fail_limiter`, `SSLEOFError` classification, `fcntl.flock` locking), `store.py` (`O_NOFOLLOW` + inode check, sealed-row re-validation), `importer.py` (bounded `Popen` reader + immediate kill + report cross-checks), and `cli.py`/`exporter.py` (redaction).
 3. Repeat `sh pilots/interchange/demo_47e.sh` (9 `PASS` lines) and review [INTEROP_EVIDENCE_PACK_47E.md](INTEROP_EVIDENCE_PACK_47E.md) and [RELEASE_READINESS_47E.md](RELEASE_READINESS_47E.md).
-4. Only after Don authorizes push/PR: verify hosted `.github/workflows/execution-history.yml` and `.github/workflows/interchange-v47.yml` (both `ubuntu-22.04` and `macos-14`) pass, and defer any `47.0.0` version bump until all gates are green.
+4. After separate authorization, verify both workflows on the same head. The frozen execution-history workflow does not automatically run on interchange-only changes. Follow the [47G workflow notes](QUALIFICATION_47G.md).

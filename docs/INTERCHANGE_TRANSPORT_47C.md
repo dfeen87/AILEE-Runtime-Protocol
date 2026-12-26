@@ -30,7 +30,7 @@ Phase 47D (separate-host qualification / external third-party run) and Phase 47E
 ### 2.1 Local File Staging Transport
 
 - Flat `0700` staging/outbox directory (`euid`-owned, non-symlink) holding only regular `0600` files (`nlink=1`) named `<package_sha256>.ailee-ih1.cbor`.
-- `stage_package`: reads package (`<= 307,200 B`), runs `parse_package`, computes `package_sha256`, and atomically publishes `<sha256>.ailee-ih1.cbor` (duplicate identical file is rejected with `ERR_TRANSPORT_EXISTS` or confirmed via exact digest without overwriting).
+- `stage_package`: reads package (`<= 307,200 B`), runs `parse_package`, computes `package_sha256`, and atomically publishes `<sha256>.ailee-ih1.cbor` (an identical file returns `already_staged` after byte verification and directory sync).
 - `fetch_file_package`: accepts only a 64-char lowercase hex `package_sha256` (never a caller-supplied path or filename), opens `outbox_dir / f"{sha256}.ailee-ih1.cbor"` with `O_NOFOLLOW`, validates `S_ISREG`, `nlink=1`, `0600`, `<= 307,200 B`, `sha256(bytes) == requested`, and `parse_package`, then atomically writes `--out`.
 
 ### 2.2 Authenticated Bounded HTTPS Transport
@@ -56,12 +56,18 @@ Security & resource bounds:
 | Package payload | `307,200` bytes max | `36,864 B` without anchor; exact `Content-Length` required |
 | Index payload | `65,536` bytes max | Exact `Content-Length` required |
 | Request line / status / headers | `2,048 B` / `1,024 B` / `8,192 B` / `32` headers | Bounded raw HTTP/1.1 parser enforced during ingestion; rejects `obs-fold`, bare LF, control chars, invalid tokens, duplicate framing headers, missing/duplicate `Host` (`400`/`431`/`ERR_TRANSPORT_RESPONSE`) |
-| Connect / read / request timeout | `5.0 s` | `0.5..=30.0 s` absolute monotonic deadline across TLS handshake, headers, body reads, and server writes (not just per-operation idle timeout) |
+| Connect / read / request timeout | `5.0 s` | `0.5..=30.0 s` absolute monotonic deadline across server TLS handshake, headers, outbox lock acquisition, listing and server writes. Clients have separate connect and request budgets |
 | Rate limit (per client SPKI) | `20` req / `10.0 s` | `<= 1,024` tracked clients; exceeded -> `429` + `Retry-After`. Separate `auth_fail_limiter` (`max(rate_limit, 10)`) throttles repeated SPKI/bearer failures (including missing/duplicate `Authorization`) without consuming a valid client's quota |
 | Concurrent requests | `8` workers | `1..=32` bounded semaphore; saturated -> immediate socket drop (normalized to `ERR_TRANSPORT_UNAVAILABLE` on client, including `SSLEOFError` before handshake completes; no unbounded thread spawning) |
 | Client retries | `0` retries | `0..=3` retries; `0.0..=2.0 s` backoff; retries **only** transient connection failures, `429`, or `503` (never TLS, SPKI, auth, redirect, framing, digest, or malformed-package errors) |
 
 ---
+
+### 2.3 Phase 47G recovery
+
+Server requests share a single monotonic deadline with the outbox. Standalone readers and writers get five seconds to acquire the directory lock. Each attempt uses nonblocking flock and a sleep capped by the remaining time. An expired server request can close without writing a response. A blocked filesystem syscall itself cannot be preempted by a userspace timer.
+
+Read operations never remove temporary files. If staging stops before or after the publish link, retry `transport-stage` with the same original package. Under the exclusive lock, the writer checks the exact temporary name, owner, mode, bytes, file type and link relationship. It removes only a matching temporary name, publishes again if necessary, and syncs the directory. Unknown, partial or ambiguous files require operator inspection. Preserve the source package and any existing published copy.
 
 ## 3. Transport Error Codes
 
@@ -72,7 +78,7 @@ All transport errors fail closed with empty stdout and JSON `{"error": CODE, "de
 - `ERR_TRANSPORT_TLS` — TLS handshake failure, certificate verification failure, or server SPKI pin mismatch.
 - `ERR_TRANSPORT_AUTH` — missing/invalid bearer token (`401`), disallowed client cert SPKI (`403`), or client cert missing.
 - `ERR_TRANSPORT_NOT_FOUND` — requested `package_sha256` not present in outbox (`404`).
-- `ERR_TRANSPORT_EXISTS` — target staging/output file already exists.
+- `ERR_TRANSPORT_EXISTS` — fetch output already exists. Other output failures use `ERR_INTERCHANGE_FILE`.
 - `ERR_TRANSPORT_RATE_LIMITED` — server rate limit exceeded (`429`).
 - `ERR_TRANSPORT_UNAVAILABLE` — server saturated (`503`), connection error, or timeout.
 - `ERR_TRANSPORT_REDIRECT` — server responded with `3xx` redirect (never followed).

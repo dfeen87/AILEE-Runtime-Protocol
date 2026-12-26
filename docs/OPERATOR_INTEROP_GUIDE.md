@@ -64,7 +64,7 @@ python3 -B -m pilots.interchange pin-peer --directory "$A/peer_store" \
 ## 3. Execute Local Workloads, Witness, Export, and Stage
 
 ```sh
-# Operator A executes add(17, 25) and mul(17, 25), witnesses, exports, and stages by content hash.
+# Operator A executes add(17, 25), witnesses, exports and stages by content hash.
 python3 -B -m pilots.interchange operator-run --directory "$A" --trust-sha256 "$PIN_A" \
   --nonce aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --input-hex 1100000019000000 --module add \
   --bundle-out "$A/a1.cbor" --witness-out "$A/a1.sig"
@@ -76,6 +76,12 @@ python3 -B -m pilots.interchange export --trust "$A/roles/trust.cbor" --trust-sh
 PKG_A1=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["package_sha256"])' < "$WORK/exp_a1.json")
 python3 -B -m pilots.interchange transport-stage --outbox-dir "$A/outbox" --package "$A/pkg_a1.cbor"
 ```
+
+### Recovering from output errors
+
+Give `--bundle-out` and `--witness-out` different unused names in existing writable directories. A witness output requires a bundle output. The CLI checks these conditions before local dispatch. If publication subsequently fails with `execution_committed: true`, inspect the journal and outputs. Retry with the **same nonce, module and inputs** and fresh output names to retrieve the committed result. A new nonce requests new work.
+
+A directory sync error means durability is uncertain even if the file is visible. Inspect and preserve any created store or output. For a staging interruption, retry the same original package as described in [transport recovery](INTERCHANGE_TRANSPORT_47C.md#23-phase-47g-recovery).
 
 ## 4. Transfer Over Local File Staging or Authenticated HTTPS
 
