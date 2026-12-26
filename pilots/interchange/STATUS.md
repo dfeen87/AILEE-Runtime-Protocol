@@ -4,7 +4,7 @@ Worktree: `/Users/donfeeney/.gemini/antigravity/scratch/ailee-v47-interop`
 Branch: `feature/v47-interoperability`
 Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`, containing ARP `v46.0.0` merge commit `a359fde`)
 
-**Status: Phases 47A, 47B, 47C, and 47D implemented and locally qualified for Don and DOT review. Phase 47E (release packaging / version bump to `47.0.0`) has not been started. No push, PR, merge, version bump, release, package publication, deployment, external outreach, or mainnet use has occurred.**
+**Status: Phases 47A, 47B, 47C, 47D, and local 47E evidence pack are complete on `feature/v47-interoperability`, ready for Don's personal demo run and DOT review. No push, PR, merge, tag, version bump (`46.0.0` preserved), release, package publication, deployment, external outreach, or mainnet use has occurred.**
 
 ---
 
@@ -40,6 +40,12 @@ Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`,
 - **Isolated two-operator runs**: separate OS processes, `HOME`, `TMPDIR`, role keys, `local_state.db`, persistent witness subprocesses, `peer_store.db`, `outbox/`, TLS 1.3 mTLS domains, and two separate offline-locked `ailee-verify 1.1.0` installations (`install-a`, `install-b`). Same host (`macOS 26.7.4 arm64`) and UID (`501`) — custody/administration overlap is explicitly disclosed.
 - **Equivocation & adversarial scenarios**: retained recipient catches fork (`ERR_HISTORY_FORK`), fresh unwitnessed recipient honestly accepts unseen fork (`retained_relation: "unpinned"`, `global_non_equivocation: false`), shared persistent witness refuses fork (`WITNESS_FORK`), witness-requiring fresh recipient rejects unwitnessed/mismatched fork; truncation with corrected head (`ERR_HISTORY_INVALID` and `ERR_HISTORY_ROLLBACK`), cross-profile substitution over HTTPS (`ERR_INTERCHANGE_PROFILE_MISMATCH`), offline peer recovery with bounded retry (`ERR_TRANSPORT_UNAVAILABLE`), producer `UNRESOLVED_HOLD`, and corrupt `witness.db` all passed.
 - **Bounded measurements & read-only CI**: `measure_47d.py` recorded two bounded loopback runs (16-event witnessed package `15,723 B`, mTLS fetch median `4.850–5.019 ms`, standalone Rust replay median `4.872–5.204 ms`, `-O` guard refused). Additive read-only workflow `.github/workflows/interchange-v47.yml` matches pinned action SHAs and `permissions: contents: read` (`.github/workflows/execution-history.yml` untouched; hosted CI pending push/PR).
+
+### Phase 47E — Evidence Pack, Reproducible Demo & Local Release Readiness (`demo_47e.py`, `demo_47e.sh`, `docs/DEMO_TRANSCRIPT_47E.md`, `docs/INTEROP_EVIDENCE_PACK_47E.md`, `docs/RELEASE_READINESS_47E.md`)
+
+- One-command reproducible two-direction demo (`sh pilots/interchange/demo_47e.sh`): **9 PASS lines**, `exit 0` (`17s`).
+- Complete Acceptance Matrix traceability and **45-code error matrix** (`33` `ERR_INTERCHANGE_*` + `12` `ERR_TRANSPORT_*` + verifier passthrough codes) parity-checked against `pilots/interchange/*.py`.
+- Local release-readiness checklist and draft PR summary prepared in [RELEASE_READINESS_47E.md](../../docs/RELEASE_READINESS_47E.md) without opening a PR or bumping version metadata (`46.0.0`, `ailee-verify 1.1.0`, `ailee-interop 1.0.0` unchanged).
 
 ---
 
@@ -122,12 +128,20 @@ Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`,
 - Frozen/unchanged diff vs `d7f0330` (including `.github/workflows/execution-history.yml`): **empty** (`exit 0`).
 - Offline CMake + CTest: **19/19 passed** (`3.13s`); full repository `pytest`: **171 passed, 13 subtests passed, 2 existing warnings, 0 skipped** (`26.87s`); `sdk/ailee-interop/tests`: **16 passed** (`1.56s`).
 
+### 5. Phase 47E Verification
+
+- `sh pilots/interchange/demo_47e.sh`: **9 PASS lines**, `exit 0` (`17s`); verbatim transcript in [DEMO_TRANSCRIPT_47E.md](../../docs/DEMO_TRANSCRIPT_47E.md).
+- Error-matrix parity check (`ERR_INTERCHANGE_*` / `ERR_TRANSPORT_*` in `pilots/interchange/*.py` vs. `docs/INTEROP_EVIDENCE_PACK_47E.md`): **45/45 matched, 0 missing**.
+- `python3 -B -m pilots.interchange.vectors`: **31 vectors verified**.
+- `bash scripts/check-metadata.sh`: PASSED (`46.0.0`).
+- Frozen/unchanged diff vs `d7f0330`: **empty** (`exit 0`).
+
 ---
 
-## Remaining Gaps and Exact Next Phase
+## Remaining Gates Before Release
 
-- **Not yet implemented (intentionally deferred)**:
-  - Phase 47E: final evidence pack, verified demonstration transcript, versioned release metadata (`47.0.0` only when all gates pass), and independently reviewed PR.
-- **Hosted CI & independent environments**: `.github/workflows/interchange-v47.yml` has not run on GitHub Actions (no push/PR performed). Both operators ran on one macOS host under UID `501`; separate-host and authorized external third-party operator runs remain open.
-- **Transport / rotation notes**: automated in-protocol key rotation and automated revocation propagation are not implemented (manual new trust domain required). `operator-provision` colocates keys for local convenience only.
-- **Exact next phase**: After Don and DOT review and validate Phases 47A–47D locally, proceed to **Phase 47E — Documentation, evidence pack, and release**.
+- **Don's personal repeat run**: execute `sh pilots/interchange/demo_47e.sh` with DOT reviewing.
+- **Independent review & PR**: DOT reviews `b887166`, `20ed271`, `fb38175`, `1fe8d12`, and the 47E commit; push/PR only when Don authorizes.
+- **Hosted CI**: require `.github/workflows/execution-history.yml` and `.github/workflows/interchange-v47.yml` green on the PR head.
+- **Version metadata**: bump runtime metadata to `47.0.0` only after all gates pass; do not overwrite `ailee-verify 1.1.0` or `ailee-interop 1.0.0`.
+- **Independent environments / external operator**: both operators ran on one macOS host under UID `501`; separate-host and authorized external third-party operator runs remain separate open milestones.
