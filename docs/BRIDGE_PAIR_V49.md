@@ -104,3 +104,68 @@ using a fresh private scratch directory. Run from the checkout root.
 python -B -m pytest -o addopts='' -p no:cacheprovider -q \
   --basetemp="$scratch/e" pilots/bridge/tests/test_pair.py
 ```
+
+## 49F selective reorganization
+
+Run the following as a single qualification from the same environment
+as Gate E. The live lab requires the installed 1.2.0 operator verifier.
+The isolated reader requires approved 1.3.0 and clock binary hashes.
+Use pinned Core 30.2 binaries on PATH and the 49C Core digest variables.
+Use a new scratch directory. Pytest clears its chosen base on startup.
+
+```sh
+umask 077
+scratch=$(mktemp -d)
+scratch=$(cd "$scratch" && pwd -P)
+python -B -m pytest -o addopts='' -p no:cacheprovider -q -s \
+  --basetemp="$scratch/f" pilots/bridge/tests/test_pair_recovery.py
+sample="$scratch/f/test_selective_recovery0"
+```
+
+The disposable v48 fixture creates separate producer, witness and edge
+directories. Only the two enrolled TCP routes are redirected to loopback
+as in the existing v48 smoke. The pinned TLS peers, actual guarded
+handoffs, index and package fetches, RPC/2 custody and relying CAS run
+without bypass. The private signing lab is torn down before mining starts.
+The miner uses only the isolated synthetic regtest wallet. The retained
+49A–D sample supplies no history, signing state, enrollment or approval.
+
+W keeps the ordered selection pins and the two approval hashes separately.
+For local replay of this test only, W's original values are in
+`approvals.json` and the numbered `.pin` files. Retain them outside the
+delivered evidence. With W's original approval variables and terminal
+selection digest, use the following after shutdown.
+
+```sh
+check_pair() {
+  python -B -m pilots.bridge.pair "$@" --bridge "$sample" \
+    --approval-sha256 "$A_APPROVAL" --b-approval-sha256 "$B_APPROVAL" \
+    --clock "$BRIDGE_CLOCK" --clock-sha256 "$BRIDGE_CLOCK_SHA256" \
+    --verifier "$BRIDGE_VERIFY" --verifier-sha256 "$BRIDGE_VERIFY_SHA256" \
+    --minimum-confirmations 3
+}
+check_pair verify
+check_pair status --selection "$sample/07.selection" --selection-sha256 "$W_SELECTION"
+```
+
+| Observation | A depth | B depth | Comparison |
+| --- | --- | --- | --- |
+| Initial inclusions | 2 | 1 | Unresolved |
+| Both qualified | 4 | 3 | A before B |
+| Core stopped | Unavailable | Unavailable | Unresolved |
+| Restart and extension | 5 | 4 | A before B |
+| B block invalidated and replaced | 3 | Orphaned | Unresolved |
+| Same B transaction mined again | 4 | 1 | Unresolved |
+| Replacement qualified | 6 | 3 | A before B |
+
+The test retains A's block at 102, replaces B's block at 103 with an
+empty block and mines the same B transaction at 105. The new tip at
+107 qualifies both proofs. A's proof is exported again at every available
+tip. A separate native clock continues from 60 to 120 during the outage
+without creating any new paired histories. A second CLI process verifies
+the last result after shutdown. The `views` journals retain the raw
+headers, transactions and Merkle evidence. Numbered `.result` files and
+`trajectory.json` are reports only. The latter includes elapsed lab
+milliseconds and the pre/post SHA-256 inventories for both members.
+A fresh run changes keys, challenges, commitments and block IDs.
+Separate-host 48E.2 qualification and broader scalability remain open.
