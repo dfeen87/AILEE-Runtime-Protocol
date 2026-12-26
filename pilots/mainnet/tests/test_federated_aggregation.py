@@ -105,3 +105,32 @@ def test_integer_median_honest_interval_conditional_exhaustive():
                                {"max_total_step_q":601}])
 def test_policy_impossible_or_malformed_rejects(kw):
     with pytest.raises(cv.ViewRefused):evaluate(context([10]*5),policy(**kw))
+
+def test_zero_delta_does_not_create_empty_model_generation():
+    r=evaluate(context([0]*5))
+    assert r["status"]=="hold_no_change" and r["proposal"] is None
+
+def test_proposal_verification_reconstructs_from_raw_admissions():
+    ctx=context([10,11,12,13,1000]);r=evaluate(ctx)
+    rr,rounds,state_pin,base=ctx;pr=policy()
+    kw=dict(roster_pin=cv.sha(rr),exclusions_raw=exclusions(),exclusions_pin=cv.sha(exclusions()),
+            terminal_state_pin=state_pin,baseline_raw=base,baseline_pin=cv.sha(base),
+            policy_raw=pr,policy_pin=cv.sha(pr))
+    raw=cv.canonical(r["proposal"])
+    assert a.verify_proposal(raw,cv.sha(raw),rr,rounds,**kw)==r
+    mutated={**r["proposal"],"weights_q":[13]*6}
+    raw=cv.canonical(mutated)
+    with pytest.raises(cv.ViewRefused):a.verify_proposal(raw,cv.sha(raw),rr,rounds,**kw)
+
+def test_multiple_agreeing_bad_nodes_not_claimed_as_detected():
+    r=evaluate(context([0,0,30,30,30]))
+    # A fabricated, correlated majority can pass or fail diagnostics; even
+    # a hold is not proof that the malicious operators were identified.
+    assert r["byzantine_assumption_verified"] is False
+    assert r["training_data_verified"] is False
+    assert r["predictive_value_verified"] is False
+    assert r["model_activated"] is False
+
+def test_candidate_depends_on_actual_model_weights_not_cached_advisory():
+    r=evaluate(context([10]*5,base=model([2,-3,4,-5,6,-7])))
+    assert r["proposal"]["weights_q"]==[12,7,14,5,16,3]
