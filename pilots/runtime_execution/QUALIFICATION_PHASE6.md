@@ -21,7 +21,7 @@ export API_VENV=/absolute/path/to/python311-venv
 )
 ```
 
-The two-process cases execute and independently replay add and multiply, compare export with the API bundle, return the same bundle for duplicate requests, reject unauthorized grants, conflicting requests and mismatched artifacts, inject a signed false output and reject it on replay, and preserve a hold after a post-reservation crash and restart. The mixed-history case tests retained extension, rollback, stale-head truncation, a separately initialized fork, independently pinned witness signature validation and synthetic invalid anchor evidence. It signs the current checkpoint with a fresh witness key; it does not exercise an independently persistent witness service. Fault injection is test-only. Test outputs and keys are disposable.
+The two-process cases execute and independently replay add and multiply, compare export with the API bundle, return the same bundle for duplicate requests, reject unauthorized grants, conflicting requests and mismatched artifacts, inject a signed false output and reject it on replay, and preserve a hold after a post-reservation crash and restart. The mixed-history case tests retained extension, rollback, stale-head truncation, valid signed catalog forks, persistent witness restart/retry/rollback/fork checks via `pilots.execution_history.witness`, and synthetic invalid anchor evidence. Separate local witness keys/processes on one host do not establish independent administration or global non-equivocation. Fault injection is test-only. Test outputs and keys are disposable.
 
 ## Boundaries
 

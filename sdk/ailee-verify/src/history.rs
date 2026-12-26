@@ -209,11 +209,24 @@ impl<'a> Authority<'a> {
         )?;
         let signed = message("request", request)?;
         verify_ed25519(self.issuer, &signed, bytes(grant, "signature", 64)?)?;
-        let artifact = if let Some(catalog) = self.catalog {
+        let (artifact, catalog_module) = if let Some([add, mul]) = self.catalog {
             let digest = bytes(request, "module_sha256", 32)?;
-            catalog.into_iter().find(|module| sha256_bytes(module) == digest)
-                .ok_or_else(|| VerifyError::new(INVALID, "module outside pinned catalog"))?
-        } else { self.artifact };
+            if sha256_bytes(add) == digest {
+                (
+                    add,
+                    Some((experimental_wasm::ADD_DIGEST, experimental_wasm::ADD_EXPORT)),
+                )
+            } else if sha256_bytes(mul) == digest {
+                (
+                    mul,
+                    Some((experimental_wasm::MUL_DIGEST, experimental_wasm::MUL_EXPORT)),
+                )
+            } else {
+                return Err(VerifyError::new(INVALID, "module outside pinned catalog"));
+            }
+        } else {
+            (self.artifact, None)
+        };
 
         let scoped = format!("{history_id}/{nonce}");
         let slot = slot_key_hex(&self.issuer_id, &self.executor_id, 1, &scoped)?;
@@ -282,14 +295,19 @@ impl<'a> Authority<'a> {
             &message("receipt", receipt)?,
             bytes(event, "signature", 64)?,
         )?;
+        let mut report = json!({
+            "sequence": seq, "nonce": nonce, "input_hex": hex::encode(input),
+            "reported_output_hex": hex::encode(output), "node_version": version
+        });
+        if let Some((module_sha256, operation)) = catalog_module {
+            report["module_sha256"] = json!(module_sha256);
+            report["operation"] = json!(operation);
+        }
         Ok(CheckedEvent {
             artifact,
             input,
             reported: output,
-            report: json!({
-                "sequence": seq, "nonce": nonce, "input_hex": hex::encode(input),
-                "reported_output_hex": hex::encode(output), "node_version": version
-            }),
+            report,
         })
     }
 }

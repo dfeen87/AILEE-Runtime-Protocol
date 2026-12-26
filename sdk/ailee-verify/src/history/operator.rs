@@ -1,6 +1,7 @@
 //! Operator trust comes exclusively from a local file and an out-of-band digest.
 //! Reconstruct the only permitted policy here, independently of the producer.
 
+use super::experimental_wasm::{ADD_DIGEST, ADD_EXPORT, MUL_DIGEST, MUL_EXPORT};
 use super::{bytes, fields, message, read_cbor, text, Cbor, ROOT};
 use crate::cbor::encode_cbor;
 use crate::crypto::{decode_hex_exact, sha256_bytes, verify_ed25519};
@@ -96,10 +97,7 @@ impl Trust {
             scope.retain(|(key, _)| !matches!(key, Cbor::Text(s) if s == "operation"));
             scope.push((Cbor::Text("catalog_version".into()), Cbor::Text("ailee-bounded-i32/catalog-v1".into())));
             let mut modules = Vec::new();
-            for (digest, export) in [
-                (ARTIFACT, "add"),
-                ("887740eb3ee4bdebda9e3c13e06046464ae634f6e66cb537acb5fd2131ed2cf0", "mul"),
-            ] {
+            for (digest, export) in [(ADD_DIGEST, ADD_EXPORT), (MUL_DIGEST, MUL_EXPORT)] {
                 modules.push(Cbor::Map(vec![
                     (Cbor::Text("sha256".into()), Cbor::Bytes(decode_hex_exact(digest, Some(32))?)),
                     (Cbor::Text("export".into()), Cbor::Text(export.into())),

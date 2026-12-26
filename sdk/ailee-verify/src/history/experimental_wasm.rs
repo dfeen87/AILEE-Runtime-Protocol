@@ -6,6 +6,8 @@ pub(super) const MUL: &str =
     "0061736d0100000001070160027f7f017f03020100070701036d756c00000a09010700200020016c0b";
 pub(super) const ADD_DIGEST: &str = "f61fd62f57c41269c3c23f360eeaf1090b1db9c38651106674d48bc65dba88ba";
 pub(super) const MUL_DIGEST: &str = "887740eb3ee4bdebda9e3c13e06046464ae634f6e66cb537acb5fd2131ed2cf0";
+pub(super) const ADD_EXPORT: &str = "add";
+pub(super) const MUL_EXPORT: &str = "mul";
 
 /// Raw reproduction only: the caller must first authenticate the artifact,
 /// its policy and inputs and independently pin the authority and history.

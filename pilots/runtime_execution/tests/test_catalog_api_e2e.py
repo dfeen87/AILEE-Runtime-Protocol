@@ -57,7 +57,12 @@ def test_catalog_two_processes(op, tmp_path, first):
         status, one = post(ports[first], signed)
         assert status == 200
         assert h.canonical(one)["events"][0]["receipt"]["output"] == bytes.fromhex("2a000000")
-        assert verify(op, tmp_path, one, "one.cbor")["replay_verified"] is True
+        report_one = verify(op, tmp_path, one, "one.cbor")
+        assert report_one["replay_verified"] is True
+        assert report_one["operation"] == "catalog"
+        assert report_one["artifact_sha256"] is None
+        assert report_one["assertions"][0]["module_sha256"] == catalog.ADD.digest.hex()
+        assert report_one["assertions"][0]["operation"] == "add"
         bad_artifact = h.canonical(one)
         bad_artifact["artifacts"][0] = b"not the pinned module"
         verify(op, tmp_path, h.encode_cbor(bad_artifact), "bad-artifact.cbor", error="ERR_HISTORY_INVALID")
@@ -76,7 +81,14 @@ def test_catalog_two_processes(op, tmp_path, first):
         events = h.canonical(two)["events"]
         assert [e["receipt"]["output"] for e in events] == [bytes.fromhex("2a000000"), bytes.fromhex("a9010000")]
         assert [e["receipt"]["module_sha256"] for e in events] == [catalog.ADD.digest, catalog.MUL.digest]
-        assert verify(op, tmp_path, two, "two.cbor")["replay_verified"] is True
+        report_two = verify(op, tmp_path, two, "two.cbor")
+        assert report_two["replay_verified"] is True
+        assert report_two["operation"] == "catalog" and report_two["artifact_sha256"] is None
+        assert [a["input_hex"] for a in report_two["assertions"]] == [DATA.hex(), DATA.hex()]
+        assert [a["reported_output_hex"] for a in report_two["assertions"]] == ["2a000000", "a9010000"]
+        assert [a["replayed_output_hex"] for a in report_two["assertions"]] == ["2a000000", "a9010000"]
+        assert [a["module_sha256"] for a in report_two["assertions"]] == [catalog.ADD.digest.hex(), catalog.MUL.digest.hex()]
+        assert [a["operation"] for a in report_two["assertions"]] == ["add", "mul"]
         assert post(ports[first], signed) == (200, one)
     with producer._transaction(op.state) as db:
         _, committed, pending = journal._load(db, op.scope.history_id, op.scope)

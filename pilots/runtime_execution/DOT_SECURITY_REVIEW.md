@@ -1,0 +1,32 @@
+# DOT independent review — Phase 6 remains incomplete
+
+Reviewed the local `feature/runtime-verifiable-execution` checkpoint `306f831` plus the untracked `tests/test_catalog_conflict_race_e2e.py` on 2026-12-25. Scope: opt-in loopback ARP execution, authenticated catalog policy and roles, sealed reservation/commit/retry, independent verifier replay and retained checkpoints, evidence and CI coverage. No claim of production security, historical physical execution, or live Bitcoin finality.
+
+## Independent evidence
+
+The first independent full run was interrupted after 125 passed, 2 timeout failures (Node worker and restarting API readiness). An isolated targeted retry during the same incident timed out before exercising both conflict races. The Mac's one-minute load average was 272.57. After reboot, previously temporary environments had been cleared. DOT created a new isolated Python 3.11 environment from `requirements.txt` and pytest, installed `ailee-verify` offline from the unchanged local source using locked Rust 1.93.1, and reran:
+
+```sh
+# Run from repository root with fresh disposable directories.
+python3.11 -m venv "$RUN_ROOT/api-venv"
+"$RUN_ROOT/api-venv/bin/python" -m pip install -r requirements.txt pytest
+cargo +1.93.1 install --offline --locked --path sdk/ailee-verify --root "$RUN_ROOT/verify"
+export AILEE_VERIFY_BIN="$RUN_ROOT/verify/bin/ailee-verify" PYTHONPATH=.:sdk/ailee-interop
+"$RUN_ROOT/api-venv/bin/python" -m pytest -o addopts='' -q -p no:cacheprovider --basetemp="$RUN_ROOT/targeted" pilots/runtime_execution/tests/test_catalog_conflict_race_e2e.py pilots/execution_history/tests/test_assertions.py::test_worker_rejects_hex_aliases_and_unpinned_code pilots/runtime_execution/tests/test_api_e2e.py::test_process_crash_and_restart_hold
+"$RUN_ROOT/api-venv/bin/python" -m pytest -o addopts='' -q -p no:cacheprovider --basetemp="$RUN_ROOT/full" pilots/execution_history/tests pilots/runtime_execution/tests
+```
+
+Results: 5 passed in 12.54s; 191 passed in 80.35s, exit 0. The temporary root was removed by the EXIT trap. No source, timeout, or security-limit changes between runs. Prior failures were real timeout observations, not proof of an integrity bypass. Earlier native/SDK/conformance results are recorded in STATUS.md; this independent rerun did not rerun those separate gates. Frozen spec/v1, conformance/v1 and scoped package version/lock files were unchanged against `65cc4a9`.
+
+## Findings and required closure
+
+1. **Persistent catalog witness (qualification blocker).** `pilots/execution_history/witness.py:31–39,67–94` reconstructs the legacy single-add policy, loads only the legacy operator trust and checks only legacy history. The catalog test `pilots/runtime_execution/tests/test_catalog_checkpoint_e2e.py:38–49` bypasses the retained witness journal by directly signing a verifier-generated checkpoint with a fresh key. Rust correctly validates that signature and rejects a wrong or stale signature, but the separate persistent witness cannot yet accept catalog trust or refuse a catalog fork after restart. Extend the existing witness tooling using independently pinned catalog trust and the exact catalog policy digest; preserve the legacy path, key separation, sealed journal transaction, deterministic same-head retry, fork/rollback rejection and no output before durable commit. Test actual catalog add/mul API histories in separate witness processes, across restart, including signed valid forks and rollback. Don't claim independent administration from separate keys alone.
+2. **CI coverage (qualification blocker).** `.github/workflows/execution-history.yml:4–9,27–35` only triggers on legacy execution-history/SDK paths and only runs `pilots/execution_history/tests`. The new runtime tests are absent from this workflow. Include runtime, relevant API/auth, requirements and workflow paths; install API requirements plus SDK development dependencies; run the entire pilot/API suite against a separately installed locked Rust CLI in a disposable root. Keep PR workflow read-only and non-publishing. Preserve the legacy demo and frozen checks. Local success does not substitute for hosted CI.
+3. **Verifier report clarity (review requirement).** `sdk/ailee-verify/src/history.rs:285–292,438–447` verifies the signed module digest and replays authenticated bytes but its per-event JSON assertions omit module identity; catalog top-level `artifact_sha256` is null and operation is simply `catalog`. A report reader cannot tell which workload each event was checked against without separately decoding the bundle. Include authenticated module SHA-256 and export/operation per catalog assertion; preserve legacy output shape, and test both same-input outputs and matching per-event module identities. This is a presentation/evidence usability gap, not a signature or replay bypass.
+4. **Documentation and release boundary.** `pilots/runtime_execution/README.md` still states no ARP path or authenticated verifier exists; clarify that this refers only to the standalone caller-supplied experimental scaffold, and document the separate default-off authenticated runtime route, usage, fixed catalog, trust inputs, qualification evidence and limits. The application byte cap/worker timeout are not general admission control: retain loopback-only qualification, protected host/state, and documented external transport/resource controls. No production activation, arbitrary Wasm or mainnet proof claim.
+
+## Reviewed security properties and scope
+
+The inspected code reconstructs policies independently on both sides, pins exact catalog artifacts, authenticates grants and receipts including module and input, enforces nonce conflict checks, reserves before dispatch, holds any ambiguous dispatch, commits under a durable SQLite transaction, and independently replays each authenticated body. Tests cover signed false output, modified artifacts, malformed requests, corrupt state, fork/rollback relative to retained pins and conflicting same-nonce grants. No authorization bypass was identified in this bounded pass; this is not an exhaustive external security audit. The protection remains conditional on independently retained pins, trusted local state/host and protected role keys.
+
+Keep Phase 6 explicitly incomplete until the findings are fixed and the targeted plus full regression/compatibility gates are repeated. No PR, push, release, deployment, tag or mainnet use. The untracked conflict race test should be included in the next reviewed local checkpoint.

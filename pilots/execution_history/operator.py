@@ -99,17 +99,20 @@ def provision(directory: Path, history_id: str) -> dict:
     }
 
 
-def load_trust(path: Path, expected_hash: str) -> tuple[Scope, bytes]:
-    raw = read_file(path, 1024)
-    require(sha256_bytes(raw).hex() == expected_hash, "TRUST_PIN_MISMATCH")
-    pins = canonical(raw)
+def verify_trust_pins(pins: dict, expected_version: str, policy_fn) -> tuple[Scope, bytes]:
     fields(pins, "version", "history_id", "root", "issuer", "executor", "policy_digest", "policy_signature")
-    require(pins["version"] == TRUST_VERSION, "UNTRUSTED_POLICY")
+    require(pins["version"] == expected_version, "UNTRUSTED_POLICY")
     scope = Scope(pins["root"], pins["issuer"], pins["executor"], identifier(pins["history_id"]))
-    body = policy(scope)
+    body = policy_fn(scope)
     require(pins["policy_digest"] == digest("policy", body), "UNTRUSTED_POLICY")
     verify(scope.root, "policy", body, pins["policy_signature"])
     return scope, pins["policy_signature"]
+
+
+def load_trust(path: Path, expected_hash: str) -> tuple[Scope, bytes]:
+    raw = read_file(path, 1024)
+    require(sha256_bytes(raw).hex() == expected_hash, "TRUST_PIN_MISMATCH")
+    return verify_trust_pins(canonical(raw), TRUST_VERSION, policy)
 
 
 def issue(scope: Scope, issuer_path: Path, nonce: str, data: bytes) -> bytes:

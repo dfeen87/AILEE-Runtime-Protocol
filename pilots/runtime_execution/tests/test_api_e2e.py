@@ -137,7 +137,11 @@ def test_two_processes_auth_commit_replay_conflict_and_export(op, tmp_path):
             assert post(port, conflict)[0] == 409
         status, two = post(ports[1], issue(op, "22" * 16))
         assert status == 200
-        assert verify(op, tmp_path, two, "two.cbor")["replay_verified"] is True
+        report_two = verify(op, tmp_path, two, "two.cbor")
+        assert report_two["replay_verified"] is True
+        assert report_two["operation"] == "add"
+        assert report_two["artifact_sha256"] == profile.sha256_bytes(profile.ARTIFACT).hex()
+        assert all("module_sha256" not in a and "operation" not in a for a in report_two["assertions"])
         assert post(ports[0], signed) == (200, one)
 
 
