@@ -81,3 +81,5 @@ wc -c sdk/ailee-verify/tests/fixtures/execution-history-matrix-v1/max-events.cbo
 - `ff81088d2936753ac2ce03ea32e59b96e0839eed` Test canonical inputs and concurrent witnesses
 - `d2338608a9e101bceff6d26eaf1a2364be972f31` Add reproducible offline execution history demo
 - `bb7a2ddd693529212731b6d56bf686561e830a3c` Add non-publishing execution history check
+
+Additional attempt with `--continue-on-collection-errors` ended with 105 errors: 12 collection errors for missing FastAPI and 93 test setup errors for missing psutil. No repository-wide pass was obtained.
