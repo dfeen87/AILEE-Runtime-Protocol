@@ -129,3 +129,34 @@ def test_isolated_worker_invalid_output_and_exit_fail_closed():
     for program in ("print('not json')","raise SystemExit(7)","print('{\"status\":\"coherent_public_source_evidence\"}')"):
         out=ob.run_isolated([sys.executable,"-c",program],timeout_s=2)
         assert out["status"]=="hold_unavailable" and out["evidence"] is None
+
+
+def test_live_public_capture_replays_but_cannot_claim_current_freshness(monkeypatch):
+    raw=(Path(__file__).parent/"fixtures/public-mainnet-981744.json").read_bytes()
+    assert cv.sha(raw)=="bef83f04ed377bf0794587e67b0a0a7e7d8fde6c9041438c879163fe0de18ce4"
+    report=ob.validate_worker_output(raw)
+    view=report["view"]
+    assert view["tip_height"]==981744 and view["start_height"]==981733
+    assert view["tip_hash"]=="000000000000000000005646f2e74b23084be24d64db4e60c0faa191edef8eff"
+    assert view["segment_work_hex"]=="00000000000000000000000000000000000000000005bddea8fe97b5ac139850"
+    assert view["sources"][0]["observation_sha256"]=="0a8aa8d2068589c4d8b27c47ad9b9352f6bd0f547683596cdc6f88c5e1c56de8"
+    assert view["sources"][1]["observation_sha256"]=="ce715b7ffa63d2c3920fd4db95b40f55f1ed04b5c41fc38cef668e36a4775160"
+    assert report["live_validating_nodes_qualified"] is False
+    monkeypatch.setattr(ob.time,"time",lambda: view["policy_now"]+61)
+    with pytest.raises(ob.Hold):
+        ob.validate_worker_output(raw,expected_nonce=view["request_nonce"],expected_floor=900000)
+    manipulated=json.loads(raw)
+    manipulated["settlement_verified"]=True
+    with pytest.raises(ob.Hold):
+        ob.validate_worker_output(cv.canonical(manipulated)+b"\n")
+
+
+def test_http_transport_has_no_mutating_or_unpinned_route(monkeypatch):
+    def never(*args,**kwargs):
+        pytest.fail("invalid route attempted network")
+    monkeypatch.setattr(ob.http.client,"HTTPSConnection",never)
+    for path in ("/wallet","/tx","/block/../wallet","/block/"+("ab"*32)+"/txs","https://example.com"):
+        with pytest.raises(ob.Hold):
+            ob.http_get(ob.SOURCES[0],path,128,time.monotonic()+1)
+    with pytest.raises(ob.Hold):
+        ob.http_get(ob.PublicSource("other","example.com"),"/blocks/tip/hash",128,time.monotonic()+1)
