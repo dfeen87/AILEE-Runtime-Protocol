@@ -4,7 +4,7 @@
 
 set -e
 
-EXPECTED_VERSION="48.0.0"
+EXPECTED_VERSION="49.0.0"
 
 echo "🔍 AILEE-Core Metadata Consistency Check"
 echo "========================================"

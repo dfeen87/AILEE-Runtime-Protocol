@@ -1,6 +1,24 @@
 # Release Process (Draft)
 
-## Release candidate: 48.0.0
+## Release candidate: 49.0.0
+
+The v49 candidate composes a versioned heartbeat/history/custody bridge
+with independent offline Bitcoin regtest inclusion and reorganization
+recovery, then combines two separately scoped verified histories under a
+single independent chain-tip pin. See the [49A/B contract](DUAL_CLOCK_BRIDGE_V49.md),
+[49C/D settlement qualification](BRIDGE_SETTLEMENT_V49.md), and
+[49E/F pair experiment](BRIDGE_PAIR_V49.md).
+
+Require the complete 49A–F bridge suite (140 cases with no skips, including
+the real isolated Bitcoin Core two-operator selective reorganization),
+v48 network regression on Linux/macOS, both native regressions, ordinary
+C++/Python/TypeScript CI, independent Rust and frozen conformance gates,
+and exact-head review before merge. Qualification remains single-host
+regtest, not live mainnet finality or independent administration. The live
+operator remains pinned to 1.2.0, offline verifier 1.3.0 and SDK 1.1.0.
+Tag, publishing and deployment remain author-controlled and separate.
+
+## Historical release candidate: 48.0.0
 
 The v48 candidate adds a default-off, bounded two-history network pilot,
 operator handoff and TLS pull, persisted synchronization and continuity custody,

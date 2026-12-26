@@ -1,0 +1,3 @@
+# Exact binary synthetic public bridge fixtures: never normalize or text-diff CBOR bytes.
+pilots/bridge/tests/regtest_v1/bridge/pins/*.cbor binary
+pilots/bridge/tests/regtest_v1/bridge/store/*.cbor binary

@@ -14,7 +14,38 @@
 
 ---
 
-Current Version number: 48.0.0
+Current Version number: 49.0.0
+
+## v49.0.0 — Bitcoin-Anchored Dual-Clock Execution Continuity
+
+ARP 49 connects verifiable execution-history commitments to the native
+off-chain heartbeat and isolated Bitcoin Core regtest settlement evidence.
+A bounded bridge prospectively binds the logical epoch closure to the
+authenticated execution prefix, pinned witness and accepted custody chain.
+Each operator's immutable commitment can be independently verified offline;
+a separate, bounded settlement journal verifies inclusion beneath a
+verifier-selected regtest tip and revokes qualification on reorganization.
+
+The integrated two-operator pilot uses the existing mutually authenticated
+transport, distinct operator/witness keys and custody scopes. It anchors
+both bridge commitments on isolated regtest and conditionally compares
+their anchor inclusion order under the same independently selected tip.
+When the second anchor is orphaned, the first retains its own verified
+inclusion, cross-operator qualification is revoked, and the same second
+commitment can be re-mined and requalified. Local execution and custody
+evidence do not change. The native heartbeat can advance during node outage.
+
+**Qualification boundary:** bounded, single-host disposable regtest evidence,
+not live Bitcoin mainnet settlement, independently administered hosts,
+historical physical execution, cross-operator execution chronology, global
+non-equivocation or production availability. Phase 48E.2 remains outstanding.
+The live operator verifier remains 1.2.0; the standalone offline verifier is
+1.3.0 and the SDK is 1.1.0. The reader grants no execution or signing authority.
+
+[Bridge contract](docs/DUAL_CLOCK_BRIDGE_V49.md) ·
+[Bitcoin settlement and reorg recovery](docs/BRIDGE_SETTLEMENT_V49.md) ·
+[Two-operator pair qualification](docs/BRIDGE_PAIR_V49.md) ·
+[v49 release notes](CHANGELOG.md#v4900--bitcoin-anchored-dual-clock-execution-continuity)
 
 ## v48.0.0 — Verifiable History Network Pilot
 
