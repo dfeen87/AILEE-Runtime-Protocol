@@ -62,3 +62,19 @@ ailee-verify --help
 
 See [crate README](../sdk/ailee-verify/README.md) for all fifteen commands,
 copy-ready public fixture examples, expected results, and trust boundaries.
+
+## Hosted macOS network drain remediation
+
+The first hosted candidate passed the fresh Core native anchor gate and all
+six non-network workflows. macOS network qualification exposed a TLS listener
+drain timeout (`ERR_OP_BUSY`), although the Ubuntu network gate passed.
+Two deterministic regressions showed that the original shutdown thread
+closed a socket and cleared its SSL state while a worker still owned I/O,
+both during handshake and during a partial request body.
+
+Shutdown now fences admission, interrupts the underlying TCP sockets
+without changing their SSL state, and lets the I/O owner close its descriptor
+under the lifecycle lock. Listener ownership, durable revocation, one-shot
+permit expiry and existing drain/transaction deadlines remain unchanged.
+The original failing test and both deterministic regressions passed locally.
+Full network and hosted qualification remain required on the corrected head.

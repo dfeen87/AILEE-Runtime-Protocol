@@ -1371,6 +1371,92 @@ def test_gate1_dot_paused_handler_race_fences_and_retains_lease(tmp_path, base_s
         _stop_server(l2, t2)
 
 
+@pytest.mark.parametrize("phase", ["handshake", "partial_body"])
+def test_drain_interrupts_io_without_cross_thread_socket_close(tmp_path, base_source, monkeypatch, phase):
+    """Descriptor and TLS state remain worker-owned until it leaves I/O."""
+    pki = _make_custodian_pki(tmp_path)
+    clab = CustodyLab(tmp_path / "io_owner", base_source)
+    entered = threading.Event()
+    resume = threading.Event()
+    interrupted = threading.Event()
+    observed = {}
+    original_handshake = ssl.SSLSocket.do_handshake
+    original_read_exact = transport._DeadlineSocketReader.read_exact
+    original_shutdown = socket.socket.shutdown
+
+    def pause(conn):
+        observed["conn"] = conn
+        observed["fd"] = conn.fileno()
+        observed["sslobj"] = conn._sslobj
+        entered.set()
+        assert resume.wait(timeout=5.0)
+
+    def paused_handshake(conn, *args, **kwargs):
+        if phase == "handshake" and conn.server_side:
+            pause(conn)
+        return original_handshake(conn, *args, **kwargs)
+
+    def paused_body(reader, *args, **kwargs):
+        if phase == "partial_body" and reader._sock.server_side:
+            pause(reader._sock)
+        return original_read_exact(reader, *args, **kwargs)
+
+    def note_shutdown(conn, how):
+        try:
+            return original_shutdown(conn, how)
+        finally:
+            if conn is observed.get("conn"):
+                interrupted.set()
+
+    monkeypatch.setattr(ssl.SSLSocket, "do_handshake", paused_handshake)
+    monkeypatch.setattr(transport._DeadlineSocketReader, "read_exact", paused_body)
+    monkeypatch.setattr(socket.socket, "shutdown", note_shutdown)
+    srv, serve, ep = _start_server_cfg(clab.c_dir, pki, clab.run_id, request_timeout_s=10.0)
+    port = int(ep.rsplit(":", 1)[1])
+    client = socket.create_connection(("127.0.0.1", port), timeout=5.0)
+    stopper = None
+    result = {}
+    try:
+        if phase == "partial_body":
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+            ctx.load_verify_locations(cafile=str(pki["server_ca"]))
+            cli = pki["clients"]["witness_a"]
+            ctx.load_cert_chain(certfile=str(cli["cert"]), keyfile=str(cli["key"]))
+            client = ctx.wrap_socket(client, server_hostname="127.0.0.1")
+            client.sendall((
+                f"POST {ct.RPC_PREFIX}issue_permit HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{port}\r\n"
+                "Content-Type: application/json\r\nContent-Length: 10\r\n\r\n{"
+            ).encode("ascii"))
+        assert entered.wait(timeout=5.0)
+        assert srv.active_worker_count == 1
+        stopper = threading.Thread(target=lambda: result.setdefault("err", _capture_err(srv.shutdown)), daemon=True)
+        stopper.start()
+        assert interrupted.wait(timeout=2.0)
+        assert srv.state == "DRAINING" and srv.lease_owned
+        # Even while the worker is paused, cancellation may only interrupt
+        # TCP. It must not close/recycle the descriptor or clear SSL state.
+        assert observed["conn"].fileno() == observed["fd"] >= 0
+        assert observed["conn"]._sslobj is observed["sslobj"] is not None
+        resume.set()
+        stopper.join(timeout=2.0)
+        assert not stopper.is_alive() and result == {"err": None}
+        srv.server_close()
+        serve.join(timeout=2.0)
+        assert not serve.is_alive()
+        assert srv.state == "CLOSED" and srv.active_worker_count == 0 and not srv.lease_owned
+        assert observed["conn"].fileno() == -1
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+    finally:
+        resume.set()
+        client.close()
+        if stopper is not None:
+            stopper.join(timeout=6.0)
+        if srv.state != "CLOSED":
+            _stop_server(srv, serve)
+
+
 def test_gate1_close_during_native_replay_tls_read_post_commit_and_bind_fail(tmp_path, base_source, monkeypatch):
     pki = _make_custodian_pki(tmp_path)
 
