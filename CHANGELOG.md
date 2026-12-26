@@ -6,6 +6,36 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 
 ## [Unreleased]
 
+## v48.0.0 — Verifiable History Network Pilot
+
+### Added
+
+- A bounded two-producer topology and independently installable, default-off
+  producer, witness, outbox and relying-party components with strictly pinned
+  identities, executable artifacts and immutable offline handoff.
+- Two-peer pull synchronization, durable attempt reservations, generation
+  fencing, sealed recipient-owned retained checkpoints and restart reconciliation.
+- Separately versioned continuity custodian records and receipts, authenticated
+  challenge reads and contiguous ancestry proofs, durable retained client pins
+  and exact idempotent recovery of ambiguous writes.
+- A private TLS 1.3 mTLS custodian RPC/2 with role/run/peer-bound and
+  one-use, expiring, exact-request admission permits; no unpermitted RPC/1 write
+  path, remote execution capability or automatic fallback.
+- Reproducible integrated single-host smoke test exercising actual operator
+  execution, guarded witness signing, export/staging, TLS pull, native replay,
+  duplicate import, extension, peer partition and restart.
+- Read-only Linux/macOS network qualification workflow covering the complete
+  v48 network suite, alongside the existing v47 and frozen conformance gates.
+
+### Qualification boundary
+
+Local synthetic loopback qualification only. Phase 48E.2 remains blocked on
+genuinely independent hosts, administrators, credential and restore domains,
+countersigned evidence and hardware power-loss tests. No claim of physical
+execution, exact time, global non-equivocation or Bitcoin finality. Software
+version 48.0.0 is distinct from the unchanged SDK 1.1.0, verifier 1.2.0 and
+frozen v1 contract. Hosted CI and independent review precede release.
+
 ## v47.0.0 — Cross-Operator Verifiable History Interoperability
 
 ### Added
