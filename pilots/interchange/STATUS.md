@@ -1,0 +1,92 @@
+# AILEE Runtime Protocol v47 — Phase 47A & 47B Local Checkpoint
+
+Worktree: `/Users/donfeeney/.gemini/antigravity/scratch/ailee-v47-interop`
+Branch: `feature/v47-interoperability`
+Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`, containing ARP `v46.0.0` merge commit `a359fde`)
+
+**Status: Phase 47A and Phase 47B implemented and locally qualified for Don and DOT review. Phase 47C–47E have not been started. No push, PR, merge, version bump, release, package publication, deployment, or mainnet use has occurred.**
+
+---
+
+## Implemented Functionality
+
+### Phase 47A — Interchange Contract (`docs/INTEROPERABILITY_V47.md`, `pilots/interchange/contract.py`, `pilots/interchange/vectors.py`)
+
+- Additive, explicitly versioned single-file portable envelope: `ailee-history-interchange/1`, encoded strictly in RFC 8949 §4.2 deterministic CBOR (no tag 18, no indefinite lengths, no duplicate keys, sorted map keys, no trailing bytes, exact closed field sets).
+- Exact 7-key outer envelope (`version`, `manifest`, `manifest_digest`, `bundle`, `checkpoint`, `witness`, `bitcoin_anchor`) and exact 24-key canonical manifest binding `history_profile`, `trust_version`, `history_id`, `epoch`, `network`, role COSE key IDs (`operator_key_id`, `issuer_key_id`, `executor_key_id`, explicitly distinct from org/human identity), `policy_digest`, self-claimed `declared_trust_sha256` (never a trust root), `bundle_sha256`/`bundle_bytes`, `event_count`, `head`, `complete_history = true`, `checkpoint_digest`/`checkpoint_sha256`/`checkpoint_bytes`, fixed `artifact_refs` (`add`, `mul`), and optional paired `witness` and `bitcoin_anchor` hashes/lengths.
+- Domain separation: `ailee-interchange-1/manifest\0`, `ailee-interchange-1/local-policy\0`, `ailee-interchange-1/verdict\0`, and recipient store domains `store-meta\0`, `peer-pin\0`, `peer-state\0`. Inner v46 `ailee-history-1/<kind>\0` bytes are preserved untouched.
+- Strict resource bounds (`36,864 B` max without anchor, `307,200 B` max with anchor, `32,768 B` bundle, `1,024 B` trust, `512 B` checkpoint/witness, `262,144 B` anchor JSON, `1..=16` events, `256` enrolled peers, `16 MiB` peer store, `15 s` verifier timeout, `1` CAS retry) and strict duplicate-key-rejecting Bitcoin anchor JSON validation.
+- 31 deterministic positive and adversarial test vectors checked into `pilots/interchange/fixtures/interchange-v1/` (`manifest_sha256: d501e90e05f913e91b8cf6fb8d3d523d1ac51b5cbbdc24130d609c1ee7e38da6`), using dedicated synthetic test-only keys strictly disjoint from v46 qualification identities.
+
+### Phase 47B — Offline Export and Independently Verified Import (`pilots/interchange/store.py`, `exporter.py`, `importer.py`, `cli.py`, `__main__.py`)
+
+- **Deterministic bounded export** (`export`): accepts `--state` (via v46 `producer._transaction` + `_load`/`journal._load`, omitting pending reservations even during `unresolved_hold`) or `--bundle`, verifies trust and history before writing, validates optional witness and Bitcoin anchor bytes, never includes secrets/keys/credentials/local paths/timestamps, and publishes atomically (`O_CREAT | O_EXCL | O_NOFOLLOW` sibling temp + `fsync` + `os.link`).
+- **Recipient-owned peer store** (`init-recipient`, `register-local`, `pin-peer`, `inspect`): dedicated `0700` directory with `0600` Ed25519 `store.key` and `peer_store.db` (`journal_mode=DELETE`, `synchronous=EXTRA`, `fullfsync=ON`, `trusted_schema=OFF`, `quick_check(1)`). Every row in `store_meta`, `peer_pins`, and `peer_states` is sealed by `store.key`, and `store_meta` commits to the exact sorted `enrolled_pins` set to detect row deletion/insertion/swapping. Keyed by `trust_sha256:history_id:policy_digest`, with strict role separation, fixture-key rejection, local-key-overlap rejection, and no implicit pin replacement.
+- **Independently verified offline import** (`import`): validates envelope/manifest/attachments prior to verification, loads pinned `trust.cbor` solely from the recipient's sealed `peer_pins`, invokes the separately installed `ailee-verify 1.1.0` (`verify-operator-history`, `env={"PATH": ""}`, fresh `0700` temp dir, explicit absolute non-symlink binary path), cross-checks every report field against manifest and local policy, enforces local `require_witness` / `require_bitcoin` policy before accepting duplicates, advances peer checkpoints via atomic SQLite compare-and-swap (max 1 retry), rejects rollback/forks/conflicting same-head packages, and returns the exact recorded verdict on identical duplicate delivery.
+- **Explicit multi-axis verdict**: no generic `verified` key anywhere; reports separate fields for `authentication`, `authorization_scope` (`remote_peer_history_only`, `local_execution_authorized: false`, `trust_policy_modified: false`), `replay`, `retained_relation`, `witness_verification` (`pinned_signature_matched`, `unpinned_evidence_not_trusted`, `missing`), `bitcoin_inclusion` (`conditional_on_pinned_tip`, `unpinned_tip_not_verified`, `missing`), `event_inclusion`, and `relying_party_policy`, while keeping `execution_verified: false`, `historical_execution_verified: false`, `operational_authority: false`, `independence_proven: false`, `history_complete: false`, `global_non_equivocation: false`, `omitted_suffix: "unknown"`, `unresolved_reservations: "unknown"`, and `time_evidence: "missing"`.
+- Zero edits to `sdk/ailee-verify`, `sdk/ailee-interop`, `pilots/execution_history`, `pilots/runtime_execution`, `api`, `spec/v1`, `conformance/v1`, `vcp`, or any version/lock file.
+
+---
+
+## Threat Boundaries and Honest Non-Claims
+
+- A **fresh** recipient with no prior retained checkpoint cannot detect an older valid prefix, withheld suffix, or unseen fork.
+- Forks created *after* the last retained checkpoint (or presented to disjoint recipients without shared witness state) can escape detection.
+- If an attacker replaces *both* the recipient's out-of-band trust pin and the delivered package, signatures validate under the attacker's trust.
+- Restoring an older consistent snapshot of *both* `peer_store.db` and `store.key` (whole-host rollback) is outside local defense.
+- Separate directories, keys, and local loopback processes on one machine are a qualification stepping stone, **not** evidence of independently administered organizations or separate physical hosts.
+- Independent replay covers only the two fixed 41-byte `i32` Wasm modules (`add`, `mul`), not arbitrary Wasm or native WasmEdge execution.
+- No claims of physical/historical execution proof, ZK proofs, exact wall-clock time, global non-equivocation, live Bitcoin finality, TLS/peer transport security, discovery, gossip, consensus, or peer-authorized execution.
+
+---
+
+## Test Evidence (macOS arm64, Python 3.13.13 & isolated Python 3.11.14, Node v24.3.0, Rust 1.93.1, CMake 4.2.3)
+
+### 1. Offline Qualification Run (`python3` 3.13.13 + disposable offline-installed `ailee-verify 1.1.0`)
+
+- `cargo +1.93.1 install --offline --locked --path sdk/ailee-verify --root "$RUN_ROOT/verify"`: exit 0 (`ailee-verify v1.1.0`).
+- `AILEE_VERIFY_BIN="$RUN_ROOT/verify/bin/ailee-verify" PYTHONPATH="$PWD:$PWD/sdk/ailee-interop" python3 -B -m pytest -o addopts='' -q -rs pilots/interchange/tests`: **34 passed, 1 skipped** (live ARP API test skipped due to missing `fastapi`/`uvicorn` in system Python 3.13; run in isolated venv below).
+- `PYTHONPATH="$PWD:$PWD/sdk/ailee-interop" python3 -B -m pilots.interchange.vectors`: exit 0 (`31` vectors, `manifest_sha256: d501e90e05f913e91b8cf6fb8d3d523d1ac51b5cbbdc24130d609c1ee7e38da6`).
+- `PYTHONPATH="$PWD:$PWD/sdk/ailee-interop" python3 -B -O -m pilots.interchange init-recipient --directory "$RUN_ROOT/opt-rec"`: exit 0.
+- `pilots/execution_history/tests`: **121 passed** (`18.76s`).
+- Non-API `pilots/runtime_execution/tests` (`test_auth_profile.py`, `test_catalog_journal.py`, `test_catalog_operator.py`, `test_profile.py`, `test_worker_input_privacy.py`): **24 passed** (`1.13s`).
+- `sdk/ailee-interop/tests`: **16 passed** (`1.64s`).
+- `cargo +1.93.1 test --offline --locked --manifest-path sdk/ailee-verify/Cargo.toml`: **46 passed** (7 lib, 0 bin, 27 adversarial, 10 `execution_history`, 2 `history_matrix`, 0 doc).
+- `cargo +1.93.1 test --offline --locked --release --manifest-path sdk/ailee-verify/Cargo.toml`: **46 passed** (same breakdown).
+- `env -i PATH='' "$AILEE_VERIFY_BIN" conformance --conformance-dir conformance/v1`: **43 passed, 0 failed**.
+- `python3 -B -c 'from ailee_interop.cli import main; import sys; sys.exit(main())' conformance --conformance-dir conformance/v1`: **43 passed, 0 failed**.
+- `sh pilots/execution_history/demo.sh`: **4 PASS lines**, exit 0.
+- `bash scripts/check-metadata.sh`: exit 0 (`All version numbers match: 46.0.0`).
+- `git diff --exit-code d7f0330 -- spec/v1 conformance/v1 vcp ':(glob)**/*v45*' sdk/ailee-verify sdk/ailee-interop pilots/execution_history pilots/runtime_execution api CMakeLists.txt pyproject.toml package.json package-lock.json`: exit 0 (empty).
+- Offline CMake + CTest (`CARGO_NET_OFFLINE=true cmake -S . -B "$RUN_ROOT/cmake" -DBUILD_TESTS=ON`): **19/19 passed** (`3.19s`; compatibility FFI, libp2p stub, real ZK unavailable).
+
+### 2. Full Isolated Python 3.11.14 Qualification Run (temp venv with `pyproject.toml` + `sdk/ailee-interop` deps + `pyyaml`, temporary `build/` aliases removed on EXIT)
+
+- `pilots/interchange/tests` (including live loopback A↔B ARP API exchange & no-authority-escalation test): **35 passed, 0 skipped** (`26.37s`).
+- `pilots/execution_history/tests pilots/runtime_execution/tests`: **192 passed, 0 skipped** (`68.79s`).
+- CMake + CTest: **19/19 passed** (`2.84s`).
+- Full repository `pytest -o addopts='' -q -ra -p no:cacheprovider`: **171 passed, 13 subtests passed, 2 warnings, 0 skipped** (`26.80s`; warnings: Starlette `httpx` deprecation and Pydantic class-based `config` deprecation).
+- `sdk/ailee-interop/tests`: **16 passed** (`1.61s`).
+- Offline wheel build/install (`pip wheel --no-index --no-deps --no-build-isolation` + `--ignore-installed`, run out-of-checkout with `PYTHONPATH` unset): `ailee-interop conformance --conformance-dir conformance/v1`: **43 passed, 0 failed**.
+
+---
+
+## Earlier Test Failures Fixed Before Passing Runs
+
+1. `test_interchange_offline.py` initially snapshotted `a_local_before` before A executed its own workloads (fixed to snapshot immediately prior to importing B's history).
+2. `test_adversarial_authority_profile_epoch_witness_anchor_and_conflicts` initially passed `--witness-key` when building the adversarial wrong-witness package (the exporter rightly refused it; updated to verify both exporter refusal and relay-injected wrong-witness rejection at import).
+3. `test_interrupted_persistence_before_and_after_commit` initially asserted `InterchangeError` on a monkeypatched `OSError` before commit (propagates `OSError` after rolling back cleanly).
+4. `test_adversarial_authority_profile_epoch_witness_anchor_and_conflicts` initially expected `ERR_BTC_POW` where `ailee-verify` emits `ERR_BTC_TRUST: header target exceeds mainnet pow limit`.
+5. Running `pytest tests/test_metadata_check.py` under system Python 3.13 without `psutil`/`fastapi` failed in `tests/conftest.py` autouse lifespan setup (13 errors); passed inside the isolated Python 3.11 venv as part of `171/171`.
+
+---
+
+## Remaining Gaps and Exact Next Phase
+
+- **Not yet implemented (intentionally deferred)**:
+  - Phase 47C: default-off bounded peer transport (explicit local/HTTPS transport separating TLS auth from evidence auth, timeouts, rate/retry limits, no caller-supplied paths), polished operator CLI packaging, and key-rotation/revocation transition protocol.
+  - Phase 47D: separate-host / independent-environment qualification, external third-party operator execution (only after Don authorizes outreach), and controlled transfer/replay latency measurements.
+  - Phase 47E: operator onboarding guide, verified demonstration transcript, versioned release metadata (`47.0.0` only when all gates pass), and independently reviewed PR.
+- **Packaging note**: the `ailee-interop` wheel install check ran inside the venv whose dependencies had been installed from PyPI; a fully air-gapped dependency wheelhouse installation remains unverified.
+- **CI note**: `.github/workflows/execution-history.yml` was not modified in this checkpoint and does not yet execute `pilots/interchange/tests`.
+- **Exact next phase**: After Don and DOT review and validate Phases 47A and 47B locally, proceed to **Phase 47C — Peer transport and independent operator tooling**.
