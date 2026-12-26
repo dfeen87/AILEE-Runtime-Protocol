@@ -1,0 +1,11 @@
+{
+  "custodian_id": "cust-fixture",
+  "custodian_key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+  "enrollment_digest": "2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530",
+  "expected_head_digest": "cad92cf534a28ec0d202391651eb4dc7a25b23e7c5b5fe19d12be045defe1aa8",
+  "expected_head_seq": 3,
+  "peer_id": "a",
+  "retained_digest": "c96c8094f776b9d3fca4b03df64dd03fe7698f2f2324f997e45fd486da40dd2c",
+  "retained_seq": 1,
+  "run_id": "acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be"
+}

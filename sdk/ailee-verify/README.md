@@ -1,4 +1,4 @@
-# `ailee-verify` (`v1.2.0`)
+# `ailee-verify` (`v1.3.0`)
 
 Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
@@ -11,20 +11,126 @@ Standalone independent Rust verifier and conformance runner for AILEE Runtime Pr
 - Opening verdicts distinguish disclosed commitments, signed issuer consent, and a bound private record with a signed inclusion sidecar. Private record verification uses independently supplied issuer and executor node IDs and TLS SPKI pins as well as their raw keys. A single opening cannot establish private five-axis qualification, which requires the retained history and its witness evidence. The frozen G02 vector verifies disclosure and signed consent.
 - Offline Bitcoin evidence (`verify-bitcoin-anchor`: header PoW/linkage, available MTP history, segment chainwork, SegWit-stripped `txid`, Merkle inclusion, canonical OP_RETURN and recomputed ARP Taproot commitment keys),
 - Paper 1 Dual-Clock & `ObservationJournal` (`AILEE_OBS_V1`) + `CheckpointStateMachine` invariants (`verify-dual-clock`),
-- Deterministic Federated Learning aggregation replay with clipping and explicitly limited proof claims (`verify-federated-round`).
+- Deterministic Federated Learning aggregation replay with clipping and explicitly limited proof claims (`verify-federated-round`),
+- Native bounded portable execution history interchange (`verify-history-interchange`) and offline v48 signed custody receipt chains (`verify-custody-chain`) against independently retained pins.
+
+## Installation and quick start
+
+Use the standalone executable on a verifier-controlled machine; it does not
+need the AILEE runtime, a Python installation, Node.js, a network connection
+during verification, or an account. Installation needs Cargo and access to
+the dependency sources. The release is qualified with Rust 1.93.1.
+
+```sh
+cargo install ailee-verify --version 1.3.0 --locked
+ailee-verify --version
+ailee-verify --help
+```
+
+To build from the repository instead, from its root:
+
+```sh
+cargo +1.93.1 install --locked --path sdk/ailee-verify
+```
+
+The verifier has its own release numbering; 1.3.0 is additive and does not
+change Runtime Protocol 48.0.0, the frozen Wire Spec v1, or its v48 operator
+artifact pin to 1.2.0. Deploying a new operational verifier requires a
+separately authorized and qualified configuration change.
 
 ## CLI Usage
 
-```bash
-ailee-verify conformance --conformance-dir ./conformance/v1
-ailee-verify verify-wire --frame-hex-file ./frame.hex --allowlist ./allowlist.json
+Each command accepts `--help` for its flags. Inputs below are local artifacts,
+not URLs. Obtain public keys, trust digests, retained checkpoints and Bitcoin
+tips through an independent channel; never use a pin solely because it
+appears in the evidence being verified.
+
+| Command | Input / purpose | What a successful verdict establishes |
+| --- | --- | --- |
+| `conformance` | Frozen fixture directory | Expected accept/reject results and fixture integrity |
+| `verify-wire` | Framed binary/hex CBOR, independent allowlist, transport pins | Wire message authentication and policy checks |
+| `verify-public-bundle` | Public evidence directory | Public evidence consistency, not the private workload |
+| `verify-opening` | Graph, context and disclosed opening | Commitment matching and separately qualified consent/binding evidence |
+| `analyze-manifests` | Signed dependency manifests | Overlap warnings, not independence |
+| `verify-bitcoin-anchor` | Offline Bitcoin JSON proof | Internal evidence consistency; conditional inclusion with independent tip |
+| `verify-dual-clock` | Dual-clock JSON bundle | Observation journal and checkpoint consistency; conditional Bitcoin inclusion |
+| `verify-federated-round` | Federated round JSON | Deterministic aggregation, model-hash and accounting consistency |
+| `verify-execution-assertions` | Synthetic signed history CBOR | Signed assertions, not execution replay |
+| `verify-execution-replay` | Synthetic history CBOR | Independently replayed bounded Wasm output |
+| `verify-operator-history` | Local operator history CBOR + trust pins | Authentication, replay and optional retained/witness/anchor checks |
+| `verify-history-interchange` | Portable history package + trust pins | Independently replayed bounded history and optional evidence checks |
+| `verify-custody-chain` | Retained receipt + contiguous signed custody receipts | Signatures, scope, anchored ancestry and continuity; not freshness or execution |
+
+### Wire, public evidence, and disclosure
+
+From a repository checkout, run the frozen fixture suite (43 fixtures).
+The optional output file contains the per-fixture verdicts:
+
+```sh
+ailee-verify conformance --conformance-dir ./conformance/v1 \
+  --output ./conformance-report.json
+```
+
+For a captured wire frame, use either `--frame-bin` or `--frame-hex-file`:
+
+```sh
+ailee-verify verify-wire --frame-hex-file ./frame.hex \
+  --allowlist ./allowlist.json --min-epoch 1
+# Bind to out-of-band transport/receiver context when available:
+ailee-verify verify-wire --frame-bin ./frame.bin --allowlist ./allowlist.json \
+  --protocol-version "$PROTOCOL_VERSION" --peer-node-id "$SENDER_ID" \
+  --peer-spki-sha256 "$TLS_SPKI_SHA256" --expected-receiver-id "$RECEIVER_ID" \
+  --min-epoch "$MIN_EPOCH" --now "$UNIX_TIME"
+```
+
+**Automation:** inspect the JSON verdict. `verify-wire` can return
+`"verified": false` with process exit code 0 for a structured rejection.
+A successful exit by itself is not authorization; require its explicit
+`verified` field to be true. Other commands use domain-specific verdicts,
+such as `replay_verified` and `custody_chain_verified`. Errors ordinarily
+use a nonzero exit code and an error diagnostic on stderr.
+
+```sh
 ailee-verify verify-public-bundle --bundle-dir ./public_evidence_bundle
-ailee-verify verify-opening --public-graph ./public_graph.json --public-context ./public_context.json --opening ./opening.json
-ailee-verify analyze-manifests ./operators/*/dependency_manifest.json
+# Optional local canary list: one expected undisclosed string per line.
+ailee-verify verify-public-bundle --bundle-dir ./public_evidence_bundle \
+  --canaries-file ./canaries.txt
+
+ailee-verify verify-opening --public-graph ./public_graph.json \
+  --public-context ./public_context.json --opening ./opening.json
+# Optional independently controlled key/transport context, not private keys
+# supplied by a publisher:
+ailee-verify verify-opening --public-graph ./public_graph.json \
+  --public-context ./public_context.json --opening ./opening.json \
+  --private-keys-context ./local-verifier-context.json
+
+ailee-verify analyze-manifests ./operators/*/dependency_manifest.json --epoch 1
+```
+
+Opening verdicts separately report commitments, signed consent, and private
+record binding/inclusion. Dependency-manifest reports remain warning-only,
+and public verification does not reveal or establish the private workload.
+
+### Bitcoin, dual-clock and federated proofs
+
+```sh
+# Internal consistency only without the independently obtained mainnet tip:
 ailee-verify verify-bitcoin-anchor --bundle ./btc_anchor.json
 ailee-verify verify-dual-clock --bundle ./dual_clock.json
+
+# Conditional inclusion under the verifier's own pin and minimum policy:
+ailee-verify verify-bitcoin-anchor --bundle ./btc_anchor.json \
+  --trusted-mainnet-tip "$TRUSTED_MAINNET_TIP" --minimum-confirmations 6
+ailee-verify verify-dual-clock --bundle ./dual_clock.json \
+  --trusted-mainnet-tip "$TRUSTED_MAINNET_TIP" --minimum-confirmations 6
+
 ailee-verify verify-federated-round --bundle ./fl_round.json
 ```
+
+Confirmation policy above is illustrative, not a guarantee of Bitcoin
+finality. The verifier does not contact a node or independently choose a
+valid Bitcoin chain. Federated verification is deterministic evidence replay
+rather than proof of actual private training.
 
 ### Bitcoin evidence trust boundary
 
@@ -43,6 +149,28 @@ The supported round strategies are sample-weighted FedAvg, single-winner Krum, c
 ### Execution history verification and independent replay
 
 For locally selected keys, see the [offline operator guide](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/v46.0.0/pilots/execution_history/OPERATOR.md), the [v46 bounded runtime catalog guide](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/v46.0.0/pilots/runtime_execution/README.md), and `verify-operator-history --help`. This mode requires an external trust file and independently obtained pin. Catalog verification authenticates the exact add/multiply module, input and receipt for every event, independently replays each result, and reports per-event module identity. It validates retained checkpoints and persistent witness evidence; production host activity, exact time and global non-equivocation are not established.
+
+For operator evidence, keep trust and prior checkpoint outside the supplied
+bundle. Start with the basic replay, then require additional evidence only
+when its verifier-controlled pins are available:
+
+```sh
+ailee-verify verify-operator-history --bundle operator-history.cbor \
+  --history-id "$HISTORY_ID" --trust local-trust.cbor --trust-sha256 "$TRUST_SHA256"
+
+ailee-verify verify-operator-history --bundle operator-history.cbor \
+  --history-id "$HISTORY_ID" --trust local-trust.cbor --trust-sha256 "$TRUST_SHA256" \
+  --previous retained-checkpoint.cbor --previous-digest "$RETAINED_CHECKPOINT_DIGEST" \
+  --event-index 1 --event-digest "$EVENT_DIGEST" \
+  --witness witness.cbor --witness-key "$WITNESS_PUBLIC_KEY" \
+  --bitcoin-bundle anchor.json --trusted-mainnet-tip "$TRUSTED_MAINNET_TIP" \
+  --minimum-confirmations 6 --checkpoint-out new-verified-checkpoint.cbor
+```
+
+`--checkpoint-out` creates a new file only after successful verification; it
+does not overwrite an existing retained checkpoint. Remove pairs of optional
+flags together if their evidence is unavailable. Check the reported replay,
+retained, inclusion, witness and Bitcoin verdicts separately.
 
 The two commands below use a separate public-fixture qualification format.
 From the crate directory after building this checkout, run
@@ -91,6 +219,97 @@ execution authority. Its verdict does not establish separately administered
 operators, arbitrary Wasm execution, historical host/time, global
 non-equivocation, completeness or live Bitcoin finality.
 
+For a self-contained public fixture demo from the repository root:
+
+```sh
+V=sdk/ailee-verify/tests/fixtures/interchange-v1
+ailee-verify verify-history-interchange --package "$V/catalog-two-witnessed.cbor" \
+  --history-id a1b2c3d4e5f60718293a4b5c6d7e8f90 \
+  --trust "$V/catalog-trust.cbor" \
+  --trust-sha256 52a5a3744d69f4837263884622e62e52e0400db5fea9ecea7d54d44385909f94 \
+  --witness-key 64b3007f462bd72363961d75151428ddcab9ad04eced009cebd2396f2d59d198
+```
+
+This should report `replay_verified: true`, two events, and
+`witness_evidence: "pinned_signature_matched"`. Fixture trust is not
+production trust.
+
 The crate carries an exact copy of the 31 deterministic v47 interchange
 fixtures for native structural and CLI regression tests. Existing verifier
 commands and frozen Wire Spec v1 conformance remain unchanged.
+
+### Native v48 portable custody receipt chains (1.3.0)
+
+Verify a bounded JSON array of existing `ailee-continuity-receipt/1`
+objects without connecting to the custodian or trusting a publisher's pin.
+The array begins with the independently retained receipt, followed by zero
+to 64 contiguous extension receipts (65 total, at most 1,363,968 input bytes).
+Each signed record's closed schema, canonical JSON preimage, domain-separated
+SHA-256 digest, Ed25519 signature, exact scope, monotonic head/counter values,
+predecessor and prior-state/witness/accepted-head links are checked. Unknown or
+duplicated fields, malformed values, wrong scope, wrong pin, gapped/reordered
+records, duplicate request IDs and invalid signatures fail closed.
+
+```sh
+ailee-verify verify-custody-chain --receipts ./receipt-chain.json \
+  --custodian-key "$CUSTODIAN_PUBLIC_KEY" --custodian-id "$CUSTODIAN_ID" \
+  --run-id "$RUN_ID" --peer-id "$PEER_ID" --enrollment-digest "$ENROLLMENT_DIGEST" \
+  --retained-seq "$RETAINED_SEQ" --retained-digest "$RETAINED_RECORD_DIGEST"
+```
+
+If you independently know a terminal receipt, require its exact sequence and
+digest as well (the flags must be supplied together):
+
+```sh
+ailee-verify verify-custody-chain --receipts ./receipt-chain.json \
+  --custodian-key "$CUSTODIAN_PUBLIC_KEY" --custodian-id "$CUSTODIAN_ID" \
+  --run-id "$RUN_ID" --peer-id "$PEER_ID" --enrollment-digest "$ENROLLMENT_DIGEST" \
+  --retained-seq "$RETAINED_SEQ" --retained-digest "$RETAINED_RECORD_DIGEST" \
+  --expected-head-seq "$EXPECTED_HEAD_SEQ" --expected-head-digest "$EXPECTED_HEAD_DIGEST"
+```
+
+The input is just a JSON array of receipts, not a new runtime wire envelope.
+If you have a separately retained receipt and a recorded
+`ailee-continuity-read/2` response, for example, extract its
+`extension_receipts` (the optional `jq` command is not a verifier dependency):
+
+```sh
+jq -s '.[0:1] + .[1].extension_receipts' retained-receipt.json read-v2.json \
+  > receipt-chain.json
+```
+
+The outer read response and challenge are not verified by this command.
+The first receipt must match the retained digest, and all receipts are
+verified individually. Keep the chain and pins outside publisher control.
+Expect `custody_chain_verified: true`, `retained_anchor_matched: true`,
+the matched head coordinates, receipt count and `extension_steps`.
+When the optional terminal pin is omitted, a shorter valid prefix may be
+accepted; an alternative validly signed extension may also exist.
+Even with terminal pinning, this is **offline evidence**, not proof of
+the current live head, independent administration, correctness of the
+scheduler's state transitions, physical execution, exact time, global
+non-equivocation, full execution history, or Bitcoin finality. No trust or
+retained state is mutated, and no local execution is authorized.
+
+#### Reproducible public fixture demo
+
+From the repository root, use the fixture public key and independently
+listed fixture pins below. These are publicly reproducible synthetic test keys,
+not operational trust roots. The three receipts were signed using the v48
+Python custodian's own receipt-domain implementation; verification here is
+entirely native Rust.
+
+```sh
+ailee-verify verify-custody-chain \
+  --receipts sdk/ailee-verify/tests/fixtures/custody-v1/chain.json \
+  --custodian-key 2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12 \
+  --custodian-id cust-fixture --peer-id a \
+  --run-id acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be \
+  --enrollment-digest 2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530 \
+  --retained-seq 1 --retained-digest c96c8094f776b9d3fca4b03df64dd03fe7698f2f2324f997e45fd486da40dd2c \
+  --expected-head-seq 3 --expected-head-digest cad92cf534a28ec0d202391651eb4dc7a25b23e7c5b5fe19d12be045defe1aa8
+```
+
+Expected: three verified receipts, two extension steps, terminal pin matched,
+with all live freshness/execution/authority nonclaims false. The corresponding
+`fixture-pins.json` is a convenience for testing only.
