@@ -4,7 +4,7 @@ Worktree: `/Users/donfeeney/.gemini/antigravity/scratch/ailee-v47-interop`
 Branch: `feature/v47-interoperability`
 Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`, containing ARP `v46.0.0` merge commit `a359fde`)
 
-**Status: Phase 47A and Phase 47B implemented and locally qualified for Don and DOT review. Phase 47C–47E have not been started. No push, PR, merge, version bump, release, package publication, deployment, or mainnet use has occurred.**
+**Status: Phases 47A, 47B, and 47C implemented and locally qualified for Don and DOT review. Phases 47D–47E have not been started. No push, PR, merge, version bump, release, package publication, deployment, or mainnet use has occurred.**
 
 ---
 
@@ -25,6 +25,15 @@ Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`,
 - **Independently verified offline import** (`import`): validates envelope/manifest/attachments prior to verification, loads pinned `trust.cbor` solely from the recipient's sealed `peer_pins`, invokes the separately installed `ailee-verify 1.1.0` (`verify-operator-history`, `env={"PATH": ""}`, fresh `0700` temp dir, explicit absolute non-symlink binary path), cross-checks every report field against manifest and local policy, enforces local `require_witness` / `require_bitcoin` policy before accepting duplicates, advances peer checkpoints via atomic SQLite compare-and-swap (max 1 retry), rejects rollback/forks/conflicting same-head packages, and returns the exact recorded verdict on identical duplicate delivery.
 - **Explicit multi-axis verdict**: no generic `verified` key anywhere; reports separate fields for `authentication`, `authorization_scope` (`remote_peer_history_only`, `local_execution_authorized: false`, `trust_policy_modified: false`), `replay`, `retained_relation`, `witness_verification` (`pinned_signature_matched`, `unpinned_evidence_not_trusted`, `missing`), `bitcoin_inclusion` (`conditional_on_pinned_tip`, `unpinned_tip_not_verified`, `missing`), `event_inclusion`, and `relying_party_policy`, while keeping `execution_verified: false`, `historical_execution_verified: false`, `operational_authority: false`, `independence_proven: false`, `history_complete: false`, `global_non_equivocation: false`, `omitted_suffix: "unknown"`, `unresolved_reservations: "unknown"`, and `time_evidence: "missing"`.
 - Zero edits to `sdk/ailee-verify`, `sdk/ailee-interop`, `pilots/execution_history`, `pilots/runtime_execution`, `api`, `spec/v1`, `conformance/v1`, `vcp`, or any version/lock file.
+
+### Phase 47C — Default-Off Bounded Peer Transport & Operator Tooling (`docs/INTERCHANGE_TRANSPORT_47C.md`, `docs/OPERATOR_INTEROP_GUIDE.md`, `pilots/interchange/transport.py`, `cli.py`)
+
+- **Default-off pull-only transports**:
+  - **Local file staging** (`transport-stage`, `transport-fetch-file`): flat `0700` outbox holding only regular `0600` content-addressed `<package_sha256>.ailee-ih1.cbor` files (`<= 64` packages, `<= 307,200 B` each); no caller-supplied filenames or paths; symlink/permission/tamper checks on every read.
+  - **Authenticated bounded HTTPS** (`transport-serve`, `transport-fetch-https`, `transport-index-https`): TLS 1.3-only **mTLS** (`CERT_REQUIRED`, explicit `--client-ca` / `--ca-cert`), optional server & client certificate **SPKI SHA-256** pins (server pin verified before transmitting any bearer token or HTTP request), optional `0600` bearer-token file (constant-time UTF-8 `surrogatepass` comparison; never in `argv` or logs), zero dependency on FastAPI or the producer's runtime, and refused unless `--enable-transport` or `AILEE_INTERCHANGE_TRANSPORT_ENABLED=1` is set.
+  - **Bounds and framing**: strict `https://host:port` endpoints only (no proxies, no redirects, no userinfo/query/fragment/base path), `GET`-only content-addressed package & untrusted bounded index routes (`metadata_is_untrusted: true`), `Content-Length` required (`Transfer-Encoding` rejected), `2,048 B` request line / `8,192 B` header / `32` header caps, `0.5..=30.0 s` timeouts, sliding-window per-client rate limiter (`429`), bounded worker semaphore (`503`/drop without unbounded thread spawn), bounded retries (`0..=3`, transient errors only; never retries TLS/SPKI/auth/redirect/digest/framing errors), and zero outbound calls driven by untrusted evidence. Packages remain verifiable offline after the peer server shuts down.
+- **Unified operator CLI & docs**: `operator-provision` (local convenience helper only; `local_convenience_only: true`, `independence_proven: false`), `operator-run` (with optional persistent witness signing), `transport-stage`, `transport-fetch-file`, `transport-serve`, `transport-fetch-https`, `transport-index-https`, and end-to-end [OPERATOR_INTEROP_GUIDE.md](../../docs/OPERATOR_INTEROP_GUIDE.md).
+- **Manual key-rotation & revocation policy** (documented in [INTERCHANGE_TRANSPORT_47C.md](../../docs/INTERCHANGE_TRANSPORT_47C.md)): explicit new trust domain + out-of-band pin required for rotation; no implicit trust migration (`ERR_INTERCHANGE_PIN_EXISTS`); no retroactive revocation rewriting historical verdicts; transport credential rotation decoupled from evidence trust pins. Automated rotation is explicitly **not** implemented or claimed.
 
 ---
 
@@ -79,14 +88,29 @@ Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`,
 4. `test_adversarial_authority_profile_epoch_witness_anchor_and_conflicts` initially expected `ERR_BTC_POW` where `ailee-verify` emits `ERR_BTC_TRUST: header target exceeds mainnet pow limit`.
 5. Running `pytest tests/test_metadata_check.py` under system Python 3.13 without `psutil`/`fastapi` failed in `tests/conftest.py` autouse lifespan setup (13 errors); passed inside the isolated Python 3.11 venv as part of `171/171`.
 
+### 3. Phase 47C Full Isolated Python 3.11.14 Qualification Run (temp venv + offline-installed `ailee-verify v1.1.0` + temporary `build/` aliases removed on EXIT)
+
+- `pilots/interchange/tests` (47A + 47B + 47C, including live loopback A↔B ARP API exchange, separate-process TLS 1.3 mTLS/SPKI/bearer HTTPS exchange with offline verification after server shutdown, TLS 1.2 rejection, rate limiting, framing/redirect/retry/tampering/unsafe-cred/log-privacy checks, and manual rotation): **41 passed, 0 skipped** (`54.87s`).
+- `python3 -B -m pilots.interchange.vectors`: exit 0 (`31` vectors, `manifest_sha256: d501e90e05f913e91b8cf6fb8d3d523d1ac51b5cbbdc24130d609c1ee7e38da6`).
+- `python3 -B -O -m pilots.interchange operator-provision`: exit 0.
+- `pilots/execution_history/tests pilots/runtime_execution/tests`: **192 passed, 0 skipped** (`68.73s`).
+- `cargo +1.93.1 test --offline --locked --manifest-path sdk/ailee-verify/Cargo.toml` (debug & release): **46 passed each** (7 lib, 0 bin, 27 adversarial, 10 `execution_history`, 2 `history_matrix`, 0 doc).
+- `conformance/v1`: **43/43 Rust** (`env -i PATH=''`), **43/43 Python**.
+- `sh pilots/execution_history/demo.sh`: **4 PASS lines**, exit 0.
+- `bash scripts/check-metadata.sh`: exit 0 (`46.0.0`).
+- `git diff --exit-code d7f0330 -- spec/v1 conformance/v1 vcp ':(glob)**/*v45*' sdk/ailee-verify sdk/ailee-interop pilots/execution_history pilots/runtime_execution api CMakeLists.txt pyproject.toml package.json package-lock.json`: exit 0 (empty).
+- Offline CMake + CTest: **19/19 passed** (`3.11s`; compatibility FFI, libp2p stub, real ZK unavailable).
+- Full repository `pytest -o addopts='' -q -ra -p no:cacheprovider`: **171 passed, 13 subtests passed, 2 warnings, 0 skipped** (`27.19s`; existing Starlette `httpx` and Pydantic class-based `config` deprecation warnings).
+- `sdk/ailee-interop/tests`: **16 passed** (`1.55s`).
+
 ---
 
 ## Remaining Gaps and Exact Next Phase
 
 - **Not yet implemented (intentionally deferred)**:
-  - Phase 47C: default-off bounded peer transport (explicit local/HTTPS transport separating TLS auth from evidence auth, timeouts, rate/retry limits, no caller-supplied paths), polished operator CLI packaging, and key-rotation/revocation transition protocol.
-  - Phase 47D: separate-host / independent-environment qualification, external third-party operator execution (only after Don authorizes outreach), and controlled transfer/replay latency measurements.
-  - Phase 47E: operator onboarding guide, verified demonstration transcript, versioned release metadata (`47.0.0` only when all gates pass), and independently reviewed PR.
-- **Packaging note**: the `ailee-interop` wheel install check ran inside the venv whose dependencies had been installed from PyPI; a fully air-gapped dependency wheelhouse installation remains unverified.
+  - Phase 47D: separate-host / independent-environment adversarial qualification, external third-party operator execution (only after Don authorizes outreach), and controlled bounded transfer/replay latency measurements.
+  - Phase 47E: final evidence pack, verified demonstration transcript, versioned release metadata (`47.0.0` only when all gates pass), and independently reviewed PR.
+- **Transport / rotation notes**: automated in-protocol key rotation and automated revocation propagation are not implemented (manual new trust domain required). The `operator-provision` helper colocates keys for local testing only; real custody separation requires moving `root.key` offline and hosting witnesses independently.
+- **Packaging note**: the `ailee-interop` wheel install check (run in 47B) used PyPI-installed dependencies inside the temp venv rather than an air-gapped dependency wheelhouse.
 - **CI note**: `.github/workflows/execution-history.yml` was not modified in this checkpoint and does not yet execute `pilots/interchange/tests`.
-- **Exact next phase**: After Don and DOT review and validate Phases 47A and 47B locally, proceed to **Phase 47C — Peer transport and independent operator tooling**.
+- **Exact next phase**: After Don and DOT review and validate Phases 47A–47C locally, proceed to **Phase 47D — Adversarial qualification and independent environments**.
