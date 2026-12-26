@@ -1,0 +1,95 @@
+"""V50I contract: exact, risk-bounded fee advice, never transaction authority."""
+import json
+import pytest
+from pilots.mainnet import chain_view as cv, fee_policy as f
+from pilots.mainnet.tests.test_continuity_runtime import clock, run, SCOPE
+from pilots.mainnet.tests.test_observatory import sample, samples
+
+NONCE="ab"*32
+POLICY=dict(version="ailee-fee-policy/1",scope=SCOPE,min_interval_ticks=50,
+            base_interval_ticks=200,max_interval_ticks=2000,reference_msat_vb=1000,
+            risk_batch_checkpoints=100,max_unanchored_ticks=1500,max_unanchored_checkpoints=100,
+            max_fee_msat_vb=25000,max_fee_sats=5000,estimated_vbytes=200,max_quote_age_seconds=60)
+
+def policy(**updates):
+    raw=cv.canonical({**POLICY,**updates});return raw,cv.sha(raw)
+
+def quote(rate=1,at=120,nonce=NONCE,body=None):
+    body=body if body is not None else json.dumps(dict(fastestFee=rate,halfHourFee=rate,hourFee=rate,
+                                                       economyFee=rate,minimumFee=rate)).encode()
+    return f.quote_bytes(body,nonce,at)
+
+@pytest.fixture(scope="module")
+def unselected(clock):
+    a=run(clock,"--continuity-scope",SCOPE,"--fast-ticks",100)
+    b=run(clock,"--continuity-scope",SCOPE,"--fast-ticks",600)
+    return sample(a,110),sample(b,120)
+
+def advice(pair,rate=1,*,p=None,q=None,now=120):
+    a,b=pair
+    pr,pp=p or policy()
+    qr=q if q is not None else quote(rate)
+    return f.recommend(a,b,scope=SCOPE,now=now,policy_raw=pr,policy_pin=pp,
+                       quote_raw=qr,quote_pin=cv.sha(qr) if qr else None,nonce=NONCE)
+
+def test_low_cost_selects_one_cumulative_tip_high_cost_defers(unselected):
+    lo=advice(unselected,1);hi=advice(unselected,10)
+    assert lo["status"]=="recommend_cumulative_selection"
+    assert hi["status"]=="defer_fee_window"
+    assert lo["target_interval_ticks"] < hi["target_interval_ticks"]
+    assert lo["candidate"]["root"]==json.loads(unselected[1].raw)["continuity"]["root"]
+    assert lo["candidate"]["commitment_bytes"]==32 and lo["candidate"]["proposed_anchor_count"]==1
+    assert lo["estimated_fee_sats"]==200 and hi["estimated_fee_sats"]==2000
+    assert lo["independently_verified_execution_count"] is None
+    assert lo["broadcast_authorized"] is lo["transaction_created"] is lo["execution_authorized"] is False
+
+def test_curve_monotonic_risk_and_fee_and_bounded():
+    raw,pin=policy()
+    p=f.verify_policy(raw,pin,SCOPE)
+    for count in (1,10,100,1000):
+        vals=[f.target_ticks(p,n,count) for n in range(100,25001,137)]
+        assert vals==sorted(vals) and all(50<=x<=2000 for x in vals)
+    for rate in (100,1000,25000):
+        vals=[f.target_ticks(p,rate,n) for n in range(1,1001,10)]
+        assert vals==sorted(vals,reverse=True)
+
+def test_risk_deadline_never_overrides_fee_budget(unselected):
+    r=advice(unselected,10,p=policy(max_unanchored_ticks=400,max_fee_sats=100))
+    assert r["status"]=="hold_fee_budget" and r["risk_limit_reached"]
+    assert r["candidate"] is None and r["broadcast_authorized"] is False
+    r=advice(unselected,10,p=policy(max_unanchored_ticks=400))
+    assert r["status"]=="recommend_cumulative_selection" and r["risk_limit_reached"]
+
+def test_selected_prefix_cannot_be_replaced_and_outage_keeps_local_work(samples):
+    r=advice((samples[0],samples[1]),1,q=quote(at=110),now=110)
+    assert r["status"]=="hold_retained_selection" and r["candidate"] is None
+    r=advice((samples[1],samples[2]),1)
+    assert r["status"]=="hold_connectivity" and r["candidate"] is None
+    assert r["local_checkpoint_count"]==16
+
+def test_quote_stale_absent_and_nonce_replay_hold(unselected):
+    for q in (b"",quote(at=1),quote(nonce="cd"*32),quote(at=121)):
+        assert advice(unselected,q=q)["status"]=="hold_fee_evidence"
+
+@pytest.mark.parametrize("body",[b'{"hourFee":1,"hourFee":2}',b'{"fastestFee":true,"halfHourFee":1,"hourFee":1,"economyFee":1,"minimumFee":1}',
+    b'{"fastestFee":1,"halfHourFee":1,"hourFee":0.0001,"economyFee":1,"minimumFee":1}',
+    b'{"fastestFee":1,"halfHourFee":1,"hourFee":0,"economyFee":1,"minimumFee":1}'])
+def test_bad_provider_response_refuses(body):
+    with pytest.raises(cv.ViewRefused):quote(body=body)
+
+def test_decimal_quote_and_ceil_fee(unselected):
+    r=advice(unselected,0.123,p=policy(estimated_vbytes=201))
+    assert r["fee_msat_vb"]==123 and r["estimated_fee_sats"]==25
+
+def test_pin_and_policy_substitution_refuses(unselected):
+    with pytest.raises(cv.ViewRefused):advice(unselected,p=(policy()[0],"00"*32))
+    with pytest.raises(cv.ViewRefused):advice(unselected,p=policy(estimated_vbytes=True))
+    q=quote()
+    a,b=unselected;pr,pp=policy()
+    r=f.recommend(a,b,scope=SCOPE,now=120,policy_raw=pr,policy_pin=pp,quote_raw=q,
+                  quote_pin="00"*32,nonce=NONCE)
+    assert r["status"]=="hold_fee_evidence"
+
+def test_stale_or_stalled_heartbeat_never_recommends(samples):
+    r=advice((samples[2],samples[3]),1,q=quote(at=180),now=180)
+    assert r["status"]=="hold_continuity_health"
