@@ -4,7 +4,7 @@ Worktree: `/Users/donfeeney/.gemini/antigravity/scratch/ailee-v47-interop`
 Branch: `feature/v47-interoperability`
 Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`, containing ARP `v46.0.0` merge commit `a359fde`)
 
-**Status: Phases 47A, 47B, 47C, 47D, and local 47E evidence pack are complete on `feature/v47-interoperability`, ready for Don's personal demo run and DOT review. No push, PR, merge, tag, version bump (`46.0.0` preserved), release, package publication, deployment, external outreach, or mainnet use has occurred.**
+**Status: Phases 47A, 47B, 47C, 47D, 47E, and 47F (adversarial hardening & local pre-review qualification) are complete on `feature/v47-interoperability`, ready for independent DOT/Astra review and Don's repeat demo run. No push, PR, merge, tag, version bump (`46.0.0` / `ailee-verify 1.1.0` / `ailee-interop 1.0.0` preserved), release, package publication, deployment, external outreach, or mainnet use has occurred.**
 
 ---
 
@@ -46,6 +46,12 @@ Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`,
 - One-command reproducible two-direction demo (`sh pilots/interchange/demo_47e.sh`): **9 PASS lines**, `exit 0` (`17s`).
 - Complete Acceptance Matrix traceability and **45-code error matrix** (`33` `ERR_INTERCHANGE_*` + `12` `ERR_TRANSPORT_*` + verifier passthrough codes) parity-checked against `pilots/interchange/*.py`.
 - Local release-readiness checklist and draft PR summary prepared in [RELEASE_READINESS_47E.md](../../docs/RELEASE_READINESS_47E.md) without opening a PR or bumping version metadata (`46.0.0`, `ailee-verify 1.1.0`, `ailee-interop 1.0.0` unchanged).
+
+### Phase 47F — Adversarial Hardening & Release Qualification (`abfdadf`, `9e7242e`, `5695ef7`, `docs/QUALIFICATION_47F.md`)
+
+- **Transport hardening** (`transport.py`): absolute monotonic deadlines across TLS handshake/headers/body/writes; custom bounded raw HTTP/1.1 request/response parsers enforcing line/byte/header-count limits during ingestion and rejecting `obs-fold`, bare LF, control chars, invalid tokens, `HTTP/1.0`, missing/duplicate `Host`, duplicate framing/auth/interchange headers, `Transfer-Encoding`, and non-zero `Content-Length` on `GET`; `fcntl.flock` outbox directory locking and idempotent concurrent same-digest staging; `thread.start()` failure slot release; `ssl.SSLEOFError` before handshake completion normalized to `ERR_TRANSPORT_UNAVAILABLE`; separate `auth_fail_limiter` covering SPKI/bearer/missing/duplicate `Authorization` failures; framing checks ahead of `rate_limiter`; `math.isfinite()` config checks; strict index JSON validation; explicit TLS 1.3 check; redacted HTTP error text.
+- **Persistence, verifier & CLI hardening** (`store.py`, `importer.py`, `exporter.py`, `cli.py`, `contract.py`): `O_NOFOLLOW` + inode identity check before SQLite open; sealed-row defense-in-depth (`peer_pins`, `checkpoint_cbor`, duplicate-key-rejecting `recorded_verdict_json`, local/peer disjointness); CAS `u64::MAX` & monotonic count guards; world-writable verifier refusal; bounded `Popen` verifier reader with immediate kill on overflow; strict verifier JSON & report invariants (extending `_HEX_LOWER_RE` for `8` and `16`); exporter `ERR_INTERCHANGE_STATE_MISSING` mapping and redacted CLI/atomic-write errors.
+- **Regression tests & CI**: 6 new adversarial tests in `pilots/interchange/tests/test_hardening_47f.py` (`MockHandler` updated to `HTTP/1.1`); `.github/workflows/interchange-v47.yml` expanded to read-only `ubuntu-22.04` + `macos-14` matrix including `sh pilots/interchange/demo_47e.sh`.
 
 ---
 
@@ -136,12 +142,25 @@ Base: `d7f03301413f471ae065f652c08ce0129e254313` (PR #276, `ailee-verify 1.1.0`,
 - `bash scripts/check-metadata.sh`: PASSED (`46.0.0`).
 - Frozen/unchanged diff vs `d7f0330`: **empty** (`exit 0`).
 
+### 6. Phase 47F Full Qualification Run (see [QUALIFICATION_47F.md](../../docs/QUALIFICATION_47F.md))
+
+- Dual separate offline-locked `ailee-verify 1.1.0` installs (`env -i PATH=''`): **43/43 each**; non-editable out-of-checkout wheelhouse `ailee-interop` (`PYTHONPATH` unset): **43/43**.
+- `pilots.interchange.vectors`: **31 verified** (`manifest_sha256: d501e90e05f913e91b8cf6fb8d3d523d1ac51b5cbbdc24130d609c1ee7e38da6`).
+- `pilots/interchange/tests` (47A–47F): **51 passed, 0 skipped** (`51.53s`).
+- Optimized mode (`python -B -O`): `operator-provision` OK; `measure_47d` refused as expected.
+- `pilots/execution_history/tests pilots/runtime_execution/tests`: **192 passed, 0 skipped** (`86.67s`).
+- Rust `ailee-verify 1.1.0` debug & release (`--offline --locked`): **46 passed each** (7/0/27/10/2/0).
+- `sh pilots/execution_history/demo.sh`: **4 PASS**; `sh pilots/interchange/demo_47e.sh`: **9 PASS** (disposable dir cleaned).
+- `bash scripts/check-metadata.sh`: PASSED (`46.0.0`); `sdk/ailee-interop/tests`: **16 passed** (`1.42s`).
+- Offline CMake + CTest (`-DBUILD_TESTS=ON`): **19/19 passed** (`4.95s`); full repo `pytest`: **171 passed, 13 subtests passed, 1 warning** (`24.68s`, Pydantic deprecation).
+- Error-matrix parity: **45/45 exact match**; `.github/workflows/interchange-v47.yml` YAML OK (`ubuntu-22.04`, `macos-14`, `contents: read`); `git diff --check` clean; frozen diff vs `d7f0330`: **empty**.
+
 ---
 
 ## Remaining Gates Before Release
 
-- **Don's personal repeat run**: execute `sh pilots/interchange/demo_47e.sh` with DOT reviewing.
-- **Independent review & PR**: DOT reviews `b887166`, `20ed271`, `fb38175`, `1fe8d12`, and the 47E commit; push/PR only when Don authorizes.
-- **Hosted CI**: require `.github/workflows/execution-history.yml` and `.github/workflows/interchange-v47.yml` green on the PR head.
+- **Don's personal repeat run**: execute `sh pilots/interchange/demo_47e.sh` with DOT/Astra reviewing.
+- **Independent review & PR**: DOT/Astra reviews `b887166`, `20ed271`, `fb38175`, `1fe8d12`, `8a918f4`, `abfdadf`, `9e7242e`, `5695ef7`, and the Phase 47F docs commit; push/PR only when Don authorizes.
+- **Hosted CI**: require `.github/workflows/execution-history.yml` and `.github/workflows/interchange-v47.yml` (`ubuntu-22.04` and `macos-14`) green on the PR head.
 - **Version metadata**: bump runtime metadata to `47.0.0` only after all gates pass; do not overwrite `ailee-verify 1.1.0` or `ailee-interop 1.0.0`.
 - **Independent environments / external operator**: both operators ran on one macOS host under UID `501`; separate-host and authorized external third-party operator runs remain separate open milestones.

@@ -55,10 +55,10 @@ Security & resource bounds:
 | Outbox capacity | `64` packages | `1..=64` |
 | Package payload | `307,200` bytes max | `36,864 B` without anchor; exact `Content-Length` required |
 | Index payload | `65,536` bytes max | Exact `Content-Length` required |
-| Request line / headers | `2,048 B` / `8,192 B` / `32` headers | Oversized -> `431` / drop |
-| Connect / read timeout | `5.0 s` | `0.5..=30.0 s` |
-| Rate limit (per client SPKI or IP) | `20` req / `10.0 s` | `<= 1,024` tracked clients; exceeded -> `429` + `Retry-After` |
-| Concurrent requests | `8` workers | `1..=32` bounded semaphore; saturated -> `503` (no unbounded thread spawning) |
+| Request line / status / headers | `2,048 B` / `1,024 B` / `8,192 B` / `32` headers | Bounded raw HTTP/1.1 parser enforced during ingestion; rejects `obs-fold`, bare LF, control chars, invalid tokens, duplicate framing headers, missing/duplicate `Host` (`400`/`431`/`ERR_TRANSPORT_RESPONSE`) |
+| Connect / read / request timeout | `5.0 s` | `0.5..=30.0 s` absolute monotonic deadline across TLS handshake, headers, body reads, and server writes (not just per-operation idle timeout) |
+| Rate limit (per client SPKI) | `20` req / `10.0 s` | `<= 1,024` tracked clients; exceeded -> `429` + `Retry-After`. Separate `auth_fail_limiter` (`max(rate_limit, 10)`) throttles repeated SPKI/bearer failures (including missing/duplicate `Authorization`) without consuming a valid client's quota |
+| Concurrent requests | `8` workers | `1..=32` bounded semaphore; saturated -> immediate socket drop (normalized to `ERR_TRANSPORT_UNAVAILABLE` on client, including `SSLEOFError` before handshake completes; no unbounded thread spawning) |
 | Client retries | `0` retries | `0..=3` retries; `0.0..=2.0 s` backoff; retries **only** transient connection failures, `429`, or `503` (never TLS, SPKI, auth, redirect, framing, digest, or malformed-package errors) |
 
 ---
@@ -78,7 +78,7 @@ All transport errors fail closed with empty stdout and JSON `{"error": CODE, "de
 - `ERR_TRANSPORT_REDIRECT` — server responded with `3xx` redirect (never followed).
 - `ERR_TRANSPORT_RESPONSE` — unexpected HTTP status, `Content-Type`, missing/ambiguous `Content-Length`, `Transfer-Encoding`, header mismatch, or oversized body.
 - `ERR_TRANSPORT_DIGEST_MISMATCH` — returned bytes do not hash to requested `package_sha256`.
-- `ERR_TRANSPORT_OUTBOX` — unsafe outbox directory/file, symlink, non-regular file, wrong permissions, outbox full, or tampered file.
+- `ERR_TRANSPORT_OUTBOX` — unsafe outbox directory/file, symlink, non-regular file, wrong permissions, unexpected/temp file, outbox full, or tampered file (HTTP responses redact local filesystem paths).
 
 ---
 
