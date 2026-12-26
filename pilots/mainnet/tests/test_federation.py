@@ -138,3 +138,65 @@ def test_signed_round_cannot_overlap_previous_training_window():
     plan=deepcopy(p2[3]);plan["training_from"]=p[3]["training_until"]
     p2=(*p2[:2],sign_plan(plan),plan)
     with pytest.raises(cv.ViewRefused):admit(p2,[update(p2,n) for n in NAMES[:3]])
+
+def test_full_replay_and_independently_expected_terminal_pin():
+    p=opened();u=[update(p,n) for n in NAMES[:3]];r=admit(p,u)
+    p2=opened(NOW+300,2,cv.canonical(r["state"]),p[0],nonce="78"*32)
+    u2=[update(p2,n) for n in NAMES[1:4]];r2=admit(p2,u2)
+    rounds=[f.RoundMaterial(p[2],cv.sha(p[2]),MODEL,NOW,u),
+            f.RoundMaterial(p2[2],cv.sha(p2[2]),MODEL,NOW+300,u2)]
+    result=f.replay_rounds(p[0],cv.sha(p[0]),exclusions(),cv.sha(exclusions()),rounds,r2["state_sha256"])
+    assert result["state_sha256"]==r2["state_sha256"]
+    with pytest.raises(cv.ViewRefused):
+        f.replay_rounds(p[0],cv.sha(p[0]),exclusions(),cv.sha(exclusions()),rounds[:1],r2["state_sha256"])
+    with pytest.raises(cv.ViewRefused):
+        f.replay_rounds(p[0],cv.sha(p[0]),exclusions(),cv.sha(exclusions()),list(reversed(rounds)),r2["state_sha256"])
+
+def test_resigning_same_body_does_not_fork_semantic_state():
+    p=opened();u=[update(p,n) for n in NAMES[:3]]
+    other=sign_update(json.loads(u[0])["body"],"operator-a")
+    assert admit(p,u)["state_sha256"]==admit(p,[other,*u[1:]])["state_sha256"]
+
+def test_packet_read_is_bounded_and_deadline_aware():
+    import socket,time,struct
+    left,right=socket.socketpair()
+    try:
+        p=opened();raw=update(p,"operator-a")
+        left.sendall(f.frame_update(raw))
+        assert f.read_update(right,time.monotonic()+1)==raw
+        left.sendall(struct.pack(">I",f.MAX_UPDATE+1))
+        with pytest.raises(cv.ViewRefused):f.read_update(right,time.monotonic()+1)
+        with pytest.raises(cv.ViewRefused):f.read_update(right,time.monotonic()-1)
+    finally:left.close();right.close()
+
+def test_same_round_conflicting_valid_updates_are_equivocation_evidence():
+    p=opened();a=update(p,"operator-a")
+    conflict=update(p,"operator-a",delta_q=[99,0,0,0,0,0])
+    same=sign_update(json.loads(a)["body"],"operator-a")
+    rr,prior,rp,plan=p
+    kw=dict(roster_pin=cv.sha(rr),exclusions_raw=exclusions(),exclusions_pin=cv.sha(exclusions()),
+            prior_state_pin=cv.sha(prior),round_pin=cv.sha(rp),expected_model_pin=MODEL,now=NOW)
+    assert f.compare_updates(rr,prior,rp,a,conflict,**kw)["equivocation_detected"]
+    assert not f.compare_updates(rr,prior,rp,a,same,**kw)["equivocation_detected"]
+    assert not f.compare_updates(rr,prior,rp,a,update(p,"operator-b"),**kw)["equivocation_detected"]
+    tampered=json.loads(conflict);tampered["body"]["delta_q"][0]=1
+    with pytest.raises(cv.ViewRefused):f.compare_updates(rr,prior,rp,a,cv.canonical(tampered),**kw)
+
+def test_packet_truncated_and_expired_refuse():
+    import socket,struct,time
+    left,right=socket.socketpair()
+    try:
+        left.sendall(struct.pack(">I",50)+b"short");left.shutdown(socket.SHUT_WR)
+        with pytest.raises(cv.ViewRefused):f.read_update(right,time.monotonic()+1)
+    finally:left.close();right.close()
+
+@pytest.mark.parametrize("reused",["operator-b","coordinator","reserved"])
+def test_valid_consent_cannot_authorize_shared_or_excluded_key(reused):
+    body=roster_doc();body["members"][0]["learning_key"]=public(reused)
+    env={"version":"ailee-federation-roster/1","body":body,
+         "registrar_signature":signature("registrar",f.ROSTER_SIGN_DOMAIN,body),
+         "member_signatures":[{"operator_id":n,"signature":signature(reused if n=="operator-a" else n,
+                                       f.ROSTER_MEMBER_DOMAIN,body)} for n in NAMES]}
+    raw=cv.canonical(env)
+    with pytest.raises(cv.ViewRefused,match="ERR_FED_ROLE_KEY_REUSE"):
+        f.genesis_state(raw,cv.sha(raw),exclusions(),cv.sha(exclusions()),now=NOW)
