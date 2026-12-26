@@ -11,22 +11,25 @@ from pilots.mainnet.tests.test_continuity_runtime import clock, run, SCOPE
 from pilots.mainnet.tests.test_upstream import bridge,binaries,FIXTURE
 from pilots.mainnet.tests.test_anchor_set import INTENT,COMMITMENT
 
-def sample(doc,at):
+def sample(doc,at,meta=None):
     raw=cv.canonical(doc)
-    return o.NativeSample(raw,cv.sha(raw),at)
+    return o.NativeSample(raw,cv.sha(raw),at,meta)
 
 @pytest.fixture(scope="module")
 def samples(clock,tmp_path_factory):
     state=tmp_path_factory.mktemp("native-observatory")/"runtime"
     args=("--mode","SIMULATED","--continuity-scope",SCOPE,"--state-dir",state)
     offline=run(clock,*args,"--simulate-external-outage","--fast-ticks",600,"--select-continuity-tip")
+    first_sample=sample(offline,100,(state/"runtime_meta.json").read_bytes())
     selected=run(clock,*args,"--continuity-state-pin",offline["continuity_snapshot_pin"],
                  "--fast-ticks",100,"--select-continuity-tip")
+    selected_sample=sample(selected,110,(state/"runtime_meta.json").read_bytes())
     later=run(clock,*args,"--continuity-state-pin",selected["continuity_snapshot_pin"],
               "--fast-ticks",100,"--simulate-external-outage","--select-continuity-tip")
+    later_sample=sample(later,120,(state/"runtime_meta.json").read_bytes())
     stalled=run(clock,*args,"--continuity-state-pin",later["continuity_snapshot_pin"],
                 "--fast-ticks",0,"--simulate-external-outage","--select-continuity-tip")
-    return [sample(offline,100),sample(selected,110),sample(later,120),sample(stalled,180)]
+    return [first_sample,selected_sample,later_sample,sample(stalled,180,(state/"runtime_meta.json").read_bytes())]
 
 def projection(prev,current,**opts):
     args=dict(scope=SCOPE,now=current.sampled_at,stall_seconds=30,max_age=20,max_ticks_without_checkpoint=100)
@@ -45,7 +48,10 @@ def test_healthy_heartbeat_with_lagging_anchor_is_not_stalled(samples):
     assert result["continuity_status"]=="progressing"
     assert result["l1_status"]=="connectivity_unavailable"
     assert result["last_verified_mainnet_anchor_height"] is None
-    assert result["pending"]["age_ticks_since_checkpoint"]==100
+    # Unlike a fixed timer, the native oscillator committed epoch 14 at
+    # tick 699 before the selection at sample tick 700. Report the actual
+    # checkpoint age, not the 100 ticks between samples.
+    assert result["pending"]["age_ticks_since_checkpoint"]==101
     assert result["pending"]["observed_age_seconds_lower_bound"]==10
     assert result["local_tip"]["count"]==16
     assert result["pending"]["checkpoint_count"]==14
@@ -102,3 +108,30 @@ def test_unselected_or_substituted_native_context_cannot_be_anchored(capsule_con
     mutated={**out["capsule"],"selected_checkpoint_count":1}
     with pytest.raises(cv.ViewRefused):
         o.verify_capsule(cv.canonical(mutated),out["commitment"],capsule_context)
+
+
+def test_persisted_claim_requires_exact_retained_snapshot_metadata(capsule_context):
+    original=capsule_context.selected
+    doc=json.loads(original.raw)
+    doc["continuity_snapshot_pin"]="ab"*32
+    with pytest.raises(cv.ViewRefused):
+        o.build_capsule(replace(capsule_context,selected=sample(doc,110,original.snapshot_meta)))
+    with pytest.raises(cv.ViewRefused):
+        o.build_capsule(replace(capsule_context,selected=replace(original,snapshot_meta=None)))
+    with pytest.raises(cv.ViewRefused):
+        o.inspect_sample(replace(original,snapshot_meta=original.snapshot_meta+b" "),SCOPE)
+
+
+def test_retained_metadata_requires_strict_json_types_and_unique_keys(samples):
+    native=samples[1]
+    doc=json.loads(native.raw)
+    meta=json.loads(native.snapshot_meta)
+    meta["continuity"]["selected"]["external_tip_height"] = True
+    raw=cv.canonical(meta)
+    doc["continuity_snapshot_pin"]=cv.sha(raw)
+    with pytest.raises(cv.ViewRefused):
+        o.inspect_sample(sample(doc,110,raw),SCOPE)
+    raw=native.snapshot_meta.rstrip().rstrip(b"}")+b',"format":"AILEE_DUAL_CLOCK_META_V1"}'
+    doc["continuity_snapshot_pin"]=cv.sha(raw)
+    with pytest.raises(cv.ViewRefused):
+        o.inspect_sample(sample(doc,110,raw),SCOPE)

@@ -225,6 +225,13 @@ def _proof(candidate,view,binaries,commitment,minimum):
 
 
 def replay(records,contexts,terminal_pin,network,minimum,raw_intent,commitment,bridge,admin,binaries,**pins):
+    return _replay_verified(records,contexts,terminal_pin,network,minimum,commitment,binaries,
+                            lambda: u.verify_intent(raw_intent,commitment,bridge,admin,binaries,**pins))
+
+
+def _replay_verified(records,contexts,terminal_pin,network,minimum,commitment,binaries,verify_material):
+    # Internal composition point for separately implemented exact material
+    # re-verifiers; no public path accepts a publisher's cached verdict.
     need(type(records) is list and type(contexts) is list and 1<=len(records)<=MAX_RECORDS
          and len(records)==len(contexts) and network in ("regtest","mainnet")
          and cv.strict_int(minimum,3,16) and ad.digest_pin(terminal_pin),"ERR_ANCHOR_JOURNAL")
@@ -237,8 +244,9 @@ def replay(records,contexts,terminal_pin,network,minimum,raw_intent,commitment,b
              "ERR_ANCHOR_CURSOR")
         previous=hash_domain(RECORD_DOMAIN,raw);hashes.append(previous);parsed.append(r)
     need(previous==terminal_pin,"ERR_ANCHOR_TERMINAL_PIN")
-    intent=u.verify_intent(raw_intent,commitment,bridge,admin,binaries,**pins)
-    need(intent["qualification_only"] is True and intent["settlement_verified"] is False,"ERR_ANCHOR_INTENT")
+    intent=verify_material()
+    need(intent["commitment"]==commitment and intent["qualification_only"] is True
+         and intent["settlement_verified"] is False,"ERR_ANCHOR_INTENT")
     known={};last_anchor={};orphaned_txids=set();prior_active=None;out=[]
     for rec,context in zip(parsed,contexts,strict=True):
         view=_snapshot(context)
