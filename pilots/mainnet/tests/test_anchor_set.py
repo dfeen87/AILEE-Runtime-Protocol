@@ -63,6 +63,11 @@ def test_actual_rbf_replacement_same_commitment_counted_once_and_selective_reorg
     assert evidence["original_txid"]==ORIGINAL and evidence["replacement_txid"]==REPLACEMENT
     assert evidence["second_txid"]==SECOND and evidence["commitment"]==COMMITMENT
     records,contexts,pin=make_sequence([0,1,2,None,3,4])
+    journal=ROOT.parent/"anchor-journal-v50e"
+    assert records==[(journal/f"{i:02}.json").read_bytes() for i in range(1,7)]
+    cursor=(journal/"terminal-pin.json").read_bytes()
+    assert cv.sha(cursor)=="5882f3796410cec13d36a2ec6076708e2dd06d8389c0ae8416f30fcec4600e4a"
+    assert pin==json.loads(cursor)["terminal_pin"]=="5d4363ec481260a2b2a5b32847de2e655e2d7c2e7fd4fbb825ce0d1a8318568f"
     result=evaluate(bridge,binaries,records,contexts,pin)
     obs=result["observations"]
     assert [v["qualified_commitment_count"] for v in obs]==[0,0,1,0,1,1]
@@ -122,3 +127,36 @@ def test_regtest_never_accepted_as_mainnet(bridge,binaries):
     records,contexts,pin=make_sequence([0,1])
     with pytest.raises(cv.ViewRefused):
         evaluate(bridge,binaries,records,contexts,pin,network="mainnet")
+
+
+def test_mainnet_admin_view_with_no_matching_anchor_never_settles(bridge,binaries):
+    p=json.loads((INTENT/"pins.json").read_bytes())
+    ctx=s.MainnetContext(u.read_admin(INTENT),{key:p[key] for key in ("enrollment_sha256","a_sha256","b_sha256",
+        "request_nonce","now","max_age","minimum_tip_height","minimum_generation")})
+    record=s.make_record("mainnet",COMMITMENT,1,"0"*64,s.view_selection(ctx),[])
+    result=evaluate(bridge,binaries,[record],[ctx],record_hash(record),network="mainnet")
+    assert result["network"]=="mainnet" and result["observations"][0]["tip_height"]==981744
+    assert result["observations"][0]["qualified_commitment_count"]==0
+    assert not result["mainnet_anchored"] and not result["settlement_verified"]
+    # The actual regtest transaction proof cannot be relabelled as mainnet.
+    _,candidates=step(2)
+    wrong=s.make_record("mainnet",COMMITMENT,1,"0"*64,s.view_selection(ctx),candidates)
+    with pytest.raises(cv.ViewRefused):
+        evaluate(bridge,binaries,[wrong],[ctx],record_hash(wrong),network="mainnet")
+
+
+def test_qualified_candidates_not_double_counted_under_changed_policy(bridge,binaries):
+    records,contexts,pin=make_sequence([0,1,2])
+    result=evaluate(bridge,binaries,records,contexts,pin,minimum=4)
+    v=result["observations"][-1]
+    assert v["qualified_txids"]==[REPLACEMENT] and v["qualified_commitment_count"]==1
+    assert v["candidates"][SECOND]["status"]=="included"
+
+
+def test_invalid_context_never_creates_view_selection():
+    ctx,_=step(0)
+    for bad in (s.RegtestContext("not bytes",ctx.tip_sha256,ctx.window),
+                s.RegtestContext(b"x"*513,ctx.tip_sha256,ctx.window),
+                s.MainnetContext(u.read_admin(INTENT),{})):
+        with pytest.raises(cv.ViewRefused):
+            s.view_selection(bad)
