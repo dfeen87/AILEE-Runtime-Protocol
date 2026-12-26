@@ -1,6 +1,6 @@
 """Phase 48E.1 private mTLS 1.3 RPC transport for the 48D continuity custodian.
 
-Versioned independently (`ailee-custodian-rpc/1`). Existing signed artifact
+Versioned independently (`ailee-custodian-rpc/2`). Existing signed artifact
 versions (`ailee-continuity-*`, `ailee-history-interchange/1`,
 `ailee-signing-handoff-response/2`) remain unchanged.
 
@@ -28,11 +28,14 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import os
 import re
+import secrets
 import signal
 import socket
 import ssl
+import stat
 import sys
 import tempfile
 import threading
@@ -40,6 +43,7 @@ import time
 from dataclasses import dataclass
 from ipaddress import IPv4Address
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Callable
 
 from cryptography import x509
@@ -48,9 +52,14 @@ from pilots.interchange import contract, transport
 from pilots.network import components as c, custodian as cust
 from pilots.network.components import OperatorError, require
 
-RPC_VERSION = "ailee-custodian-rpc/1"
-RPC_PREFIX = "/custodian/v1/rpc/"
-LISTENER_LEASE_MARKER = b"ailee-custodian-rpc-lease/1\n"
+RPC_VERSION = "ailee-custodian-rpc/2"
+RPC_PREFIX = "/custodian/v2/rpc/"
+LISTENER_LEASE_MARKER = cust.LISTENER_LOCK_MARKER
+_STATE_STARTING = "STARTING"
+_STATE_RUNNING = "RUNNING"
+_STATE_DRAINING = "DRAINING"
+_STATE_CLOSED = "CLOSED"
+_MAX_CONTENT_LENGTH_DIGITS = 10
 
 # Error codes
 ERR_RPC_DISABLED = "ERR_CUSTODY_RPC_DISABLED"
@@ -59,19 +68,37 @@ ERR_RPC_ROUTE = "ERR_CUSTODY_RPC_ROUTE"
 ERR_RPC_SCHEMA = "ERR_CUSTODY_RPC_SCHEMA"
 ERR_RPC_SIZE = "ERR_CUSTODY_RPC_SIZE"
 ERR_RPC_PROTOCOL = "ERR_CUSTODY_RPC_PROTOCOL"
-ERR_RPC_TIMEOUT = "ERR_CUSTODY_RPC_TIMEOUT"
-ERR_RPC_UNAVAILABLE = "ERR_CUSTODY_RPC_UNAVAILABLE"
+ERR_RPC_TIMEOUT = cust.ERR_RPC_TIMEOUT
+ERR_RPC_UNAVAILABLE = cust.ERR_RPC_UNAVAILABLE
 ERR_TLS = "ERR_CUSTODY_TRANSPORT_TLS"
+ERR_RPC_PERMIT = "ERR_CUSTODY_RPC_PERMIT"
+
+# Server-local finite authority. The 1.01 bound is a declared relative
+# monotonic clock-rate assumption, not synchronization or physical time proof.
+MAX_PERMIT_TTL_MS = 5_000
+MIN_PERMIT_TTL_MS = 20
+MAX_LIVE_PERMITS = 64
+MAX_PERMITS_PER_CLIENT = 8
+PERMIT_RATE_RATIO_MAX = 1.01
+PERMIT_MARGIN_S = 0.025
+_MUTATION_OPS = frozenset(("record_witness_signed", "commit_state_transition"))
+_PERMIT_BINDING_FIELDS = frozenset((
+    "mutation_op", "run_id", "peer_id", "request_id",
+    "expected_seq", "expected_record_digest", "params_sha256",
+))
+_PERMIT_REQUEST_FIELDS = _PERMIT_BINDING_FIELDS | {"challenge", "ttl_ms"}
+_PERMIT_RESULT_FIELDS = _PERMIT_REQUEST_FIELDS | {"permit_id", "owner_epoch"}
+
 
 _STATE_TRANSITIONS = frozenset((
     "reserve_attempt", "intent", "commit_complete", "state_sync", "disable", "reenable",
 ))
 _ALLOWED_ROLES = frozenset(("witness", "relying"))
 _ROLE_OPS = {
-    "witness": frozenset(("read_extended", "lookup_request", "record_witness_signed")),
+    "witness": frozenset(("read_extended", "lookup_request", "issue_permit", "record_witness_signed")),
     "relying": frozenset((
         "read_extended", "lookup_request", "check_enrollment",
-        "get_slot_state", "commit_state_transition",
+        "get_slot_state", "issue_permit", "commit_state_transition",
     )),
 }
 _INVENTORY_KEYS = frozenset(("config_sha256", "generation", "topology", "seal", "store_meta", "routes"))
@@ -93,6 +120,7 @@ def _b64_len(raw_len: int) -> int:
 
 
 MAX_REQ_BYTES: dict[str, int] = {
+    "issue_permit": 2_048,
     "read_extended": 2_048,
     "lookup_request": 2_048,
     "check_enrollment": cust.MAX_ENROLLMENT_BYTES + 2_048,
@@ -101,6 +129,7 @@ MAX_REQ_BYTES: dict[str, int] = {
     "commit_state_transition": 2 * _b64_len(cust.MAX_STATE_BYTES) + 4_096,
 }
 MAX_RESP_BYTES: dict[str, int] = {
+    "issue_permit": 2_048,
     "read_extended": cust.MAX_EXTENDED_READ_BYTES + 1_024,
     "lookup_request": cust.MAX_LOOKUP_BYTES + 1_024,
     "check_enrollment": 2_048,
@@ -108,6 +137,41 @@ MAX_RESP_BYTES: dict[str, int] = {
     "record_witness_signed": cust.MAX_RECEIPT_BYTES + 1_024,
     "commit_state_transition": cust.MAX_RECEIPT_BYTES + 1_024,
 }
+
+
+def _mutation_binding(op: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Bind canonical mutation bytes, not the disposable permit or TCP connection."""
+    require(op in _MUTATION_OPS and type(params) is dict, ERR_RPC_SCHEMA, "invalid mutation")
+    require(
+        {"run_id", "peer_id", "request_id", "expected_seq", "expected_record_digest"}.issubset(params),
+        ERR_RPC_SCHEMA, "missing mutation binding",
+    )
+    binding = {
+        "mutation_op": op,
+        **{k: params[k] for k in ("run_id", "peer_id", "request_id", "expected_seq", "expected_record_digest")},
+        "params_sha256": cust.sha256_bytes(
+            b"ailee-custodian-rpc/2/mutation\x00" + cust._canon({"op": op, "params": params})
+        ).hex(),
+    }
+    _validate_permit_binding(binding)
+    return binding
+
+
+def _validate_permit_binding(binding: dict[str, Any]) -> None:
+    require(type(binding) is dict and binding.keys() == _PERMIT_BINDING_FIELDS, ERR_RPC_SCHEMA, "invalid permit binding fields")
+    require(type(binding["mutation_op"]) is str and binding["mutation_op"] in _MUTATION_OPS, ERR_RPC_SCHEMA, "invalid permit mutation")
+    for k in ("run_id", "request_id", "expected_record_digest", "params_sha256"):
+        require(cust._is_hex64_nz(binding[k]), ERR_RPC_SCHEMA, f"invalid permit {k}")
+    require(type(binding["peer_id"]) is str and c._NODE_ID_RE.fullmatch(binding["peer_id"]) is not None, ERR_RPC_SCHEMA, "invalid permit peer")
+    require(contract.is_strict_int(binding["expected_seq"], 1, cust.MAX_CHAIN_SEQ - 1), ERR_RPC_SCHEMA, "invalid permit sequence")
+
+
+@dataclass(frozen=True)
+class _AdmissionPermit:
+    client_spki: str
+    owner_epoch: int
+    binding_bytes: bytes
+    expires_at: float
 
 
 def _check_custodian_endpoint(
@@ -150,6 +214,26 @@ def _remaining(deadline: float) -> float:
     if left <= 0.0:
         raise OperatorError(ERR_RPC_TIMEOUT, "RPC monotonic deadline exceeded")
     return left
+
+
+def _stat_identity(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, stat.S_IMODE(info.st_mode), info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _file_snapshot(path: Path, limit: int, *, secret: bool = False, code: str = ERR_TLS) -> tuple[tuple[int, ...], str]:
+    raw, info = c.read_checked_file(path, limit, secret=secret, code=code)
+    return _stat_identity(info), cust.sha256_bytes(raw).hex()
+
+
+def _parse_content_length(cl_headers: list[str], *, code: str) -> int:
+    require(
+        len(cl_headers) == 1
+        and 1 <= len(cl_headers[0]) <= _MAX_CONTENT_LENGTH_DIGITS
+        and _DIGITS_RE.fullmatch(cl_headers[0]) is not None
+        and (cl_headers[0] == "0" or not cl_headers[0].startswith("0")),
+        code, "invalid Content-Length header",
+    )
+    return int(cl_headers[0])
 
 
 def _parse_canonical_json(raw: bytes, *, max_bytes: int, code: str = ERR_RPC_SCHEMA) -> dict[str, Any]:
@@ -366,8 +450,13 @@ def _check_response_headers_and_read(
     reader = transport._DeadlineSocketReader(sock, deadline)
     try:
         status_line = reader.read_crlf_line(transport.MAX_STATUS_LINE_BYTES, too_long_code=ERR_RPC_PROTOCOL)
-        if status_line is transport._EOF_MARKER or status_line == b"":
-            raise OperatorError(ERR_RPC_PROTOCOL, "empty RPC response")
+        if status_line is transport._EOF_MARKER:
+            # A peer that closes without a response may have stopped or
+            # expired. Nothing authenticates why it closed; never interpret
+            # that as successful delivery or a definite pre-commit failure.
+            raise OperatorError(ERR_RPC_UNAVAILABLE, "connection closed before RPC response")
+        if status_line == b"":
+            raise OperatorError(ERR_RPC_PROTOCOL, "empty RPC status line")
         parts = status_line.split(b" ", 2)
         if len(parts) < 2 or parts[0] != b"HTTP/1.1" or transport._STATUS_CODE_RE.fullmatch(parts[1].decode("ascii", "ignore")) is None:
             raise OperatorError(ERR_RPC_PROTOCOL, "malformed HTTP status line")
@@ -386,9 +475,7 @@ def _check_response_headers_and_read(
         raise OperatorError(ERR_RPC_PROTOCOL, "redirects refused")
     require("transfer-encoding" not in headers, ERR_RPC_PROTOCOL, "Transfer-Encoding forbidden")
     ct_headers = headers.get("content-type", [])
-    cl_headers = headers.get("content-length", [])
-    require(len(cl_headers) == 1 and _DIGITS_RE.fullmatch(cl_headers[0]) is not None, ERR_RPC_PROTOCOL, "missing Content-Length")
-    expected_len = int(cl_headers[0])
+    expected_len = _parse_content_length(headers.get("content-length", []), code=ERR_RPC_PROTOCOL)
     limit = max_bytes if status == 200 else _MAX_ERR_BODY_BYTES
     if expected_len > limit:
         raise OperatorError(ERR_RPC_SIZE, "RPC response exceeds byte bound")
@@ -442,13 +529,31 @@ class RemoteCustodianBackend:
         config.validate()
         self.config = config
 
-    def _call(self, op: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _call(
+        self, op: str, params: dict[str, Any], *,
+        _deadline: float | None = None, _permit_id: str | None = None,
+    ) -> dict[str, Any]:
         require(op in MAX_REQ_BYTES, ERR_RPC_ROUTE, "disallowed RPC operation")
+        start = time.monotonic()
+        rpc_deadline = start + float(self.config.read_timeout_s)
+        if _deadline is not None:
+            rpc_deadline = min(rpc_deadline, _deadline)
+        _remaining(rpc_deadline)
+        connect_deadline = min(start + float(self.config.connect_timeout_s), rpc_deadline)
+
         material = self.config.validate()
+        _remaining(rpc_deadline)
         host, port = material["host"], material["port"]
-        payload = cust._canon({"version": RPC_VERSION, "op": op, "params": params})
+        envelope = {"version": RPC_VERSION, "op": op, "params": params}
+        if op in _MUTATION_OPS:
+            require(cust._is_hex64_nz(_permit_id), ERR_RPC_PERMIT, "a live admission permit is required")
+            envelope["permit_id"] = _permit_id
+        else:
+            require(_permit_id is None, ERR_RPC_SCHEMA, "permit only accepted on mutation")
+        payload = cust._canon(envelope)
         require(len(payload) <= MAX_REQ_BYTES[op], ERR_RPC_SIZE, "RPC request exceeds per-operation cap")
         ctx = _build_ssl_context("client", material)
+        _remaining(rpc_deadline)
         req_head = (
             f"POST {RPC_PREFIX}{op} HTTP/1.1\r\n"
             f"Host: {host}:{port}\r\n"
@@ -460,7 +565,6 @@ class RemoteCustodianBackend:
         raw_sock: socket.socket | None = None
         tls_sock: ssl.SSLSocket | None = None
         try:
-            connect_deadline = time.monotonic() + float(self.config.connect_timeout_s)
             try:
                 raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 raw_sock.settimeout(_remaining(connect_deadline))
@@ -471,6 +575,10 @@ class RemoteCustodianBackend:
                 tls_sock.do_handshake()
             except TimeoutError as exc:
                 raise OperatorError(ERR_RPC_TIMEOUT, "TLS connect/handshake timed out") from exc
+            except ssl.SSLEOFError as exc:
+                # A draining or revoked listener may close before handshake.
+                # No authentication succeeded, and no RPC was sent.
+                raise OperatorError(ERR_RPC_UNAVAILABLE, "connection closed during TLS handshake") from exc
             except ssl.SSLError as exc:
                 raise OperatorError(ERR_TLS, "TLS 1.3 mTLS handshake failed") from exc
             except OSError as exc:
@@ -486,7 +594,7 @@ class RemoteCustodianBackend:
                 err_code=ERR_TLS,
             )
 
-            rpc_deadline = time.monotonic() + float(self.config.read_timeout_s)
+            _remaining(rpc_deadline)
             try:
                 transport._send_all_deadline(tls_sock, req_head + payload, rpc_deadline)
             except TimeoutError as exc:
@@ -512,6 +620,35 @@ class RemoteCustodianBackend:
                 except OSError:
                     pass
 
+    def _mutate(
+        self, op: str, params: dict[str, Any], *, _deadline: float | None = None,
+    ) -> dict[str, Any]:
+        # Use one client-side absolute budget for the entire permit/write pair.
+        # A permit minted before its authenticated response was received can
+        # last at most its advertised lifetime from receipt, under the stated
+        # relative monotonic rate bound. Never send if that upper bound will
+        # not fit the remaining local deadline.
+        deadline = time.monotonic() + float(self.config.read_timeout_s)
+        if _deadline is not None:
+            deadline = min(deadline, _deadline)
+        binding = _mutation_binding(op, params)
+        available = _remaining(deadline)
+        ttl_ms = min(MAX_PERMIT_TTL_MS, int(max(0.0, available - PERMIT_MARGIN_S) * 500 / PERMIT_RATE_RATIO_MAX))
+        require(ttl_ms >= MIN_PERMIT_TTL_MS, ERR_RPC_TIMEOUT, "insufficient budget for admission permit")
+        request = {**binding, "challenge": secrets.token_hex(32), "ttl_ms": ttl_ms}
+        permit = self._call("issue_permit", request, _deadline=deadline)
+        require(type(permit) is dict and permit.keys() == _PERMIT_RESULT_FIELDS, ERR_RPC_PROTOCOL, "invalid admission permit response")
+        require(
+            all(permit[k] == request[k] for k in _PERMIT_REQUEST_FIELDS - {"ttl_ms"})
+            and contract.is_strict_int(permit["ttl_ms"], MIN_PERMIT_TTL_MS, ttl_ms)
+            and contract.is_strict_int(permit["owner_epoch"], 1, (1 << 63) - 1)
+            and cust._is_hex64_nz(permit["permit_id"]),
+            ERR_RPC_PERMIT, "admission permit binding mismatch",
+        )
+        upper_bound = permit["ttl_ms"] / 1_000 * PERMIT_RATE_RATIO_MAX + PERMIT_MARGIN_S
+        require(_remaining(deadline) > upper_bound, ERR_RPC_TIMEOUT, "permit lifetime cannot fit caller budget")
+        return self._call(op, params, _deadline=deadline, _permit_id=permit["permit_id"])
+
     def fresh_read_extended(
         self,
         *,
@@ -521,6 +658,7 @@ class RemoteCustodianBackend:
         from_seq: int,
         from_record_digest: str,
         max_steps: int = cust.MAX_PROOF_STEP,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         result = self._call("read_extended", {
             "run_id": run_id,
@@ -529,7 +667,7 @@ class RemoteCustodianBackend:
             "from_seq": from_seq,
             "from_record_digest": from_record_digest,
             "max_steps": max_steps,
-        })
+        }, _deadline=_deadline)
         require(result.keys() == {"response"} and type(result["response"]) is dict, ERR_RPC_PROTOCOL, "invalid read_extended result")
         return result["response"]
 
@@ -540,23 +678,24 @@ class RemoteCustodianBackend:
         peer_id: str,
         request_id: str,
         challenge: str,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         result = self._call("lookup_request", {
             "run_id": run_id,
             "peer_id": peer_id,
             "request_id": request_id,
             "challenge": challenge,
-        })
+        }, _deadline=_deadline)
         require(result.keys() == {"response"} and type(result["response"]) is dict, ERR_RPC_PROTOCOL, "invalid lookup_request result")
         return result["response"]
 
-    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any]) -> str:
-        result = self._call("check_enrollment", {"run_id": run_id, "inventory": inventory})
+    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any], _deadline: float | None = None) -> str:
+        result = self._call("check_enrollment", {"run_id": run_id, "inventory": inventory}, _deadline=_deadline)
         require(result.keys() == {"enrollment_digest"}, ERR_RPC_PROTOCOL, "invalid check_enrollment result")
         return cust._check_hex64(result["enrollment_digest"], "enrollment_digest")
 
-    def get_slot_state(self, *, run_id: str, peer_id: str) -> tuple[bytes, bytes | None, int, str]:
-        result = self._call("get_slot_state", {"run_id": run_id, "peer_id": peer_id})
+    def get_slot_state(self, *, run_id: str, peer_id: str, _deadline: float | None = None) -> tuple[bytes, bytes | None, int, str]:
+        result = self._call("get_slot_state", {"run_id": run_id, "peer_id": peer_id}, _deadline=_deadline)
         require(
             result.keys() == {"signed_envelope_b64", "state_blob_b64", "seq", "record_digest"},
             ERR_RPC_PROTOCOL, "invalid get_slot_state result",
@@ -580,10 +719,11 @@ class RemoteCustodianBackend:
         expected_seq: int,
         expected_record_digest: str,
         request_id: str,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         require(type(witness_envelope) is bytes and 1 <= len(witness_envelope) <= contract.MAX_WITNESS_BYTES, cust.ERR_SCOPE, "invalid witness_envelope")
         require(type(bundle_raw) is bytes and 1 <= len(bundle_raw) <= contract.MAX_BUNDLE_BYTES, cust.ERR_SCOPE, "invalid bundle_raw")
-        result = self._call("record_witness_signed", {
+        result = self._mutate("record_witness_signed", {
             "run_id": run_id,
             "peer_id": peer_id,
             "witness_envelope_b64": _encode_b64(witness_envelope),
@@ -591,7 +731,7 @@ class RemoteCustodianBackend:
             "expected_seq": expected_seq,
             "expected_record_digest": expected_record_digest,
             "request_id": request_id,
-        })
+        }, _deadline=_deadline)
         require(result.keys() == {"receipt"} and type(result["receipt"]) is dict, ERR_RPC_PROTOCOL, "invalid record_witness_signed result")
         return result["receipt"]
 
@@ -609,11 +749,12 @@ class RemoteCustodianBackend:
         package_sha256: str | None = None,
         decision_sha256: str | None = None,
         reason: str | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         if old_state_raw is not None:
             require(type(old_state_raw) is bytes and 1 <= len(old_state_raw) <= cust.MAX_STATE_BYTES, cust.ERR_QUOTA, "invalid old_state_raw")
         require(type(new_state_raw) is bytes and 1 <= len(new_state_raw) <= cust.MAX_STATE_BYTES, cust.ERR_QUOTA, "invalid new_state_raw")
-        result = self._call("commit_state_transition", {
+        result = self._mutate("commit_state_transition", {
             "run_id": run_id,
             "peer_id": peer_id,
             "transition": transition,
@@ -625,7 +766,7 @@ class RemoteCustodianBackend:
             "package_sha256": package_sha256,
             "decision_sha256": decision_sha256,
             "reason": reason,
-        })
+        }, _deadline=_deadline)
         require(result.keys() == {"receipt"} and type(result["receipt"]) is dict, ERR_RPC_PROTOCOL, "invalid commit_state_transition result")
         return result["receipt"]
 
@@ -675,8 +816,8 @@ def handle_read_extended(
     custodian: cust.Custodian,
     binding: ClientRoleBinding,
     params: dict[str, Any],
-    rpc_guard: tuple[int, str],
-    _deadline: float,
+    rpc_guard: cust.RpcGuard,
+    deadline: float,
 ) -> dict[str, Any]:
     require(
         params.keys() == {"run_id", "peer_id", "challenge", "from_seq", "from_record_digest", "max_steps"},
@@ -689,7 +830,7 @@ def handle_read_extended(
     require(cust._is_hex64_nz(params["from_record_digest"]), ERR_RPC_SCHEMA, "invalid from_record_digest")
     require(contract.is_strict_int(params["max_steps"], 0, cust.MAX_PROOF_STEP), ERR_RPC_SCHEMA, "invalid max_steps")
     _authorize_scope(binding, "read_extended", params["run_id"], params["peer_id"])
-    _remaining(_deadline)
+    _remaining(deadline)
     resp = custodian.fresh_read_extended(
         run_id=params["run_id"],
         peer_id=params["peer_id"],
@@ -698,6 +839,7 @@ def handle_read_extended(
         from_record_digest=params["from_record_digest"],
         max_steps=params["max_steps"],
         _rpc_guard=rpc_guard,
+        _deadline=deadline,
     )
     return {"response": resp}
 
@@ -706,8 +848,8 @@ def handle_lookup_request(
     custodian: cust.Custodian,
     binding: ClientRoleBinding,
     params: dict[str, Any],
-    rpc_guard: tuple[int, str],
-    _deadline: float,
+    rpc_guard: cust.RpcGuard,
+    deadline: float,
 ) -> dict[str, Any]:
     require(
         params.keys() == {"run_id", "peer_id", "request_id", "challenge"},
@@ -718,13 +860,14 @@ def handle_lookup_request(
     require(cust._is_hex64_nz(params["request_id"]), ERR_RPC_SCHEMA, "invalid request_id")
     require(cust._is_hex64_nz(params["challenge"]), ERR_RPC_SCHEMA, "invalid challenge")
     _authorize_scope(binding, "lookup_request", params["run_id"], params["peer_id"])
-    _remaining(_deadline)
+    _remaining(deadline)
     resp = custodian.lookup_request(
         run_id=params["run_id"],
         peer_id=params["peer_id"],
         request_id=params["request_id"],
         challenge=params["challenge"],
         _rpc_guard=rpc_guard,
+        _deadline=deadline,
     )
     return {"response": resp}
 
@@ -733,8 +876,8 @@ def handle_check_enrollment(
     custodian: cust.Custodian,
     binding: ClientRoleBinding,
     params: dict[str, Any],
-    rpc_guard: tuple[int, str],
-    _deadline: float,
+    rpc_guard: cust.RpcGuard,
+    deadline: float,
 ) -> dict[str, Any]:
     require(params.keys() == {"run_id", "inventory"}, ERR_RPC_SCHEMA, "invalid check_enrollment params")
     require(cust._is_hex64_nz(params["run_id"]), ERR_RPC_SCHEMA, "invalid run_id")
@@ -746,8 +889,10 @@ def handle_check_enrollment(
     require(contract.is_strict_int(inv["generation"], 1, c.MAX_GENERATION), ERR_RPC_SCHEMA, "invalid inventory generation")
     require(type(inv["topology"]) is dict and type(inv["routes"]) is dict, ERR_RPC_SCHEMA, "invalid inventory structures")
     _authorize_scope(binding, "check_enrollment", params["run_id"])
-    _remaining(_deadline)
-    enr_digest = custodian.check_enrollment(run_id=params["run_id"], inventory=inv, _rpc_guard=rpc_guard)
+    _remaining(deadline)
+    enr_digest = custodian.check_enrollment(
+        run_id=params["run_id"], inventory=inv, _rpc_guard=rpc_guard, _deadline=deadline
+    )
     return {"enrollment_digest": enr_digest}
 
 
@@ -755,16 +900,16 @@ def handle_get_slot_state(
     custodian: cust.Custodian,
     binding: ClientRoleBinding,
     params: dict[str, Any],
-    rpc_guard: tuple[int, str],
-    _deadline: float,
+    rpc_guard: cust.RpcGuard,
+    deadline: float,
 ) -> dict[str, Any]:
     require(params.keys() == {"run_id", "peer_id"}, ERR_RPC_SCHEMA, "invalid get_slot_state params")
     require(cust._is_hex64_nz(params["run_id"]), ERR_RPC_SCHEMA, "invalid run_id")
     require(type(params["peer_id"]) is str and c._NODE_ID_RE.fullmatch(params["peer_id"]) is not None, ERR_RPC_SCHEMA, "invalid peer_id")
     _authorize_scope(binding, "get_slot_state", params["run_id"], params["peer_id"])
-    _remaining(_deadline)
+    _remaining(deadline)
     env, blob, seq, r_digest = custodian.get_slot_state(
-        run_id=params["run_id"], peer_id=params["peer_id"], _rpc_guard=rpc_guard
+        run_id=params["run_id"], peer_id=params["peer_id"], _rpc_guard=rpc_guard, _deadline=deadline
     )
     return {
         "signed_envelope_b64": _encode_b64(env),
@@ -778,7 +923,7 @@ def handle_record_witness_signed(
     custodian: cust.Custodian,
     binding: ClientRoleBinding,
     params: dict[str, Any],
-    rpc_guard: tuple[int, str],
+    rpc_guard: cust.RpcGuard,
     deadline: float,
 ) -> dict[str, Any]:
     require(
@@ -815,8 +960,8 @@ def handle_commit_state_transition(
     custodian: cust.Custodian,
     binding: ClientRoleBinding,
     params: dict[str, Any],
-    rpc_guard: tuple[int, str],
-    _deadline: float,
+    rpc_guard: cust.RpcGuard,
+    deadline: float,
 ) -> dict[str, Any]:
     require(
         params.keys() == {
@@ -846,7 +991,7 @@ def handle_commit_state_transition(
         except OperatorError as exc:
             raise OperatorError(ERR_RPC_SCHEMA, exc.detail) from exc
     _authorize_scope(binding, "commit_state_transition", params["run_id"], params["peer_id"])
-    _remaining(_deadline)
+    _remaining(deadline)
     receipt = custodian.commit_state_transition(
         run_id=params["run_id"],
         peer_id=params["peer_id"],
@@ -860,6 +1005,7 @@ def handle_commit_state_transition(
         decision_sha256=dec_sha,
         reason=reason,
         _rpc_guard=rpc_guard,
+        _deadline=deadline,
     )
     return {"receipt": receipt}
 
@@ -892,11 +1038,13 @@ class CustodianRpcConfig:
     authorized_clients: tuple[ClientRoleBinding, ...]
     enabled: bool = False
     request_timeout_s: float = 5.0
+    drain_timeout_s: float = 5.0
     max_concurrent: int = 8
     rate_limit_requests: int = 60
     rate_limit_window_s: float = 10.0
     allow_loopback_test: bool = False
     listener_state_dir: Path | None = None
+    clients_file_path: Path | None = None
 
 
 def _http_status_for_error(code: str) -> int:
@@ -912,7 +1060,7 @@ def _http_status_for_error(code: str) -> int:
         return 408
     if code in (cust.ERR_DISABLED, ERR_RPC_DISABLED, ERR_RPC_UNAVAILABLE):
         return 503
-    if code in (ERR_RPC_VERSION, ERR_RPC_SCHEMA, ERR_RPC_PROTOCOL, cust.ERR_SCOPE):
+    if code in (ERR_RPC_VERSION, ERR_RPC_SCHEMA, ERR_RPC_PROTOCOL, ERR_RPC_PERMIT, cust.ERR_SCOPE):
         return 400
     return 422
 
@@ -948,17 +1096,48 @@ def _format_rpc_response(status: int, body: bytes, *, extra_headers: dict[str, s
 
 
 class CustodianRpcServer:
-    """Default-disabled, non-root, foreground, bounded TLS 1.3 mTLS RPC server."""
+    """Default-disabled, non-root, foreground, bounded TLS 1.3 mTLS RPC server.
+
+    Lifecycle state machine:
+        STARTING -> RUNNING -> DRAINING -> CLOSED
+
+    Strict lock order (outermost -> innermost; never invert):
+        1. listener_state_dir flock (optional in disposable loopback test mode only)
+        2. custodian_dir/.rpc-listener.lock flock (single custodian-scoped ownership domain)
+        3. custodian_dir directory_lock (per-operation OS lock)
+        4. custodian.db SQLite BEGIN IMMEDIATE transaction lock
+        5. self._lifecycle_lock / self._lifecycle_cond (leaf lock: NEVER held across
+           socket I/O, accept, thread.join, Cond.wait, directory_lock, SQLite, or subprocesses)
+    """
 
     def __init__(self, config: CustodianRpcConfig) -> None:
         c.require_non_root()
         require(config.enabled is True, ERR_RPC_DISABLED, "custodian RPC listener is disabled by default")
+        require(type(config.allow_loopback_test) is bool, cust.ERR_SCOPE, "allow_loopback_test must be boolean")
         require(contract.is_strict_int(config.expected_generation, 1, c.MAX_GENERATION), cust.ERR_SCOPE, "invalid expected_generation")
         timeout_s = _check_timeout(config.request_timeout_s, "request_timeout_s")
+        require(
+            type(config.drain_timeout_s) in (int, float)
+            and math.isfinite(float(config.drain_timeout_s))
+            and 0.1 <= float(config.drain_timeout_s) <= 30.0,
+            cust.ERR_SCOPE, "drain_timeout_s must be in [0.1, 30.0]",
+        )
+        drain_timeout_s = float(config.drain_timeout_s)
         require(contract.is_strict_int(config.max_concurrent, 1, transport.MAX_CONCURRENT_LIMIT), cust.ERR_SCOPE, "invalid max_concurrent")
         require(contract.is_strict_int(config.rate_limit_requests, 1, 10_000), cust.ERR_SCOPE, "invalid rate_limit_requests")
         require(type(config.rate_limit_window_s) in (int, float) and 0.1 <= float(config.rate_limit_window_s) <= 3600.0,
                 cust.ERR_SCOPE, "invalid rate_limit_window_s")
+        # Validate endpoint syntax before checking the mandatory production
+        # lease path, so invalid endpoints retain the established refusal code.
+        _check_custodian_endpoint(
+            config.endpoint, allow_loopback_test=config.allow_loopback_test,
+            allow_port_zero=config.allow_loopback_test,
+        )
+        if not config.allow_loopback_test:
+            require(
+                config.listener_state_dir is not None,
+                cust.ERR_SCOPE, "explicit listener_state_dir required in production mode",
+            )
         require(
             type(config.authorized_clients) is tuple and 1 <= len(config.authorized_clients) <= _MAX_AUTHORIZED_CLIENTS,
             cust.ERR_SCOPE, "supply 1..64 authorized client bindings",
@@ -969,6 +1148,31 @@ class CustodianRpcServer:
             b.validate()
             require(b.spki_sha256 not in bindings, "ERR_OP_CREDENTIAL_REUSE", "duplicate client SPKI binding")
             bindings[b.spki_sha256] = b
+
+        self._lifecycle_lock = threading.Lock()
+        self._lifecycle_cond = threading.Condition(self._lifecycle_lock)
+        self._state = _STATE_STARTING
+        self._lease_owned = False
+        self._config_invalidated = False
+        self._revoked = False
+        self._written_owner_state = False
+        self._active_workers: dict[int, tuple[ssl.SSLSocket, threading.Thread | None]] = {}
+        # Volatile owner-scoped authority: no token survives restart or drain.
+        self._permits: dict[str, _AdmissionPermit] = {}
+        self._next_worker_id = 1
+        self._serve_loops = 0
+        self._serve_thread_ident: int | None = None
+        self._stop_event = threading.Event()
+        self._lease_ctx = None
+        self._custodian_dir_fd: int | None = None
+        self._custodian_lease_fd: int | None = None
+        self._listen_sock: ssl.SSLSocket | None = None
+        self._raw_sock: socket.socket | None = None
+        self._owner_epoch = 0
+        self._owner_id = ""
+        self._listener_config_sha256 = ""
+        self._drain_timeout_s = drain_timeout_s
+        self._max_concurrent = config.max_concurrent
 
         material = _load_tls_files(
             side="server",
@@ -988,90 +1192,512 @@ class CustodianRpcServer:
         for spki in bindings:
             require(spki not in reserved_spkis, "ERR_OP_CREDENTIAL_REUSE", "client SPKI overlaps server or CA key")
 
-        # Validate custodian config, generation, verifier hash, key, and DB BEFORE binding.
-        custodian = cust.Custodian(config.custodian_dir)
-        with c.directory_lock(config.custodian_dir, shared=True):
-            c_cfg, c_sha = custodian._load_config()
-            require(c_cfg["enabled"] is True, cust.ERR_DISABLED, "custodian is disabled")
-            require(c_cfg["generation"] == config.expected_generation, cust.ERR_CAS, "custodian generation mismatch")
-            c.check_pinned_binary(c_cfg["verifier_bin"], c_cfg["verifier_sha256"], kind="verifier")
-            custodian._load_key(c_cfg["custodian_pub_hex"])
-            with custodian._db_tx() as db:
-                cust._check_schema(db)
-                cust._load_meta(db, c_cfg["custodian_pub_hex"])
+        # Snapshot startup file identities and SHA-256 digests for live integrity verification.
+        file_snaps: dict[str, tuple[Path, int, bool, tuple[int, ...], str]] = {
+            "server_ca": (config.server_ca_path, transport.MAX_CERT_BYTES, False, *_file_snapshot(config.server_ca_path, transport.MAX_CERT_BYTES, secret=False)),
+            "client_ca": (config.client_ca_path, transport.MAX_CERT_BYTES, False, *_file_snapshot(config.client_ca_path, transport.MAX_CERT_BYTES, secret=False)),
+            "server_cert": (config.server_cert_path, transport.MAX_CERT_BYTES, False, *_file_snapshot(config.server_cert_path, transport.MAX_CERT_BYTES, secret=False)),
+            "server_key": (config.server_key_path, transport.MAX_KEY_BYTES, True, *_file_snapshot(config.server_key_path, transport.MAX_KEY_BYTES, secret=True)),
+        }
+        if config.clients_file_path is not None:
+            file_snaps["clients_file"] = (
+                config.clients_file_path, _MAX_CLIENTS_FILE_BYTES, True,
+                *_file_snapshot(config.clients_file_path, _MAX_CLIENTS_FILE_BYTES, secret=True, code=cust.ERR_SCOPE),
+            )
 
+        ctx = _build_ssl_context("server", material)
+        custodian = cust.Custodian(config.custodian_dir)
+        # Pre-check custodian enabled/generation read-only before claiming leases so
+        # misconfigured startups fail cleanly with ERR_DISABLED/ERR_CAS.
+        with c.directory_lock(config.custodian_dir, shared=True, timeout=5.0):
+            pre_cfg, _ = custodian._load_config()
+            require(pre_cfg["enabled"] is True, cust.ERR_DISABLED, "custodian is disabled")
+            require(pre_cfg["generation"] == config.expected_generation, cust.ERR_CAS, "custodian generation mismatch")
         lease_ctx = None
-        if config.listener_state_dir is not None:
-            c._check_disjoint_paths([config.custodian_dir, config.listener_state_dir], "custodian and listener state")
-            lease_ctx = c.directory_lock(config.listener_state_dir, timeout=0)
-            lease_ctx.__enter__()
-            try:
+        lease_dir_info: os.stat_result | None = None
+        marker_snap: tuple[tuple[int, ...], str] | None = None
+        cust_dir_fd: int | None = None
+        cust_lease_fd: int | None = None
+        cust_dir_info: os.stat_result | None = None
+        cust_lease_info: os.stat_result | None = None
+        raw_sock: socket.socket | None = None
+        written_owner = False
+        owner_epoch = 0
+        owner_id = ""
+        try:
+            # Lock 1: explicit listener_state_dir lease (mandatory in production mode).
+            if config.listener_state_dir is not None:
+                c._check_disjoint_paths([config.custodian_dir, config.listener_state_dir], "custodian and listener state")
+                lease_ctx = c.directory_lock(config.listener_state_dir, timeout=0)
+                lease_ctx.__enter__()
+                lease_dir_info = c.check_private_dir(config.listener_state_dir, code="ERR_OP_IDENTITY")
                 marker_path = config.listener_state_dir / "managed"
                 if marker_path.exists() or marker_path.is_symlink():
-                    marker, _ = c.read_checked_file(marker_path, 64, secret=True, code="ERR_OP_IDENTITY")
+                    marker, m_info = c.read_checked_file(marker_path, 64, secret=True, code="ERR_OP_IDENTITY")
                     require(marker == LISTENER_LEASE_MARKER, "ERR_OP_IDENTITY", "unmanaged listener_state_dir")
                 else:
                     c.atomic_write_new_mode(marker_path, LISTENER_LEASE_MARKER, 0o600)
-            except BaseException:
-                lease_ctx.__exit__(None, None, None)
-                raise
+                    marker, m_info = c.read_checked_file(marker_path, 64, secret=True, code="ERR_OP_IDENTITY")
+                marker_snap = (_stat_identity(m_info), cust.sha256_bytes(marker).hex())
 
-        ctx = _build_ssl_context("server", material)
-        try:
-            raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            raw_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            raw_sock.bind((material["host"], material["port"]))
-            raw_sock.listen(min(config.max_concurrent * 2, 64))
-        except OSError as exc:
+            # Lock 2: single stable custodian-scoped ownership domain (.rpc-listener.lock).
+            # Changing caller-selected listener_state_dir cannot create a second owner.
+            cust_dir_info = c.check_private_dir(config.custodian_dir, code=cust.ERR_CORRUPT)
+            cust_dir_fd = os.open(config.custodian_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            require(os.path.samestat(cust_dir_info, os.fstat(cust_dir_fd)), cust.ERR_CORRUPT, "custodian directory changed")
+            cust_lease_fd = os.open(
+                cust.LISTENER_LOCK_FILE,
+                os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=cust_dir_fd,
+            )
+            cust_lease_info = os.fstat(cust_lease_fd)
+            require(
+                stat.S_ISREG(cust_lease_info.st_mode)
+                and cust_lease_info.st_uid == os.geteuid()
+                and cust_lease_info.st_nlink == 1
+                and stat.S_IMODE(cust_lease_info.st_mode) == 0o600,
+                cust.ERR_CORRUPT, "unsafe custodian listener lock file",
+            )
+            import fcntl as _fcntl
+            try:
+                _fcntl.flock(cust_lease_fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise OperatorError("ERR_OP_BUSY", "custodian already has an active RPC listener") from exc
+            require(
+                os.path.samestat(
+                    cust_lease_info,
+                    os.stat(cust.LISTENER_LOCK_FILE, dir_fd=cust_dir_fd, follow_symlinks=False),
+                )
+                and os.path.samestat(cust_dir_info, c.check_private_dir(config.custodian_dir, code=cust.ERR_CORRUPT)),
+                cust.ERR_CORRUPT, "custodian listener lock identity changed",
+            )
+            os.lseek(cust_lease_fd, 0, os.SEEK_SET)
+            lock_bytes = os.read(cust_lease_fd, 128)
+            require(lock_bytes in (b"", LISTENER_LEASE_MARKER), cust.ERR_CORRUPT, "corrupt custodian listener lock marker")
+
+            # Lock 3: validate custodian config/generation/verifier/key/DB and bind socket.
+            with c.directory_lock(config.custodian_dir, timeout=5.0):
+                c_cfg, c_sha = custodian._load_config()
+                require(c_cfg["enabled"] is True, cust.ERR_DISABLED, "custodian is disabled")
+                require(c_cfg["generation"] == config.expected_generation, cust.ERR_CAS, "custodian generation mismatch")
+                c.check_pinned_binary(c_cfg["verifier_bin"], c_cfg["verifier_sha256"], kind="verifier")
+                custodian._load_key(c_cfg["custodian_pub_hex"])
+                with custodian._db_tx() as db:
+                    cust._check_schema(db)
+                    cust._load_meta(db, c_cfg["custodian_pub_hex"])
+
+                prev_owner = cust._load_listener_state_locked(config.custodian_dir)
+                if lock_bytes == LISTENER_LEASE_MARKER and prev_owner is None:
+                    raise OperatorError(cust.ERR_CORRUPT, "missing rpc-listener.json after prior initialization")
+                if prev_owner is not None:
+                    require(
+                        prev_owner["custodian_id"] == c_cfg["custodian_id"]
+                        and prev_owner["custodian_pub_hex"] == c_cfg["custodian_pub_hex"],
+                        cust.ERR_CORRUPT, "existing rpc-listener.json disagrees with custodian identity",
+                    )
+                    owner_epoch = int(prev_owner["owner_epoch"]) + 1
+                else:
+                    owner_epoch = 1
+                owner_id = secrets.token_hex(32)
+
+                try:
+                    raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    raw_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    raw_sock.bind((material["host"], material["port"]))
+                    raw_sock.listen(min(config.max_concurrent * 2, 64))
+                except OSError as exc:
+                    raise OperatorError("ERR_OP_ENDPOINT", "custodian RPC bind failed") from exc
+
+                bound_addr = raw_sock.getsockname()
+                bound_endpoint = f"https://{material['host']}:{bound_addr[1]}"
+                canonical_listener_cfg = {
+                    "version": RPC_VERSION,
+                    "endpoint": config.endpoint,
+                    "bound_endpoint": bound_endpoint,
+                    "expected_generation": config.expected_generation,
+                    "custodian_config_sha256": c_sha,
+                    "server_ca_sha256": config.server_ca_sha256,
+                    "client_ca_sha256": config.client_ca_sha256,
+                    "server_spki_sha256": config.server_spki_sha256,
+                    "tls_file_sha256s": {k: v[4] for k, v in sorted(file_snaps.items())},
+                    "authorized_clients": [
+                        {
+                            "client_id": b.client_id,
+                            "role": b.role,
+                            "spki_sha256": b.spki_sha256,
+                            "run_id": b.run_id,
+                            "peer_ids": sorted(b.peer_ids),
+                        }
+                        for b in sorted(bindings.values(), key=lambda x: x.spki_sha256)
+                    ],
+                    "allow_loopback_test": config.allow_loopback_test,
+                    "listener_state_dir": (
+                        str(config.listener_state_dir.resolve(strict=False))
+                        if config.listener_state_dir is not None else None
+                    ),
+                }
+                listener_cfg_sha = cust.sha256_bytes(cust._canon(canonical_listener_cfg)).hex()
+                owner_doc = cust._validate_listener_state_doc({
+                    "version": cust.LISTENER_STATE_VERSION,
+                    "custodian_id": c_cfg["custodian_id"],
+                    "custodian_pub_hex": c_cfg["custodian_pub_hex"],
+                    "active": True,
+                    "owner_epoch": owner_epoch,
+                    "owner_id": owner_id,
+                    "config_sha256": c_sha,
+                    "config_generation": c_cfg["generation"],
+                    "endpoint": bound_endpoint,
+                    "listener_config_sha256": listener_cfg_sha,
+                })
+                c.atomic_replace_private(config.custodian_dir / cust.LISTENER_STATE_FILE, cust._canon(owner_doc))
+                written_owner = True
+                if lock_bytes == b"":
+                    os.lseek(cust_lease_fd, 0, os.SEEK_SET)
+                    mv = memoryview(LISTENER_LEASE_MARKER)
+                    written = 0
+                    while written < len(mv):
+                        n = os.write(cust_lease_fd, mv[written:])
+                        require(n > 0, cust.ERR_CORRUPT, "failed writing custodian listener lock marker")
+                        written += n
+                    os.fsync(cust_lease_fd)
+                    c.sync_directory(config.custodian_dir)
+
+            listen_sock = ctx.wrap_socket(raw_sock, server_side=True, do_handshake_on_connect=False)
+        except BaseException:
+            if written_owner:
+                try:
+                    with c.directory_lock(config.custodian_dir, timeout=2.0):
+                        cur = cust._load_listener_state_locked(config.custodian_dir)
+                        if cur is not None and cur["owner_epoch"] == owner_epoch and cur["owner_id"] == owner_id and cur["active"] is True:
+                            c.atomic_replace_private(
+                                config.custodian_dir / cust.LISTENER_STATE_FILE,
+                                cust._canon({**cur, "active": False}),
+                            )
+                except BaseException:
+                    pass
+            if raw_sock is not None:
+                self._safe_close(raw_sock)
+            if cust_lease_fd is not None:
+                try:
+                    os.close(cust_lease_fd)
+                except OSError:
+                    pass
+            if cust_dir_fd is not None:
+                try:
+                    os.close(cust_dir_fd)
+                except OSError:
+                    pass
             if lease_ctx is not None:
                 lease_ctx.__exit__(None, None, None)
-            raise OperatorError("ERR_OP_ENDPOINT", "custodian RPC bind failed") from exc
+            with self._lifecycle_lock:
+                self._state = _STATE_CLOSED
+                self._lease_owned = False
+            raise
 
         self.config = config
         self._custodian = custodian
-        self._rpc_guard = (config.expected_generation, c_sha)
-        self._bindings = bindings
+        self._custodian_config_sha256 = c_sha
+        self._bindings = MappingProxyType(bindings)
+        self._file_snaps = file_snaps
+        self._cust_dir_info = cust_dir_info
+        self._cust_lease_info = cust_lease_info
+        self._lease_dir_info = lease_dir_info
+        self._marker_snap = marker_snap
         self._client_ca_cert = material["client_ca_cert"]
         self._host = material["host"]
         self._request_timeout_s = timeout_s
         self._rate_limiter = transport._SlidingRateLimiter(config.rate_limit_requests, float(config.rate_limit_window_s))
         self._auth_fail_limiter = transport._SlidingRateLimiter(max(config.rate_limit_requests, 10), float(config.rate_limit_window_s))
-        self._slots = threading.BoundedSemaphore(config.max_concurrent)
-        self._stop_event = threading.Event()
         self._lease_ctx = lease_ctx
+        self._custodian_dir_fd = cust_dir_fd
+        self._custodian_lease_fd = cust_lease_fd
         self._ssl_ctx = ctx
         self._raw_sock = raw_sock
-        self.server_address = raw_sock.getsockname()
+        self._listen_sock = listen_sock
+        self.server_address = bound_addr
         self._expected_host_header = f"{self._host}:{self.server_address[1]}"
-        self.socket = self._ssl_ctx.wrap_socket(raw_sock, server_side=True, do_handshake_on_connect=False)
+        self.socket = listen_sock
+        self._owner_epoch = owner_epoch
+        self._owner_id = owner_id
+        self._listener_config_sha256 = listener_cfg_sha
+        self._written_owner_state = True
+        self._rpc_guard = cust.RpcGuard(
+            expected_generation=config.expected_generation,
+            config_sha256=c_sha,
+            owner_epoch=owner_epoch,
+            owner_id=owner_id,
+            listener_config_sha256=listener_cfg_sha,
+            is_live=self._is_live,
+            verify_integrity=self._verify_listener_integrity,
+            on_revoke=self._invalidate,
+        )
+        with self._lifecycle_lock:
+            self._state = _STATE_RUNNING
+            self._lease_owned = True
+
+    @property
+    def state(self) -> str:
+        with self._lifecycle_lock:
+            return self._state
+
+    @property
+    def owner_epoch(self) -> int:
+        return self._owner_epoch
+
+    @property
+    def active_worker_count(self) -> int:
+        with self._lifecycle_lock:
+            return len(self._active_workers)
+
+    @property
+    def lease_owned(self) -> bool:
+        with self._lifecycle_lock:
+            return self._lease_owned
+
+    def _invalidate(self) -> None:
+        with self._lifecycle_lock:
+            self._config_invalidated = True
+            self._permits.clear()
+
+    def _is_live(self) -> bool:
+        with self._lifecycle_lock:
+            return (
+                self._state == _STATE_RUNNING
+                and self._lease_owned
+                and not self._config_invalidated
+                and not self._stop_event.is_set()
+            )
+
+    def _verify_listener_integrity(self) -> None:
+        """Confirm TLS files, client bindings file, lease marker, and dir inodes are unchanged."""
+        try:
+            cur_dir = c.check_private_dir(self.config.custodian_dir, code=cust.ERR_CORRUPT)
+            require(
+                self._cust_dir_info is not None and os.path.samestat(self._cust_dir_info, cur_dir),
+                ERR_RPC_UNAVAILABLE, "custodian directory inode changed",
+            )
+            with self._lifecycle_lock:
+                dir_fd = self._custodian_dir_fd
+                lease_info = self._cust_lease_info
+                lease_owned = self._lease_owned
+            require(lease_owned and dir_fd is not None and lease_info is not None, ERR_RPC_UNAVAILABLE, "listener lease lost")
+            cur_lock = os.stat(cust.LISTENER_LOCK_FILE, dir_fd=dir_fd, follow_symlinks=False)
+            require(os.path.samestat(lease_info, cur_lock), ERR_RPC_UNAVAILABLE, "listener lock file replaced")
+            if self.config.listener_state_dir is not None:
+                cur_ldir = c.check_private_dir(self.config.listener_state_dir, code="ERR_OP_IDENTITY")
+                require(
+                    self._lease_dir_info is not None and os.path.samestat(self._lease_dir_info, cur_ldir),
+                    ERR_RPC_UNAVAILABLE, "listener_state_dir inode changed",
+                )
+                marker_raw, m_info = c.read_checked_file(
+                    self.config.listener_state_dir / "managed", 64, secret=True, code="ERR_OP_IDENTITY"
+                )
+                cur_m_snap = (_stat_identity(m_info), cust.sha256_bytes(marker_raw).hex())
+                require(cur_m_snap == self._marker_snap and marker_raw == LISTENER_LEASE_MARKER, ERR_RPC_UNAVAILABLE, "listener lease marker changed")
+            for label, (path, limit, secret, expected_stat, expected_sha) in self._file_snaps.items():
+                cur_snap = _file_snapshot(path, limit, secret=secret, code=cust.ERR_CAS)
+                require(cur_snap == (expected_stat, expected_sha), cust.ERR_CAS, f"listener {label} changed underneath running server")
+        except OperatorError:
+            self._invalidate()
+            raise
+        except OSError as exc:
+            self._invalidate()
+            raise OperatorError(ERR_RPC_UNAVAILABLE, "listener integrity check failed") from exc
+
+    def _prune_permits_locked(self, now: float) -> None:
+        for token in [token for token, entry in self._permits.items() if entry.expires_at <= now]:
+            del self._permits[token]
+
+    def _issue_permit(
+        self, binding: ClientRoleBinding, params: dict[str, Any], deadline: float,
+    ) -> dict[str, Any]:
+        require(type(params) is dict and params.keys() == _PERMIT_REQUEST_FIELDS, ERR_RPC_SCHEMA, "invalid permit request fields")
+        claims = {k: params[k] for k in _PERMIT_BINDING_FIELDS}
+        _validate_permit_binding(claims)
+        _authorize_scope(binding, claims["mutation_op"], claims["run_id"], claims["peer_id"])
+        require(cust._is_hex64_nz(params["challenge"]), ERR_RPC_SCHEMA, "invalid permit challenge")
+        require(contract.is_strict_int(params["ttl_ms"], MIN_PERMIT_TTL_MS, MAX_PERMIT_TTL_MS), ERR_RPC_SCHEMA, "invalid permit TTL")
+        # Follow documented directory->lifecycle lock order; issue only under
+        # the currently live, integrity-checked custodian owner/config.
+        with c.directory_lock(self.config.custodian_dir, deadline=deadline, timeout_code=ERR_RPC_TIMEOUT):
+            cfg, cfg_sha = self._custodian._load_config()
+            self._custodian._check_rpc_guard(cfg, cfg_sha, self._rpc_guard)
+            with self._lifecycle_lock:
+                require(self._state == _STATE_RUNNING and self._lease_owned
+                        and not self._config_invalidated and not self._stop_event.is_set(),
+                        ERR_RPC_UNAVAILABLE, "listener not admitting permits")
+                now = time.monotonic()
+                self._prune_permits_locked(now)
+                ttl_ms = min(params["ttl_ms"], MAX_PERMIT_TTL_MS, int((deadline - now) * 1000))
+                require(ttl_ms >= MIN_PERMIT_TTL_MS, ERR_RPC_TIMEOUT, "permit issue deadline")
+                require(len(self._permits) < MAX_LIVE_PERMITS
+                        and sum(entry.client_spki == binding.spki_sha256 for entry in self._permits.values()) < MAX_PERMITS_PER_CLIENT,
+                        ERR_RPC_UNAVAILABLE, "admission permit capacity exhausted")
+                token = secrets.token_hex(32)
+                require(token not in self._permits, ERR_RPC_UNAVAILABLE, "admission token collision")
+                self._permits[token] = _AdmissionPermit(
+                    binding.spki_sha256, self._owner_epoch, cust._canon(claims), now + ttl_ms / 1000
+                )
+                return {**params, "ttl_ms": ttl_ms, "permit_id": token, "owner_epoch": self._owner_epoch}
+
+    def _claim_permit(
+        self, binding: ClientRoleBinding, op: str, params: dict[str, Any], token: Any, deadline: float,
+    ) -> float:
+        require(cust._is_hex64_nz(token), ERR_RPC_PERMIT, "missing admission permit")
+        claims = _mutation_binding(op, params)
+        _authorize_scope(binding, op, claims["run_id"], claims["peer_id"])
+        with self._lifecycle_lock:
+            require(self._state == _STATE_RUNNING and self._lease_owned
+                    and not self._config_invalidated and not self._stop_event.is_set(),
+                    ERR_RPC_UNAVAILABLE, "listener not admitting mutations")
+            now = time.monotonic()
+            entry = self._permits.get(token)
+            if entry is not None and entry.expires_at <= now:
+                self._permits.pop(token, None)
+                raise OperatorError(ERR_RPC_TIMEOUT, "admission permit expired")
+            self._prune_permits_locked(now)
+            require(entry is not None and entry.client_spki == binding.spki_sha256
+                    and entry.owner_epoch == self._owner_epoch
+                    and entry.binding_bytes == cust._canon(claims),
+                    ERR_RPC_PERMIT, "unknown, spent, foreign or mismatched admission permit")
+            admission_deadline = min(deadline, entry.expires_at)
+            require(now < admission_deadline, ERR_RPC_TIMEOUT, "admission deadline expired")
+            # One shot even if the handler rejects or crashes. Journal
+            # idempotency remains independently bound to the logical request.
+            del self._permits[token]
+        return admission_deadline
+
+    def request_stop(self) -> None:
+        """Lock-free, signal-safe stop trigger for foreground CLI handlers."""
+        self._stop_event.set()
 
     def serve_forever(self, poll_interval: float = 0.2) -> None:
-        self._stop_event.clear()
-        self.socket.settimeout(poll_interval)
-        while not self._stop_event.is_set():
-            try:
-                conn, _ = self.socket.accept()
-            except TimeoutError:
-                continue
-            except OSError:
-                if self._stop_event.is_set():
-                    break
-                continue
-            self._dispatch(conn)
-
-    def shutdown(self) -> None:
-        self._stop_event.set()
-
-    def server_close(self) -> None:
-        self._stop_event.set()
+        with self._lifecycle_lock:
+            if self._state != _STATE_RUNNING or self._config_invalidated or self._stop_event.is_set():
+                return
+            listen_sock = self._listen_sock
+            if listen_sock is None:
+                return
+            self._serve_loops += 1
+            self._serve_thread_ident = threading.get_ident()
         try:
-            self.socket.close()
+            listen_sock.settimeout(poll_interval)
+            while not self._stop_event.is_set():
+                try:
+                    conn, _ = listen_sock.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    if self._stop_event.is_set() or not self._is_live():
+                        break
+                    continue
+                self._dispatch(conn)
+        finally:
+            with self._lifecycle_lock:
+                self._serve_loops -= 1
+                if self._serve_loops == 0:
+                    self._serve_thread_ident = None
+                self._lifecycle_cond.notify_all()
+
+    def _revoke_on_disk(self, drain_deadline: float) -> bool:
+        with self._lifecycle_lock:
+            if self._revoked:
+                return True
+            written = self._written_owner_state
+        if not written:
+            with self._lifecycle_lock:
+                self._revoked = True
+            return True
+        try:
+            with c.directory_lock(self.config.custodian_dir, deadline=drain_deadline, timeout_code="ERR_OP_BUSY"):
+                cur = cust._load_listener_state_locked(self.config.custodian_dir)
+                if cur is not None and cur["owner_epoch"] == self._owner_epoch and cur["owner_id"] == self._owner_id:
+                    if cur["active"] is True:
+                        revoked_doc = {**cur, "active": False}
+                        c.atomic_replace_private(self.config.custodian_dir / cust.LISTENER_STATE_FILE, cust._canon(revoked_doc))
+                with self._lifecycle_lock:
+                    self._revoked = True
+                return True
+        except OperatorError:
+            return False
+
+    def _force_close_conn(self, conn: socket.socket) -> None:
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-        if self._lease_ctx is not None:
-            ctx = self._lease_ctx
-            self._lease_ctx = None
-            ctx.__exit__(None, None, None)
+        self._safe_close(conn)
+
+    def _drain_and_maybe_close(self, *, release_leases: bool) -> None:
+        drain_deadline = time.monotonic() + self._drain_timeout_s
+        caller_ident = threading.get_ident()
+        with self._lifecycle_lock:
+            if self._state == _STATE_CLOSED:
+                return
+            if self._state in (_STATE_STARTING, _STATE_RUNNING):
+                self._state = _STATE_DRAINING
+            self._stop_event.set()
+            self._permits.clear()
+            listen_sock = self._listen_sock
+            self._listen_sock = None
+            active_conns = [pair[0] for pair in self._active_workers.values()]
+
+        if listen_sock is not None:
+            self._safe_close(listen_sock)
+        for conn in active_conns:
+            self._force_close_conn(conn)
+
+        self._revoke_on_disk(drain_deadline)
+
+        release_cust_lease_fd: int | None = None
+        release_cust_dir_fd: int | None = None
+        release_lease_ctx = None
+        with self._lifecycle_lock:
+            while True:
+                serve_done = self._serve_loops == 0 or self._serve_thread_ident == caller_ident
+                if not self._active_workers and serve_done:
+                    break
+                left = drain_deadline - time.monotonic()
+                if left <= 0.0:
+                    break
+                self._lifecycle_cond.wait(timeout=left)
+
+            serve_done = self._serve_loops == 0 or self._serve_thread_ident == caller_ident
+            drained = (not self._active_workers) and serve_done
+            revoked = self._revoked
+            if not drained or not revoked:
+                # Stay fenced in DRAINING and retain exclusive leases!
+                raise OperatorError("ERR_OP_BUSY", "listener drain or revocation timed out; lease retained and fenced")
+            if release_leases and self._state != _STATE_CLOSED:
+                self._state = _STATE_CLOSED
+                self._lease_owned = False
+                release_cust_lease_fd = self._custodian_lease_fd
+                release_cust_dir_fd = self._custodian_dir_fd
+                release_lease_ctx = self._lease_ctx
+                self._custodian_lease_fd = None
+                self._custodian_dir_fd = None
+                self._lease_ctx = None
+                self._lifecycle_cond.notify_all()
+
+        if release_cust_lease_fd is not None:
+            try:
+                os.close(release_cust_lease_fd)
+            except OSError:
+                pass
+        if release_cust_dir_fd is not None:
+            try:
+                os.close(release_cust_dir_fd)
+            except OSError:
+                pass
+        if release_lease_ctx is not None:
+            release_lease_ctx.__exit__(None, None, None)
+
+    def shutdown(self) -> None:
+        self._drain_and_maybe_close(release_leases=False)
+
+    def server_close(self) -> None:
+        self._drain_and_maybe_close(release_leases=True)
 
     def _safe_close(self, conn: socket.socket) -> None:
         try:
@@ -1080,15 +1706,32 @@ class CustodianRpcServer:
             pass
 
     def _dispatch(self, conn: ssl.SSLSocket) -> None:
-        if not self._slots.acquire(blocking=False):
+        with self._lifecycle_lock:
+            if (
+                self._state != _STATE_RUNNING
+                or not self._lease_owned
+                or self._config_invalidated
+                or self._stop_event.is_set()
+                or len(self._active_workers) >= self._max_concurrent
+            ):
+                reject = True
+                worker_id = -1
+            else:
+                reject = False
+                worker_id = self._next_worker_id
+                self._next_worker_id += 1
+                thread = threading.Thread(target=self._handle_connection, args=(conn, worker_id), daemon=True)
+                self._active_workers[worker_id] = (conn, thread)
+        if reject:
             self._safe_close(conn)
             return
         try:
-            thread = threading.Thread(target=self._handle_connection, args=(conn,), daemon=True)
             thread.start()
         except BaseException:
             self._safe_close(conn)
-            self._slots.release()
+            with self._lifecycle_lock:
+                self._active_workers.pop(worker_id, None)
+                self._lifecycle_cond.notify_all()
 
     def _send_error(
         self,
@@ -1100,16 +1743,22 @@ class CustodianRpcServer:
         *,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
+        with self._lifecycle_lock:
+            stopping = self._state in (_STATE_DRAINING, _STATE_CLOSED) or self._stop_event.is_set()
+        if stopping or time.monotonic() >= deadline:
+            return
         body = cust._canon({"error": code, "ok": False, "op": op, "version": RPC_VERSION})
         transport._send_all_deadline(conn, _format_rpc_response(status, body, extra_headers=extra_headers), deadline)
 
-    def _handle_connection(self, conn: ssl.SSLSocket) -> None:
+    def _handle_connection(self, conn: ssl.SSLSocket, worker_id: int) -> None:
         deadline = time.monotonic() + self._request_timeout_s
         op: str | None = None
         try:
+            if not self._is_live():
+                return
             conn.settimeout(_remaining(deadline))
             conn.do_handshake()
-            if conn.version() != "TLSv1.3":
+            if not self._is_live() or conn.version() != "TLSv1.3":
                 return
             try:
                 client_spki = _validate_peer_cert_der(
@@ -1165,7 +1814,7 @@ class CustodianRpcServer:
                 return
             candidate_op = path[len(RPC_PREFIX):]
             handler = ROUTES.get(candidate_op)
-            if handler is None:
+            if handler is None and candidate_op != "issue_permit":
                 self._send_error(conn, deadline, 404, ERR_RPC_ROUTE)
                 return
             op = candidate_op
@@ -1176,18 +1825,15 @@ class CustodianRpcServer:
             if len(ct_headers) != 1 or ct_headers[0] != "application/json":
                 self._send_error(conn, deadline, 400, ERR_RPC_PROTOCOL, op=op)
                 return
-            cl_headers = headers.get("content-length", [])
-            if len(cl_headers) != 1 or _DIGITS_RE.fullmatch(cl_headers[0]) is None:
-                self._send_error(conn, deadline, 400, ERR_RPC_PROTOCOL, op=op)
-                return
-            req_len = int(cl_headers[0])
+            req_len = _parse_content_length(headers.get("content-length", []), code=ERR_RPC_PROTOCOL)
             if req_len < 1 or req_len > MAX_REQ_BYTES[op]:
                 self._send_error(conn, deadline, 413, ERR_RPC_SIZE, op=op)
                 return
 
             body = reader.read_exact(req_len, max_bytes=MAX_REQ_BYTES[op])
             envelope = _parse_canonical_json(body, max_bytes=MAX_REQ_BYTES[op], code=ERR_RPC_SCHEMA)
-            if envelope.keys() != _REQ_ENVELOPE_KEYS:
+            required_fields = _REQ_ENVELOPE_KEYS | ({"permit_id"} if op in _MUTATION_OPS else set())
+            if envelope.keys() != required_fields:
                 self._send_error(conn, deadline, 400, ERR_RPC_SCHEMA, op=op)
                 return
             if envelope["version"] != RPC_VERSION:
@@ -1197,10 +1843,24 @@ class CustodianRpcServer:
                 self._send_error(conn, deadline, 400, ERR_RPC_SCHEMA, op=op)
                 return
 
-            result = handler(self._custodian, binding, envelope["params"], self._rpc_guard, deadline)
+            require(self._is_live(), ERR_RPC_UNAVAILABLE, "listener is no longer running")
+            _remaining(deadline)
+            if op == "issue_permit":
+                result = self._issue_permit(binding, envelope["params"], deadline)
+            else:
+                assert handler is not None
+                # A mutation may be claimed while still fresh but wait behind
+                # C's lock/replay. Its server-local expiry is passed to the
+                # existing transaction admission guard, which checks again.
+                admission_deadline = (
+                    self._claim_permit(binding, op, envelope["params"], envelope["permit_id"], deadline)
+                    if op in _MUTATION_OPS else deadline
+                )
+                result = handler(self._custodian, binding, envelope["params"], self._rpc_guard, admission_deadline)
             resp_body = cust._canon({"ok": True, "op": op, "result": result, "version": RPC_VERSION})
             require(len(resp_body) <= MAX_RESP_BYTES[op], ERR_RPC_SIZE, "response exceeds byte bound")
             _remaining(deadline)
+            require(self._is_live(), ERR_RPC_UNAVAILABLE, "listener revoked before response release")
             transport._send_all_deadline(conn, _format_rpc_response(200, resp_body), deadline)
         except transport._HttpParseError as exc:
             try:
@@ -1221,7 +1881,9 @@ class CustodianRpcServer:
                 pass
         finally:
             self._safe_close(conn)
-            self._slots.release()
+            with self._lifecycle_lock:
+                self._active_workers.pop(worker_id, None)
+                self._lifecycle_cond.notify_all()
 
 
 def _load_clients_file(path: Path) -> tuple[ClientRoleBinding, ...]:
@@ -1291,6 +1953,7 @@ def _cli(argv: list[str] | None = None) -> int:
             max_concurrent=args.max_concurrent,
             allow_loopback_test=args.allow_loopback_test,
             listener_state_dir=args.listener_state_dir,
+            clients_file_path=args.clients_file,
         ))
     except OperatorError as exc:
         print(json.dumps({
@@ -1302,7 +1965,7 @@ def _cli(argv: list[str] | None = None) -> int:
         return 1
 
     def _stop(_signum: int, _frame: Any) -> None:
-        srv.shutdown()
+        srv.request_stop()
 
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)

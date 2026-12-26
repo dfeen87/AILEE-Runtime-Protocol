@@ -555,7 +555,7 @@ def test_tls_pinning_san_ca_spki_and_role_scope_rejections(rlab, tmp_path):
                 "max_steps": 64,
             },
         })
-        status, _ = _raw_tls_post(ep, pki, bad_cli, "/custodian/v1/rpc/read_extended", payload)
+        status, _ = _raw_tls_post(ep, pki, bad_cli, "/custodian/v2/rpc/read_extended", payload)
         assert status in (0, 401, 403), f"expected refusal for {bad_cli}, got {status}"
 
     # Role / scope enforcement: witness A cannot read B, write B, check_enrollment, get_slot_state, or commit_state_transition.
@@ -567,11 +567,11 @@ def test_tls_pinning_san_ca_spki_and_role_scope_rejections(rlab, tmp_path):
             "from_seq": 1, "from_record_digest": clab.pin.initial_receipts["b"]["record_digest"], "max_steps": 64,
         },
     })
-    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v1/rpc/read_extended", read_b)[0] == 403
-    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v1/rpc/get_slot_state",
+    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v2/rpc/read_extended", read_b)[0] == 403
+    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v2/rpc/get_slot_state",
                          cust._canon({"version": ct.RPC_VERSION, "op": "get_slot_state",
                                       "params": {"run_id": clab.run_id, "peer_id": "a"}}))[0] == 403
-    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v1/rpc/check_enrollment",
+    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v2/rpc/check_enrollment",
                          cust._canon({"version": ct.RPC_VERSION, "op": "check_enrollment",
                                       "params": {"run_id": clab.run_id, "inventory": clab.approval}}))[0] == 403
     b2, w2, _ = clab.source["bundles"]["a2"]
@@ -584,7 +584,7 @@ def test_tls_pinning_san_ca_spki_and_role_scope_rejections(rlab, tmp_path):
         },
     })
     # Relying W cannot submit witness signatures!
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/record_witness_signed", wit_a_body)[0] == 403
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/record_witness_signed", wit_a_body)[0] == 403
     # Wrong run_id rejected.
     wrong_run = cust._canon({
         "version": ct.RPC_VERSION, "op": "read_extended",
@@ -593,7 +593,7 @@ def test_tls_pinning_san_ca_spki_and_role_scope_rejections(rlab, tmp_path):
             "from_seq": 1, "from_record_digest": seq1_d, "max_steps": 64,
         },
     })
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/read_extended", wrong_run)[0] == 403
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/read_extended", wrong_run)[0] == 403
     # Witness A cannot commit state transitions.
     st_body = cust._canon({
         "version": ct.RPC_VERSION, "op": "commit_state_transition",
@@ -604,7 +604,7 @@ def test_tls_pinning_san_ca_spki_and_role_scope_rejections(rlab, tmp_path):
             "package_sha256": None, "decision_sha256": None, "reason": None,
         },
     })
-    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v1/rpc/commit_state_transition", st_body)[0] == 403
+    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v2/rpc/commit_state_transition", st_body)[0] == 403
     assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
 
 
@@ -619,14 +619,14 @@ def test_protocol_version_routes_schema_encoding_and_oversize_rejected(rlab, tmp
             "from_seq": 1, "from_record_digest": seq1_d, "max_steps": 64,
         },
     })
-    st, pl = _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/read_extended", bad_ver)
+    st, pl = _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/read_extended", bad_ver)
     assert st == 400 and json.loads(pl)["error"] == ct.ERR_RPC_VERSION
     # Disallowed / getattr probe routes.
     for route in ("__init__", "enroll", "set_enabled", "_load_key", "read_extended?x=1", "../read_extended"):
-        st, _ = _raw_tls_post(ep, pki, "relying", f"/custodian/v1/rpc/{route}", b"{}")
+        st, _ = _raw_tls_post(ep, pki, "relying", f"/custodian/v2/rpc/{route}", b"{}")
         assert st in (400, 404), f"unexpected status for route {route}: {st}"
     # GET forbidden.
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/read_extended", b"", method="GET")[0] == 405
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/read_extended", b"", method="GET")[0] == 405
     # Wrong Content-Type, Transfer-Encoding, wrong Host, op mismatch.
     good_read = cust._canon({
         "version": ct.RPC_VERSION, "op": "read_extended",
@@ -635,19 +635,19 @@ def test_protocol_version_routes_schema_encoding_and_oversize_rejected(rlab, tmp
             "from_seq": 1, "from_record_digest": seq1_d, "max_steps": 64,
         },
     })
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/read_extended", good_read, content_type="text/plain")[0] == 400
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/read_extended", good_read, extra_headers={"Transfer-Encoding": "chunked"})[0] == 400
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/read_extended", good_read, host_header="evil.example:8443")[0] == 400
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/lookup_request", good_read)[0] == 400
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/read_extended", good_read, content_type="text/plain")[0] == 400
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/read_extended", good_read, extra_headers={"Transfer-Encoding": "chunked"})[0] == 400
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/read_extended", good_read, host_header="evil.example:8443")[0] == 400
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/lookup_request", good_read)[0] == 400
     # Non-canonical JSON (extra space), duplicate key, extra param field, non-canonical base64.
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/read_extended", good_read.replace(b":", b": "))[0] == 400
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/get_slot_state",
-                         b'{"op":"get_slot_state","op":"get_slot_state","params":{},"version":"ailee-custodian-rpc/1"}')[0] == 400
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/read_extended", good_read.replace(b":", b": "))[0] == 400
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/get_slot_state",
+                         b'{"op":"get_slot_state","op":"get_slot_state","params":{},"version":"ailee-custodian-rpc/2"}')[0] == 400
     extra_param = cust._canon({
         "version": ct.RPC_VERSION, "op": "get_slot_state",
         "params": {"run_id": clab.run_id, "peer_id": "a", "extra": 1},
     })
-    assert _raw_tls_post(ep, pki, "relying", "/custodian/v1/rpc/get_slot_state", extra_param)[0] == 400
+    assert _raw_tls_post(ep, pki, "relying", "/custodian/v2/rpc/get_slot_state", extra_param)[0] == 400
     # Bad base64 padding / non-zero trailing pad bits rejected.
     bad_b64 = cust._canon({
         "version": ct.RPC_VERSION, "op": "record_witness_signed",
@@ -657,10 +657,19 @@ def test_protocol_version_routes_schema_encoding_and_oversize_rejected(rlab, tmp
             "expected_seq": 1, "expected_record_digest": seq1_d, "request_id": secrets.token_hex(32),
         },
     })
-    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v1/rpc/record_witness_signed", bad_b64)[0] == 400
+    # Obtain a real token for these exact malformed bytes: the request must
+    # reach the original base64 validator, not merely fail for no permit.
+    malformed = json.loads(bad_b64)
+    be = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "witness_a", clab.pin.custodian_pub_hex))
+    permit = _issue_test_permit(be, "record_witness_signed", malformed["params"])
+    malformed["permit_id"] = permit["permit_id"]
+    st, pl = _raw_tls_post(ep, pki, "witness_a", "/custodian/v2/rpc/record_witness_signed", cust._canon(malformed))
+    assert st == 400 and json.loads(pl)["error"] == ct.ERR_RPC_SCHEMA
+    # v1 cannot silently bypass the new mutation contract.
+    assert _raw_tls_post(ep, pki, "witness_a", "/custodian/v1/rpc/record_witness_signed", bad_b64)[0] == 404
     # Oversized Content-Length rejected before body allocation / C mutation.
     st, pl = _raw_tls_post(
-        ep, pki, "relying", "/custodian/v1/rpc/get_slot_state", b"{}",
+        ep, pki, "relying", "/custodian/v2/rpc/get_slot_state", b"{}",
         content_length_override=str(ct.MAX_REQ_BYTES["get_slot_state"] + 1),
     )
     assert st == 413 and json.loads(pl)["error"] == ct.ERR_RPC_SIZE
@@ -722,7 +731,9 @@ def test_no_extra_calls_on_timeout_redirect_503_and_concurrency_bound(rlab, tmp_
         hsrv.close()
 
     # Concurrency saturation (max_concurrent=1) rejects excess request immediately without weakening custody.
-    sat_srv, sat_t, sat_ep = _start_server(clab.c_dir, pki, clab.run_id, max_concurrent=1)
+    # Use a disjoint custodian_dir copy because rlab's listener already owns clab.c_dir exclusively.
+    sat_c_dir = shutil.copytree(clab.c_dir, tmp_path / "sat_c_dir")
+    sat_srv, sat_t, sat_ep = _start_server(sat_c_dir, pki, clab.run_id, max_concurrent=1)
     try:
         sat_cli = ct.RemoteCustodianClient(
             _client_cfg(pki, sat_ep, "relying", clab.pin.custodian_pub_hex),
@@ -758,7 +769,7 @@ def test_drop_connection_after_commit_restart_recovers_once(rlab, tmp_path, monk
     real_send = ct.transport._send_all_deadline
 
     def drop_write(sock, data, deadline):
-        if armed["drop"] and b'"record_witness_signed"' in data and b'"ok":true' in data:
+        if armed["drop"] and b'"op":"record_witness_signed"' in data and b'"ok":true' in data:
             armed["drop"] = False
             raise OSError("simulated disconnect after C commit")
         return real_send(sock, data, deadline)
@@ -808,7 +819,7 @@ def test_drop_connection_after_commit_restart_recovers_once(rlab, tmp_path, monk
     armed_state = {"drop": True}
 
     def drop_state_write(sock, data, deadline):
-        if armed_state["drop"] and b'"commit_state_transition"' in data and b'"ok":true' in data:
+        if armed_state["drop"] and b'"op":"commit_state_transition"' in data and b'"ok":true' in data:
             armed_state["drop"] = False
             raise OSError("simulated disconnect after state commit")
         return real_send(sock, data, deadline)
@@ -1020,8 +1031,11 @@ def test_mixed_state_stale_challenge_truncated_invalid_proof_and_disable_race(rl
     with pytest.raises(c.OperatorError, match=cust.ERR_DISABLED):
         wit_a.fresh_read("a")
     clab.custodian.set_enabled(enabled=True, expected_generation=3, reason="race reenable")
-    with pytest.raises(c.OperatorError, match=cust.ERR_CAS):
+    # The old listener was permanently revoked on disable. It must not
+    # resume admission merely because the custodian was re-enabled.
+    with pytest.raises(c.OperatorError, match=ct.ERR_RPC_UNAVAILABLE):
         wit_a.fresh_read("a")
+    assert not srv._is_live()
 
     # 6. Missing / corrupt client state_dir fails closed without connecting.
     cs_path = tmp_path / "wit_mix" / "client-state.json"
@@ -1087,7 +1101,7 @@ def test_two_peer_sync_and_guarded_handoff_remote_no_authority_leak(tmp_path, bi
         real_send = ct.transport._send_all_deadline
         armed = {"drop": True}
         def drop_hand(sock, data, deadline):
-            if armed["drop"] and b'"record_witness_signed"' in data and b'"ok":true' in data:
+            if armed["drop"] and b'"op":"record_witness_signed"' in data and b'"ok":true' in data:
                 armed["drop"] = False
                 raise OSError("drop after witness commit")
             return real_send(sock, data, deadline)
@@ -1168,9 +1182,859 @@ def test_cli_serve_disabled_by_default_and_listener_lease_exclusive(rlab, tmp_pa
     assert proc.returncode == 1 and json.loads(proc.stderr)["error"] == ct.ERR_RPC_DISABLED
 
     # Second server on same listener_state_dir fails closed with ERR_OP_BUSY.
-    s1, t1, _ = _start_server(clab.c_dir, pki, clab.run_id, listener_state_dir=lease_dir)
+    # Use a disjoint custodian_dir copy because rlab's listener already owns clab.c_dir exclusively.
+    lease_c_dir = shutil.copytree(clab.c_dir, tmp_path / "lease_c_dir")
+    s1, t1, _ = _start_server(lease_c_dir, pki, clab.run_id, listener_state_dir=lease_dir)
     try:
         with pytest.raises(c.OperatorError, match="ERR_OP_BUSY"):
-            _start_server(clab.c_dir, pki, clab.run_id, listener_state_dir=lease_dir)
+            _start_server(lease_c_dir, pki, clab.run_id, listener_state_dir=lease_dir)
     finally:
         _stop_server(s1, t1)
+
+
+# --- Phase 48E.1 Remediation Regressions (Gates 1, 2, 3) ---
+
+
+def _make_init_sync_state(clab: CustodyLab, signed_env: bytes, signed_count: int, signed_digest: str) -> bytes:
+    doc = {
+        "version": sync.VERSION, "peer": "a", "run_id": clab.run_id,
+        "approval": io.sha(c.encode_canonical_json(clab.approval)),
+        "config_sha256": clab.approval["config_sha256"],
+        "config_generation": clab.approval["generation"],
+        "generation": clab.peers["a"]["generation"], "enabled": True,
+        "revision": 1, "round": 0, "selected": None, "cursor": "", "phase": "idle",
+        "intent": None, "attempts": 0, "remaining": {}, "exhausted": 0, "hold": None,
+        "accepted": clab.row("a"), "signed": signed_env.hex(), "signed_count": signed_count,
+        "signed_digest": signed_digest,
+        "retained": [], "audit": [], "controls": [], "eligible_ns": 0, "deadline_ns": 0,
+    }
+    return c.encode_canonical_json(doc)
+
+
+def _start_server_cfg(
+    c_dir: Path,
+    pki: dict[str, Any],
+    run_id: str,
+    **overrides: Any,
+) -> tuple[ct.CustodianRpcServer, threading.Thread, str]:
+    bindings = (
+        ct.ClientRoleBinding(
+            client_id="witness-a", role="witness",
+            spki_sha256=pki["clients"]["witness_a"]["spki"],
+            run_id=run_id, peer_ids=frozenset(("a",)),
+        ),
+        ct.ClientRoleBinding(
+            client_id="witness-b", role="witness",
+            spki_sha256=pki["clients"]["witness_b"]["spki"],
+            run_id=run_id, peer_ids=frozenset(("b",)),
+        ),
+        ct.ClientRoleBinding(
+            client_id="relying-w", role="relying",
+            spki_sha256=pki["clients"]["relying"]["spki"],
+            run_id=run_id, peer_ids=frozenset(("a", "b")),
+        ),
+    )
+    args: dict[str, Any] = dict(
+        custodian_dir=c_dir,
+        endpoint="https://127.0.0.1:0",
+        enabled=True,
+        expected_generation=2,
+        server_ca_path=pki["server_ca"],
+        client_ca_path=pki["client_ca"],
+        server_cert_path=pki["server_cert"],
+        server_key_path=pki["server_key"],
+        server_ca_sha256=pki["server_ca_sha256"],
+        client_ca_sha256=pki["client_ca_sha256"],
+        server_spki_sha256=pki["server_spki_sha256"],
+        authorized_clients=bindings,
+        request_timeout_s=10.0,
+        drain_timeout_s=5.0,
+        max_concurrent=8,
+        rate_limit_requests=500,
+        rate_limit_window_s=10.0,
+        allow_loopback_test=True,
+        listener_state_dir=None,
+    )
+    args.update(overrides)
+    srv = ct.CustodianRpcServer(ct.CustodianRpcConfig(**args))
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    return srv, t, f"https://127.0.0.1:{srv.server_address[1]}"
+
+
+def test_gate1_dot_paused_handler_race_fences_and_retains_lease(tmp_path, base_source, monkeypatch):
+    clab = CustodyLab(tmp_path / "g1_dot", base_source)
+    pki = _make_custodian_pki(tmp_path)
+    lease_dir = tmp_path / "lease_1"
+    lease_dir_alt = tmp_path / "lease_2"
+    lease_dir.mkdir(mode=0o700)
+    lease_dir_alt.mkdir(mode=0o700)
+    b2, w2, _ = clab.source["bundles"]["a2"]
+
+    entered = threading.Event()
+    release = threading.Event()
+    real_handler = ct.ROUTES["record_witness_signed"]
+
+    def paused_handler(custodian, binding, params, rpc_guard, deadline):
+        entered.set()
+        release.wait(timeout=10.0)
+        return real_handler(custodian, binding, params, rpc_guard, deadline)
+
+    monkeypatch.setitem(ct.ROUTES, "record_witness_signed", paused_handler)
+    l1, t1, ep1 = _start_server_cfg(
+        clab.c_dir, pki, clab.run_id, listener_state_dir=lease_dir, drain_timeout_s=0.3
+    )
+    assert l1.state == "RUNNING" and l1.owner_epoch == 1 and l1.lease_owned is True
+    old_guard = l1._rpc_guard
+
+    wit_cli = ct.RemoteCustodianClient(
+        _client_cfg(pki, ep1, "witness_a", clab.pin.custodian_pub_hex),
+        clab.pin, state_dir=tmp_path / "wit_dot", create_state=True,
+    )
+    res: dict[str, Any] = {}
+
+    def call() -> None:
+        try:
+            res["receipt"] = wit_cli.record_signed(clab.peers["a"], w2, bundle_raw=b2, request_id="a" * 64)
+        except Exception as exc:
+            res["error"] = getattr(exc, "code", type(exc).__name__)
+
+    wt = threading.Thread(target=call, daemon=True)
+    wt.start()
+    assert entered.wait(timeout=5.0)
+    assert l1.active_worker_count == 1
+
+    # Shutdown/close MUST time out while worker is active, stay DRAINING, and retain the lease.
+    with pytest.raises(c.OperatorError, match="ERR_OP_BUSY"):
+        l1.shutdown()
+    assert l1.state == "DRAINING" and l1.lease_owned is True
+    with pytest.raises(c.OperatorError, match="ERR_OP_BUSY"):
+        l1.server_close()
+    assert l1.state == "DRAINING" and l1.lease_owned is True
+
+    # On-disk listener ownership state is already revoked (active=False).
+    owner_doc = json.loads((clab.c_dir / cust.LISTENER_STATE_FILE).read_bytes())
+    assert owner_doc["active"] is False and owner_doc["owner_epoch"] == 1
+
+    # Replacement listener cannot acquire ownership via same dir, different dir, or omitted dir.
+    for alt in (lease_dir, lease_dir_alt, None):
+        with pytest.raises(c.OperatorError, match="ERR_OP_BUSY"):
+            _start_server_cfg(clab.c_dir, pki, clab.run_id, listener_state_dir=alt)
+
+    # Release paused handler: L1 worker MUST fail without mutating C.
+    release.set()
+    wt.join(timeout=5.0)
+    t1.join(timeout=5.0)
+    assert "receipt" not in res
+    assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+    # The client and accept-loop threads can exit before the worker's
+    # finally block unregisters it. server_close is the bounded drain barrier.
+    # Assert zero workers and no mutation AFTER that barrier, not after a
+    # client-side join that has no happens-before relationship to unregister.
+    l1.server_close()
+    assert l1.active_worker_count == 0
+    assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+    assert l1.state == "CLOSED" and l1.lease_owned is False
+    l1.shutdown()
+    l1.server_close()
+    assert l1.state == "CLOSED"
+
+    # L2 starts cleanly on the exact same lease dir with strictly higher owner_epoch.
+    l2, t2, ep2 = _start_server_cfg(clab.c_dir, pki, clab.run_id, listener_state_dir=lease_dir)
+    try:
+        assert l2.state == "RUNNING" and l2.owner_epoch == 2 and l2.lease_owned is True
+        # Old L1 guard (epoch 1) MUST be refused by Custodian even at the same config generation (2).
+        seq1_d = clab.pin.initial_receipts["a"]["record_digest"]
+        with pytest.raises(c.OperatorError, match=cust.ERR_RPC_UNAVAILABLE):
+            clab.custodian.record_witness_signed(
+                run_id=clab.run_id, peer_id="a", witness_envelope=w2, bundle_raw=b2,
+                expected_seq=1, expected_record_digest=seq1_d, request_id="c" * 64,
+                _rpc_guard=old_guard,
+            )
+        # Plain generation-only 2-tuple MUST be rejected.
+        with pytest.raises(c.OperatorError, match=cust.ERR_SCOPE):
+            clab.custodian.record_witness_signed(
+                run_id=clab.run_id, peer_id="a", witness_envelope=w2, bundle_raw=b2,
+                expected_seq=1, expected_record_digest=seq1_d, request_id="d" * 64,
+                _rpc_guard=(2, l2._custodian_config_sha256),  # type: ignore[arg-type]
+            )
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+        # L2 commits cleanly with exact receipt & journal sequence.
+        wit_cli2 = ct.RemoteCustodianClient(
+            _client_cfg(pki, ep2, "witness_a", clab.pin.custodian_pub_hex),
+            clab.pin, state_dir=tmp_path / "wit_dot_2", create_state=True,
+        )
+        r2 = wit_cli2.record_signed(clab.peers["a"], w2, bundle_raw=b2, request_id="a" * 64)
+        assert r2["record"]["seq"] == 2
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 2
+    finally:
+        _stop_server(l2, t2)
+
+
+def test_gate1_close_during_native_replay_tls_read_post_commit_and_bind_fail(tmp_path, base_source, monkeypatch):
+    pki = _make_custodian_pki(tmp_path)
+
+    # 1. Production mode refuses missing listener_state_dir.
+    clab_p = CustodyLab(tmp_path / "g1_prod", base_source)
+    with pytest.raises(c.OperatorError, match=cust.ERR_SCOPE):
+        _start_server_cfg(
+            clab_p.c_dir, pki, clab_p.run_id,
+            endpoint="https://10.48.0.50:8443", allow_loopback_test=False, listener_state_dir=None,
+        )
+
+    # 2. Startup bind failure cleans up lease and does NOT advance owner_epoch or leak state.
+    lease_dir = tmp_path / "lease_bind"
+    lease_dir.mkdir(mode=0o700)
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    try:
+        busy_port = blocker.getsockname()[1]
+        with pytest.raises(c.OperatorError, match="ERR_OP_ENDPOINT"):
+            _start_server_cfg(
+                clab_p.c_dir, pki, clab_p.run_id,
+                endpoint=f"https://127.0.0.1:{busy_port}", listener_state_dir=lease_dir,
+            )
+    finally:
+        blocker.close()
+    assert not (clab_p.c_dir / cust.LISTENER_STATE_FILE).exists()
+    s_ok, t_ok, ep_ok = _start_server_cfg(clab_p.c_dir, pki, clab_p.run_id, listener_state_dir=lease_dir)
+    assert s_ok.owner_epoch == 1
+    _stop_server(s_ok, t_ok)
+
+    # Missing rpc-listener.json after lock marker initialization fails closed (no epoch reset).
+    (clab_p.c_dir / cust.LISTENER_STATE_FILE).unlink()
+    with pytest.raises(c.OperatorError, match=cust.ERR_CORRUPT):
+        _start_server_cfg(clab_p.c_dir, pki, clab_p.run_id, listener_state_dir=lease_dir)
+
+    # 3. Close during TLS handshake / partial body read wakes worker promptly and leaves clean state.
+    clab_io = CustodyLab(tmp_path / "g1_io", base_source)
+    s_io, t_io, ep_io = _start_server_cfg(clab_io.c_dir, pki, clab_io.run_id, request_timeout_s=10.0)
+    port_io = int(ep_io.rsplit(":", 1)[1])
+    raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    raw_sock.connect(("127.0.0.1", port_io))
+    try:
+        deadline = time.monotonic() + 2.0
+        while s_io.active_worker_count < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert s_io.active_worker_count == 1
+        t0 = time.monotonic()
+        _stop_server(s_io, t_io)
+        assert time.monotonic() - t0 < 2.0
+        assert s_io.state == "CLOSED" and s_io.active_worker_count == 0 and s_io.lease_owned is False
+    finally:
+        raw_sock.close()
+
+    # 4. Close during native replay aborts at commit admission with ZERO mutation.
+    clab_nr = CustodyLab(tmp_path / "g1_nr", base_source)
+    b2, w2, _ = clab_nr.source["bundles"]["a2"]
+    in_replay = threading.Event()
+    go_replay = threading.Event()
+    real_verify = cust._verify_bundle_extension
+
+    def paused_verify(**kwargs):
+        in_replay.set()
+        go_replay.wait(timeout=10.0)
+        return real_verify(**kwargs)
+
+    s_nr, t_nr, ep_nr = _start_server_cfg(clab_nr.c_dir, pki, clab_nr.run_id, drain_timeout_s=0.3)
+    wit_nr = ct.RemoteCustodianClient(
+        _client_cfg(pki, ep_nr, "witness_a", clab_nr.pin.custodian_pub_hex),
+        clab_nr.pin, state_dir=tmp_path / "wit_nr", create_state=True,
+    )
+    res_nr: dict[str, Any] = {}
+    with monkeypatch.context() as m:
+        m.setattr(cust, "_verify_bundle_extension", paused_verify)
+        wt = threading.Thread(
+            target=lambda: res_nr.setdefault("err", _capture_err(lambda: wit_nr.record_signed(clab_nr.peers["a"], w2, bundle_raw=b2, request_id="e" * 64))),
+            daemon=True,
+        )
+        wt.start()
+        assert in_replay.wait(timeout=5.0)
+        with pytest.raises(c.OperatorError, match="ERR_OP_BUSY"):
+            s_nr.shutdown()
+        assert s_nr.state == "DRAINING" and s_nr.lease_owned is True
+        go_replay.set()
+        wt.join(timeout=10.0)
+    t_nr.join(timeout=5.0)
+    assert res_nr["err"] is not None
+    assert clab_nr.custodian.verify_chain(run_id=clab_nr.run_id, peer_id="a")["head_seq"] == 1
+    s_nr.server_close()
+    assert s_nr.state == "CLOSED" and s_nr.lease_owned is False
+
+    # 5. Shutdown after durable commit withholds HTTP 200; restart reconciles to the single commit.
+    clab_pc = CustodyLab(tmp_path / "g1_pc", base_source)
+    s_pc, t_pc, ep_pc = _start_server_cfg(clab_pc.c_dir, pki, clab_pc.run_id, drain_timeout_s=5.0)
+    wit_pc_state = tmp_path / "wit_pc"
+    wit_pc = ct.RemoteCustodianClient(
+        _client_cfg(pki, ep_pc, "witness_a", clab_pc.pin.custodian_pub_hex),
+        clab_pc.pin, state_dir=wit_pc_state, create_state=True,
+    )
+    real_rws = clab_pc.custodian.record_witness_signed
+    committed_evt = threading.Event()
+    resume_resp = threading.Event()
+
+    def pause_after_commit(**kwargs):
+        out = real_rws(**kwargs)
+        committed_evt.set()
+        resume_resp.wait(timeout=5.0)
+        return out
+
+    res_pc: dict[str, Any] = {}
+    with monkeypatch.context() as m:
+        m.setattr(s_pc._custodian, "record_witness_signed", pause_after_commit)
+        wt = threading.Thread(
+            target=lambda: res_pc.setdefault("val", _capture_val(lambda: wit_pc.record_signed(clab_pc.peers["a"], w2, bundle_raw=b2, request_id="f" * 64))),
+            daemon=True,
+        )
+        wt.start()
+        assert committed_evt.wait(timeout=10.0)
+        shutdown_err: list[Any] = []
+        st = threading.Thread(target=lambda: shutdown_err.append(_capture_err(s_pc.shutdown)), daemon=True)
+        st.start()
+        deadline = time.monotonic() + 2.0
+        while s_pc.state != "DRAINING" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert s_pc.state == "DRAINING"
+        resume_resp.set()
+        wt.join(timeout=5.0)
+        st.join(timeout=5.0)
+    assert shutdown_err == [None]
+    s_pc.server_close()
+    t_pc.join(timeout=5.0)
+    assert res_pc["val"][0] == "err"  # HTTP 200 withheld after shutdown!
+    assert clab_pc.custodian.verify_chain(run_id=clab_pc.run_id, peer_id="a")["head_seq"] == 2
+    s_pc2, t_pc2, ep_pc2 = _start_server_cfg(clab_pc.c_dir, pki, clab_pc.run_id)
+    try:
+        wit_pc2 = ct.RemoteCustodianClient(
+            _client_cfg(pki, ep_pc2, "witness_a", clab_pc.pin.custodian_pub_hex),
+            clab_pc.pin, state_dir=wit_pc_state, create_state=False,
+        )
+        rec = wit_pc2.record_signed(clab_pc.peers["a"], w2, bundle_raw=b2, request_id="f" * 64)
+        assert rec["record"]["seq"] == 2 and rec["record"]["request_id"] == "f" * 64
+        assert clab_pc.custodian.verify_chain(run_id=clab_pc.run_id, peer_id="a")["head_seq"] == 2
+    finally:
+        _stop_server(s_pc2, t_pc2)
+
+    # 6. Concurrent accept/shutdown stress leaves zero leaked workers/leases and intact chain.
+    clab_st = CustodyLab(tmp_path / "g1_race", base_source)
+    for _ in range(5):
+        s_r, t_r, ep_r = _start_server_cfg(clab_st.c_dir, pki, clab_st.run_id, drain_timeout_s=5.0)
+        cli_r = ct.RemoteCustodianClient(
+            _client_cfg(pki, ep_r, "relying", clab_st.pin.custodian_pub_hex),
+            clab_st.pin, state_dir=tmp_path / f"st_r_{secrets.token_hex(4)}", create_state=True,
+        )
+        threads = [
+            threading.Thread(target=lambda: _capture_err(lambda: cli_r.fresh_read("a")), daemon=True)
+            for _ in range(6)
+        ]
+        for th in threads:
+            th.start()
+        time.sleep(0.01)
+        _stop_server(s_r, t_r)
+        for th in threads:
+            th.join(timeout=5.0)
+        assert s_r.state == "CLOSED" and s_r.active_worker_count == 0 and s_r.lease_owned is False
+        # serve_forever on a CLOSED server exits immediately.
+        s_r.serve_forever(poll_interval=0.05)
+    assert clab_st.custodian.verify_chain(run_id=clab_st.run_id, peer_id="a")["head_seq"] == 1
+
+
+def _capture_err(fn) -> str | None:
+    try:
+        fn()
+        return None
+    except Exception as exc:
+        return getattr(exc, "code", type(exc).__name__)
+
+
+def _capture_val(fn) -> tuple[str, Any]:
+    try:
+        return ("ok", fn())
+    except Exception as exc:
+        return ("err", getattr(exc, "code", type(exc).__name__))
+
+
+def test_gate2_deadlines_lock_held_sqlite_locked_pagination_and_round_budget(tmp_path, base_source, monkeypatch):
+    clab = CustodyLab(tmp_path / "g2", base_source)
+    pki = _make_custodian_pki(tmp_path)
+    srv, t, ep = _start_server_cfg(clab.c_dir, pki, clab.run_id, request_timeout_s=0.6)
+    wit_be = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "witness_a", clab.pin.custodian_pub_hex, read_timeout_s=0.9))
+    rel_be = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "relying", clab.pin.custodian_pub_hex, read_timeout_s=0.9))
+    b2, w2, _ = clab.source["bundles"]["a2"]
+    seq1_d = clab.pin.initial_receipts["a"]["record_digest"]
+    env1, _, _, _ = clab.custodian.get_slot_state(run_id=clab.run_id, peer_id="a")
+    w1_cp_d = clab.pin.initial_receipts["a"]["record"]["new_witness_head"]["checkpoint_digest"]
+    init_raw = _make_init_sync_state(clab, env1, 1, w1_cp_d)
+
+    try:
+        # 1. Hold custodian directory_lock past both server & client deadlines:
+        # ALL read and write RPCs expire with ZERO late mutation.
+        witness_params = _witness_params(clab, b2, w2, seq1_d, "1" * 64)
+        relying_params = _state_params(clab, init_raw, seq1_d, "2" * 64)
+        # Issue each permit before holding the lock. Both live writes must
+        # reach admission and expire waiting for the actual custodian gate.
+        wit_permit = _issue_test_permit(wit_be, "record_witness_signed", witness_params, ttl_ms=600)
+        rel_permit = _issue_test_permit(rel_be, "commit_state_transition", relying_params, ttl_ms=600)
+        calls = {
+            "wit_write": lambda: wit_be._call("record_witness_signed", witness_params, _permit_id=wit_permit["permit_id"]),
+            "rel_write": lambda: rel_be._call("commit_state_transition", relying_params, _permit_id=rel_permit["permit_id"]),
+            "read": lambda: rel_be.fresh_read_extended(
+                run_id=clab.run_id, peer_id="a", challenge="3" * 64,
+                from_seq=1, from_record_digest=seq1_d, max_steps=64,
+            ),
+            "lookup": lambda: rel_be.lookup_request(
+                run_id=clab.run_id, peer_id="a", request_id="2" * 64, challenge="4" * 64,
+            ),
+            "enroll": lambda: rel_be.check_enrollment(run_id=clab.run_id, inventory=clab.approval),
+            "slot": lambda: rel_be.get_slot_state(run_id=clab.run_id, peer_id="a"),
+        }
+        results: dict[str, Any] = {}
+        with c.directory_lock(clab.c_dir):
+            threads = []
+            for name, fn in calls.items():
+                th = threading.Thread(target=lambda n=name, f=fn: results.setdefault(n, _capture_err(f)), daemon=True)
+                threads.append(th)
+                th.start()
+            time.sleep(1.1)
+        for th in threads:
+            th.join(timeout=5.0)
+        time.sleep(0.5)
+        for name in calls:
+            expected = (ct.ERR_RPC_TIMEOUT, ct.ERR_RPC_UNAVAILABLE)
+            if name in ("wit_write", "rel_write"):
+                expected += (ct.ERR_RPC_PERMIT,)
+            assert results[name] in expected, (name, results[name])
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+        assert srv.active_worker_count == 0
+
+        # 2. Hold SQLite BEGIN IMMEDIATE directly on custodian.db past deadline -> ZERO late mutation!
+        import sqlite3
+        db_conn = sqlite3.connect(str(clab.c_dir / "custodian.db"), isolation_level=None)
+        try:
+            db_conn.execute("BEGIN IMMEDIATE")
+            err = _capture_err(lambda: rel_be.commit_state_transition(
+                run_id=clab.run_id, peer_id="a", transition="state_sync",
+                expected_seq=1, expected_record_digest=seq1_d, request_id="5" * 64,
+                old_state_raw=None, new_state_raw=init_raw,
+            ))
+            # The server cannot deliver an authenticated timeout response
+            # after its own deadline. EOF is unavailable, not proof that a
+            # transaction rolled back; the journal assertion below is decisive.
+            assert err in (ct.ERR_RPC_TIMEOUT, ct.ERR_RPC_UNAVAILABLE)
+        finally:
+            db_conn.execute("ROLLBACK")
+            db_conn.close()
+        time.sleep(0.5)
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+
+        # 3. Direct verifier deadline exhaustion maps cleanly to ERR_CUSTODY_RPC_TIMEOUT with zero mutation.
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_TIMEOUT):
+            clab.custodian.record_witness_signed(
+                run_id=clab.run_id, peer_id="a", witness_envelope=w2, bundle_raw=b2,
+                expected_seq=1, expected_record_digest=seq1_d, request_id="6" * 64,
+                _deadline=time.monotonic() + 0.001,
+            )
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+
+        # 4. Normal successful witness replay is not a sub-second deadline
+        # test. Close the intentionally short-budget listener and use an
+        # ordinary configured timeout for building the multi-page proof.
+        # The preceding tests still exercise the 0.6s pre-admission fence.
+        _stop_server(srv, t)
+        srv, t, ep = _start_server_cfg(clab.c_dir, pki, clab.run_id, request_timeout_s=10.0)
+        wit_be = ct.RemoteCustodianBackend(_client_cfg(
+            pki, ep, "witness_a", clab.pin.custodian_pub_hex, read_timeout_s=10.0))
+        rel_be = ct.RemoteCustodianBackend(_client_cfg(
+            pki, ep, "relying", clab.pin.custodian_pub_hex, read_timeout_s=10.0))
+
+        # Paginated /2 proof traversal inherits a single absolute deadline (never resets per page).
+        r2 = wit_be.record_witness_signed(
+            run_id=clab.run_id, peer_id="a", witness_envelope=w2, bundle_raw=b2,
+            expected_seq=1, expected_record_digest=seq1_d, request_id="7" * 64,
+        )
+        b3, w3, _ = clab.source["bundles"]["a3"]
+        wit_be.record_witness_signed(
+            run_id=clab.run_id, peer_id="a", witness_envelope=w3, bundle_raw=b3,
+            expected_seq=2, expected_record_digest=r2["record_digest"], request_id="8" * 64,
+        )
+        page_cli = ct.RemoteCustodianClient(
+            _client_cfg(pki, ep, "relying", clab.pin.custodian_pub_hex),
+            clab.pin, state_dir=tmp_path / "page_state", create_state=True,
+        )
+        orig_fre = page_cli._backend.fresh_read_extended
+        deadlines_seen: list[float | None] = []
+        def slow_page(**kwargs):
+            deadlines_seen.append(kwargs.get("_deadline"))
+            time.sleep(0.15)
+            return orig_fre(**kwargs)
+
+        with monkeypatch.context() as m:
+            m.setattr(cust, "MAX_PROOF_STEP", 1)
+            m.setattr(page_cli._backend, "fresh_read_extended", slow_page)
+            fixed_deadline = time.monotonic() + 0.20
+            with pytest.raises(c.OperatorError, match=ct.ERR_RPC_TIMEOUT):
+                page_cli.fresh_read("a", _deadline=fixed_deadline)
+        assert len(deadlines_seen) >= 1 and all(d == fixed_deadline for d in deadlines_seen)
+
+        # 5. RemoteCustodianBackend._call honors an already-expired caller deadline with zero socket calls.
+        called = {"connect": False}
+        def forbid_sock(*_a, **_kw):
+            called["connect"] = True
+            raise AssertionError("socket must not open after deadline")
+        with monkeypatch.context() as m:
+            m.setattr(ct.socket, "socket", forbid_sock)
+            with pytest.raises(c.OperatorError, match=ct.ERR_RPC_TIMEOUT):
+                rel_be.get_slot_state(run_id=clab.run_id, peer_id="a", _deadline=time.monotonic() - 0.1)
+        assert called["connect"] is False
+    finally:
+        _stop_server(srv, t)
+
+
+def test_gate2_sync_propagates_150s_round_deadline_to_remote_client(tmp_path, base_source, monkeypatch):
+    clab = CustodyLab(tmp_path / "g2_sync", base_source)
+    pki = _make_custodian_pki(tmp_path)
+    srv, t, ep = _start_server_cfg(clab.c_dir, pki, clab.run_id)
+    try:
+        rel = ct.RemoteCustodianClient(
+            _client_cfg(pki, ep, "relying", clab.pin.custodian_pub_hex),
+            clab.pin, state_dir=tmp_path / "rel_sync_dl", create_state=True,
+        )
+        monkeypatch.setattr(sync, "time", clab.clock)
+        monkeypatch.setattr(io, "fetch", clab.get)
+        run = sync.open_run(
+            clab.w, create=True, run_id=clab.run_id,
+            expected_config_sha256=clab.approval["config_sha256"],
+            expected_generation=2, authorize=True, disposable_test=False,
+            reference=rel, custodian_pin=clab.pin,
+        )
+        seen: list[float | None] = []
+        orig_replace = rel.replace
+        def spy_replace(*args, **kwargs):
+            seen.append(kwargs.get("_deadline"))
+            # Finish the actual reservation first, then advance the synthetic
+            # scheduler clock. This models expiry after an admitted reservation
+            # without assuming that advancing the fixture clock also advances
+            # the independent real monotonic clock used by the network backend.
+            receipt = orig_replace(*args, **kwargs)
+            if kwargs.get("transition") == "reserve_attempt":
+                clab.clock.sleep(151)
+            return receipt
+        monkeypatch.setattr(rel, "replace", spy_replace)
+        res = run.step("a")
+        assert res["status"] == "held" and res["error"] == sync.DEADLINE, res
+        assert any(d is not None for d in seen)
+        assert clab.row("a")["version"] == 0
+    finally:
+        _stop_server(srv, t)
+
+
+def test_gate3_tamper_pin_clients_marker_config_rollback_and_framing(tmp_path, base_source, monkeypatch):
+    pki = _make_custodian_pki(tmp_path)
+
+    # 1. Replacing server.pem (even restoring original bytes!) permanently fences listener.
+    clab1 = CustodyLab(tmp_path / "g3_tls", base_source)
+    s1, t1, ep1 = _start_server_cfg(clab1.c_dir, pki, clab1.run_id)
+    cli1 = ct.RemoteCustodianClient(
+        _client_cfg(pki, ep1, "relying", clab1.pin.custodian_pub_hex),
+        clab1.pin, state_dir=tmp_path / "s1_state", create_state=True,
+    )
+    try:
+        orig_cert = pki["server_cert"].read_bytes()
+        assert cli1.fresh_read("a")["seq"] == 1
+        c.atomic_replace_private(pki["server_cert"], orig_cert + b"\n")
+        with pytest.raises(c.OperatorError, match=cust.ERR_CAS):
+            cli1.fresh_read("a")
+        # Restoring exact original bytes MUST NOT restore revoked admission on s1!
+        c.atomic_replace_private(pki["server_cert"], orig_cert)
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_UNAVAILABLE):
+            cli1.fresh_read("a")
+    finally:
+        _stop_server(s1, t1)
+
+    # 2. Tampering clients.json file permanently fences listener.
+    clab2 = CustodyLab(tmp_path / "g3_cli", base_source)
+    clients_path = tmp_path / "clients.json"
+    clients_doc = {
+        "version": ct.RPC_VERSION,
+        "clients": [
+            {"client_id": "relying-w", "role": "relying", "spki_sha256": pki["clients"]["relying"]["spki"],
+             "run_id": clab2.run_id, "peer_ids": ["a", "b"]},
+        ],
+    }
+    c.atomic_write_new_mode(clients_path, cust._canon(clients_doc), 0o600)
+    s2, t2, ep2 = _start_server_cfg(
+        clab2.c_dir, pki, clab2.run_id,
+        authorized_clients=ct._load_clients_file(clients_path),
+        clients_file_path=clients_path,
+    )
+    cli2 = ct.RemoteCustodianClient(
+        _client_cfg(pki, ep2, "relying", clab2.pin.custodian_pub_hex),
+        clab2.pin, state_dir=tmp_path / "s2_state", create_state=True,
+    )
+    try:
+        assert cli2.fresh_read("a")["seq"] == 1
+        c.atomic_replace_private(clients_path, cust._canon({**clients_doc, "clients": []}))
+        with pytest.raises(c.OperatorError, match=cust.ERR_CAS):
+            cli2.fresh_read("a")
+    finally:
+        _stop_server(s2, t2)
+
+    # 3. Tampering listener_state_dir/managed marker permanently fences listener;
+    #    reverting config.json back to old generation 2 bytes cannot restore admission.
+    clab3 = CustodyLab(tmp_path / "g3_cfg", base_source)
+    lease3 = tmp_path / "lease_3"
+    lease3.mkdir(mode=0o700)
+    s3, t3, ep3 = _start_server_cfg(clab3.c_dir, pki, clab3.run_id, listener_state_dir=lease3)
+    cli3 = ct.RemoteCustodianClient(
+        _client_cfg(pki, ep3, "relying", clab3.pin.custodian_pub_hex),
+        clab3.pin, state_dir=tmp_path / "s3_state", create_state=True,
+    )
+    try:
+        orig_cfg = (clab3.c_dir / "config.json").read_bytes()
+        assert cli3.fresh_read("a")["seq"] == 1
+        clab3.custodian.set_enabled(enabled=False, expected_generation=2, reason="revoke")
+        with pytest.raises(c.OperatorError, match=cust.ERR_DISABLED):
+            cli3.fresh_read("a")
+        # Even rolling config.json bytes back to generation 2 CANNOT revive revoked s3!
+        c.atomic_replace_private(clab3.c_dir / "config.json", orig_cfg)
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_UNAVAILABLE):
+            cli3.fresh_read("a")
+    finally:
+        _stop_server(s3, t3)
+
+    clab4 = CustodyLab(tmp_path / "g3_mark", base_source)
+    lease4 = tmp_path / "lease_4"
+    lease4.mkdir(mode=0o700)
+    s4, t4, ep4 = _start_server_cfg(clab4.c_dir, pki, clab4.run_id, listener_state_dir=lease4)
+    cli4 = ct.RemoteCustodianClient(
+        _client_cfg(pki, ep4, "relying", clab4.pin.custodian_pub_hex),
+        clab4.pin, state_dir=tmp_path / "s4_state", create_state=True,
+    )
+    try:
+        assert cli4.fresh_read("a")["seq"] == 1
+        c.atomic_replace_private(lease4 / "managed", b"tampered\n")
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_UNAVAILABLE):
+            cli4.fresh_read("a")
+    finally:
+        _stop_server(s4, t4)
+
+    # 4. Leading-zero / huge Content-Length rejected cleanly, older idempotent receipt never regresses head.
+    clab5 = CustodyLab(tmp_path / "g3_misc", base_source)
+    s5, t5, ep5 = _start_server_cfg(clab5.c_dir, pki, clab5.run_id)
+    try:
+        for bad_cl in ("01", "9" * 5000, "000"):
+            st, pl = _raw_tls_post(ep5, pki, "relying", "/custodian/v2/rpc/get_slot_state", b"{}", content_length_override=bad_cl)
+            assert st == 400 and json.loads(pl)["error"] == ct.ERR_RPC_PROTOCOL
+        assert s5.active_worker_count == 0
+
+        wit5 = ct.RemoteCustodianClient(
+            _client_cfg(pki, ep5, "witness_a", clab5.pin.custodian_pub_hex),
+            clab5.pin, state_dir=tmp_path / "w5_state", create_state=True,
+        )
+        b2, w2, _ = clab5.source["bundles"]["a2"]
+        b3, w3, _ = clab5.source["bundles"]["a3"]
+        r2 = wit5.record_signed(clab5.peers["a"], w2, bundle_raw=b2, request_id="9" * 64)
+        r3 = wit5.record_signed(clab5.peers["a"], w3, bundle_raw=b3, request_id="a" * 64)
+        assert wit5.retained_head("a") == (3, r3["record_digest"])
+        # Replaying older request_id from seq=2 returns r2 and NEVER regresses retained_head from seq=3!
+        assert wit5.record_signed(clab5.peers["a"], w2, bundle_raw=b2, request_id="9" * 64) == r2
+        assert wit5.retained_head("a") == (3, r3["record_digest"])
+    finally:
+        _stop_server(s5, t5)
+
+
+# --- Phase 48E.1 RPC/2 owner-issued admission permits ---
+
+def _issue_test_permit(backend, op, params, *, ttl_ms=1500):
+    return backend._call("issue_permit", {
+        **ct._mutation_binding(op, params),
+        "challenge": secrets.token_hex(32), "ttl_ms": ttl_ms,
+    })
+
+
+def _witness_params(clab, bundle, witness, prior_digest, request_id):
+    return {
+        "run_id": clab.run_id, "peer_id": "a",
+        "witness_envelope_b64": _b64(witness), "bundle_b64": _b64(bundle),
+        "expected_seq": 1, "expected_record_digest": prior_digest, "request_id": request_id,
+    }
+
+
+def _state_params(clab, raw, prior_digest, request_id):
+    return {
+        "run_id": clab.run_id, "peer_id": "a", "transition": "state_sync",
+        "expected_seq": 1, "expected_record_digest": prior_digest, "request_id": request_id,
+        "old_state_b64": None, "new_state_b64": _b64(raw),
+        "package_sha256": None, "decision_sha256": None, "reason": None,
+    }
+
+
+def test_admission_permit_exact_binding_single_use_roles_and_restart(tmp_path, base_source):
+    clab = CustodyLab(tmp_path / "permit_lab", base_source)
+    pki = _make_custodian_pki(tmp_path)
+    # Both witness certificates are deliberately authorized for the same
+    # synthetic peer in this fixture. The token still belongs to exactly
+    # the SPKI that requested it, not anyone with equivalent permissions.
+    bindings = (
+        ct.ClientRoleBinding("witness-a", "witness", pki["clients"]["witness_a"]["spki"], clab.run_id, frozenset(("a",))),
+        ct.ClientRoleBinding("witness-alt", "witness", pki["clients"]["witness_b"]["spki"], clab.run_id, frozenset(("a",))),
+        ct.ClientRoleBinding("relying-w", "relying", pki["clients"]["relying"]["spki"], clab.run_id, frozenset(("a", "b"))),
+    )
+    srv, thread, ep = _start_server_cfg(clab.c_dir, pki, clab.run_id, authorized_clients=bindings)
+    b2, w2, _ = clab.source["bundles"]["a2"]
+    seq1 = clab.pin.initial_receipts["a"]["record_digest"]
+    params = _witness_params(clab, b2, w2, seq1, "a" * 64)
+    be = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "witness_a", clab.pin.custodian_pub_hex))
+    rel = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "relying", clab.pin.custodian_pub_hex))
+    try:
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_PERMIT):
+            be._call("record_witness_signed", params)
+        raw = cust._canon({"version": ct.RPC_VERSION, "op": "record_witness_signed", "params": params})
+        st, pl = _raw_tls_post(ep, pki, "witness_a", ct.RPC_PREFIX + "record_witness_signed", raw)
+        assert st == 400 and json.loads(pl)["error"] == ct.ERR_RPC_SCHEMA
+        with pytest.raises(c.OperatorError, match=cust.ERR_AUTH):
+            _issue_test_permit(rel, "record_witness_signed", params)
+        permit = _issue_test_permit(be, "record_witness_signed", params, ttl_ms=4000)
+        assert permit["owner_epoch"] == srv.owner_epoch and permit["ttl_ms"] <= 4000
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+        # Altering even only the logical request ID fails; scope and body
+        # binding are distinct from TLS authentication.
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_PERMIT):
+            be._call("record_witness_signed", {**params, "request_id": "b" * 64}, _permit_id=permit["permit_id"])
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_PERMIT):
+            be._call("record_witness_signed", {**params, "expected_record_digest": "f" * 64}, _permit_id=permit["permit_id"])
+        foreign = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "witness_b", clab.pin.custodian_pub_hex))
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_PERMIT):
+            foreign._call("record_witness_signed", params, _permit_id=permit["permit_id"])
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+        rec = be._call("record_witness_signed", params, _permit_id=permit["permit_id"])["receipt"]
+        assert rec["record"]["seq"] == 2
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_PERMIT):
+            be._call("record_witness_signed", params, _permit_id=permit["permit_id"])
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 2
+        # A new live permit for an exact logical retry does not change the
+        # committed receipt or advance the journal.
+        retry = _issue_test_permit(be, "record_witness_signed", params)
+        assert be._call("record_witness_signed", params, _permit_id=retry["permit_id"])["receipt"] == rec
+        old = _issue_test_permit(be, "record_witness_signed", params)
+    finally:
+        _stop_server(srv, thread)
+    srv2, t2, ep2 = _start_server_cfg(clab.c_dir, pki, clab.run_id)
+    try:
+        assert srv2.owner_epoch > old["owner_epoch"]
+        be2 = ct.RemoteCustodianBackend(_client_cfg(pki, ep2, "witness_a", clab.pin.custodian_pub_hex))
+        with pytest.raises(c.OperatorError, match=ct.ERR_RPC_PERMIT):
+            be2._call("record_witness_signed", params, _permit_id=old["permit_id"])
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 2
+    finally:
+        _stop_server(srv2, t2)
+
+
+@pytest.mark.parametrize("op", ["record_witness_signed", "commit_state_transition"])
+def test_admission_permit_caller_expires_before_server_admission(rlab, monkeypatch, op):
+    clab, pki, srv, ep = rlab
+    # Use actual separately measured client/server budgets. Suspend the real
+    # route after claim, before admission, until the shorter caller expires.
+    b2, w2, _ = clab.source["bundles"]["a2"]
+    seq1 = clab.pin.initial_receipts["a"]["record_digest"]
+    if op == "record_witness_signed":
+        be = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "witness_a", clab.pin.custodian_pub_hex))
+        params = _witness_params(clab, b2, w2, seq1, "c" * 64)
+    else:
+        env, _, _, _ = clab.custodian.get_slot_state(run_id=clab.run_id, peer_id="a")
+        raw = _make_init_sync_state(clab, env, 1, clab.pin.initial_receipts["a"]["record"]["new_witness_head"]["checkpoint_digest"])
+        be = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "relying", clab.pin.custodian_pub_hex))
+        params = _state_params(clab, raw, seq1, "d" * 64)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original = ct.ROUTES[op]
+    outcomes = {}
+    def pause(*args):
+        entered.set()
+        assert release.wait(8)
+        try:
+            return original(*args)
+        except c.OperatorError as exc:
+            outcomes["server_error"] = exc.code
+            raise
+        finally:
+            finished.set()
+    monkeypatch.setitem(ct.ROUTES, op, pause)
+    caller_deadline = time.monotonic() + 1.5
+    def call():
+        outcomes["client_error"] = _capture_err(lambda: be._mutate(op, params, _deadline=caller_deadline))
+    worker = threading.Thread(target=call, daemon=True)
+    worker.start()
+    try:
+        assert entered.wait(1.5), "test must reach real server mutation handler"
+        worker.join(timeout=3)
+        assert not worker.is_alive() and outcomes["client_error"] == ct.ERR_RPC_TIMEOUT
+        assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+    finally:
+        release.set()
+        worker.join(timeout=5)
+    assert finished.wait(5)
+    assert outcomes["server_error"] == ct.ERR_RPC_TIMEOUT
+    assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+
+
+def test_admission_permit_capacity_expiry_and_delayed_reply(rlab, monkeypatch):
+    clab, pki, srv, ep = rlab
+    b2, w2, _ = clab.source["bundles"]["a2"]
+    seq1 = clab.pin.initial_receipts["a"]["record_digest"]
+    params = _witness_params(clab, b2, w2, seq1, "e" * 64)
+    be = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "witness_a", clab.pin.custodian_pub_hex))
+    monkeypatch.setattr(ct, "MAX_PERMITS_PER_CLIENT", 2)
+    p1 = _issue_test_permit(be, "record_witness_signed", params, ttl_ms=1000)
+    p2 = _issue_test_permit(be, "record_witness_signed", {**params, "request_id": "f" * 64}, ttl_ms=1000)
+    assert p1["permit_id"] != p2["permit_id"]
+    with pytest.raises(c.OperatorError, match=ct.ERR_RPC_UNAVAILABLE):
+        _issue_test_permit(be, "record_witness_signed", params, ttl_ms=1000)
+    # Advance past both observed lifetimes; no state/journal refund/advance.
+    time.sleep(1.05)
+    with pytest.raises(c.OperatorError, match=f"{ct.ERR_RPC_TIMEOUT}|{ct.ERR_RPC_PERMIT}"):
+        be._call("record_witness_signed", params, _permit_id=p1["permit_id"])
+    assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+    # A delayed issue response that leaves insufficient caller budget must
+    # never result in a mutation call (regardless of valid returned token).
+    original = be._call
+    calls = []
+    deadline = time.monotonic() + 0.8
+    def slow_reply(op, *args, **kwargs):
+        calls.append(op)
+        result = original(op, *args, **kwargs)
+        if op == "issue_permit":
+            time.sleep(max(0, deadline - time.monotonic() - 0.02))
+        return result
+    monkeypatch.setattr(be, "_call", slow_reply)
+    with pytest.raises(c.OperatorError, match=ct.ERR_RPC_TIMEOUT):
+        be._mutate("record_witness_signed", params, _deadline=deadline)
+    assert calls == ["issue_permit"]
+    assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1
+
+
+@pytest.mark.parametrize("field,value", [
+    ("challenge", "1" * 64),
+    ("request_id", "2" * 64),
+    ("params_sha256", "3" * 64),
+    ("ttl_ms", ct.MAX_PERMIT_TTL_MS + 1),
+])
+def test_admission_permit_response_binding_refuses_mutation(rlab, monkeypatch, field, value):
+    clab, pki, _, ep = rlab
+    bundle, wit, _ = clab.source["bundles"]["a2"]
+    prior = clab.pin.initial_receipts["a"]["record_digest"]
+    params = _witness_params(clab, bundle, wit, prior, "a" * 64)
+    backend = ct.RemoteCustodianBackend(_client_cfg(pki, ep, "witness_a", clab.pin.custodian_pub_hex))
+    original = backend._call
+    calls = []
+    def tamper(op, *args, **kwargs):
+        calls.append(op)
+        reply = original(op, *args, **kwargs)
+        if op == "issue_permit":
+            return {**reply, field: value}
+        return reply
+    monkeypatch.setattr(backend, "_call", tamper)
+    with pytest.raises(c.OperatorError, match=ct.ERR_RPC_PERMIT):
+        backend._mutate("record_witness_signed", params)
+    assert calls == ["issue_permit"]
+    assert clab.custodian.verify_chain(run_id=clab.run_id, peer_id="a")["head_seq"] == 1

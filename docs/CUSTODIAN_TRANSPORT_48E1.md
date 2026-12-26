@@ -54,9 +54,9 @@ interchange wire format `ailee-history-interchange/1`, handoff response
   (`envelope_sha256`, `checkpoint_digest`, `count`, `head`), and
   `new_state_sha256`. Any mixed snapshot is rejected.
 
-## Wire protocol (`ailee-custodian-rpc/1`)
+## Wire protocol (`ailee-custodian-rpc/2`)
 
-Transport: HTTP/1.1 `POST /custodian/v1/rpc/<op>` over TLS 1.3 mTLS, exact
+Transport: HTTP/1.1 `POST /custodian/v2/rpc/<op>` over TLS 1.3 mTLS, exact
 single `Host: <ip>:<port>` header, `Content-Type: application/json`, exact
 decimal `Content-Length`, `Connection: close`. No DNS (`AF_INET` literal
 connect/bind only), no system CA fallback, no proxies, no redirects, no
@@ -66,14 +66,26 @@ Request envelope (canonical JSON: `sort_keys=True`, `separators=(",",":")`,
 `ensure_ascii=True`, `allow_nan=False`, exact byte round-trip checked):
 
 ```json
-{"op":"<op>","params":{...},"version":"ailee-custodian-rpc/1"}
+{"op":"<op>","params":{...},"version":"ailee-custodian-rpc/2"}
 ```
+
+Mutating routes additionally require the opaque, one-use server-issued
+`permit_id` in the top-level envelope:
+
+```json
+{"op":"record_witness_signed","params":{...},"permit_id":"<64 hex>","version":"ailee-custodian-rpc/2"}
+```
+
+RPC/1 mutation requests and paths are not supported; there is no unpermitted
+fallback. The versioned continuity records, signatures, lookup and /2 ancestry
+proofs themselves are unchanged. Client-role configuration files must explicitly
+use RPC/2.
 
 Response envelopes (closed canonical JSON):
 
 ```json
-{"ok":true,"op":"<op>","result":{...},"version":"ailee-custodian-rpc/1"}
-{"error":"ERR_...","ok":false,"op":"<op|null>","version":"ailee-custodian-rpc/1"}
+{"ok":true,"op":"<op>","result":{...},"version":"ailee-custodian-rpc/2"}
+{"error":"ERR_...","ok":false,"op":"<op|null>","version":"ailee-custodian-rpc/2"}
 ```
 
 Binary fields use strict canonical padded RFC 4648 base64 (`validate=True` plus
@@ -83,6 +95,7 @@ Fixed `ROUTES` dispatch table (never `getattr(Custodian, user_input)`):
 
 | Route `<op>` | Request cap (B) | Response cap (B) | Underlying constants reused |
 | --- | ---: | ---: | --- |
+| `issue_permit` | `2,048` | `2,048` | bounded ephemeral capability; 20–5,000 ms |
 | `read_extended` | `2,048` | `MAX_EXTENDED_READ_BYTES + 1,024` (`1,344,512`) | `MAX_EXTENDED_READ_BYTES`, `MAX_PROOF_STEP = 64` |
 | `lookup_request` | `2,048` | `MAX_LOOKUP_BYTES + 1,024` (`29,696`) | `MAX_LOOKUP_BYTES` |
 | `check_enrollment` | `MAX_ENROLLMENT_BYTES + 2,048` (`34,816`) | `2,048` | `MAX_ENROLLMENT_BYTES` |
@@ -107,8 +120,55 @@ reading the HTTP request line.
 | `lookup_request` | Allowed if `run_id` & `peer_id` match | Allowed if `run_id` & `peer_id` match | Rejected before request read |
 | `check_enrollment` | Denied (`403 ERR_CUSTODY_AUTH`) | Allowed if `run_id` matches | Rejected before request read |
 | `get_slot_state` | Denied (`403 ERR_CUSTODY_AUTH`) | Allowed if `run_id` & `peer_id` match | Rejected before request read |
+| `issue_permit` | Only for own authorized witness mutation | Only for own authorized state mutation | Rejected before request read |
 | `record_witness_signed` | Allowed if `run_id` & `peer_id` match | Denied (`403 ERR_CUSTODY_AUTH`) | Rejected before request read |
 | `commit_state_transition` | Denied (`403 ERR_CUSTODY_AUTH`) | Allowed if `run_id` & `peer_id` match | Rejected before request read |
+
+## RPC/2 prospective admission and commit uncertainty
+
+A valid TLS connection, an older receipt, or a caller-side socket timeout is not
+live mutation authority. Before either mutation RPC, the client obtains
+`issue_permit` over the pinned mutually authenticated transport. The closed
+request binds mutation operation, enrolled run/peer, request ID, exact expected
+sequence/digest, a domain-separated SHA-256 digest of all canonical mutation
+parameters, fresh random challenge and requested integer lifetime in
+milliseconds. The response echoes the bindings, challenge and actual capped
+lifetime, plus random 256-bit permit ID and current positive listener owner epoch.
+
+C issues the permit only after checking current custodian configuration,
+listener ownership and role authorization under its directory lock. There is no
+journal write for issuance. C holds the only live authority in its bounded
+volatile registry (64 total; eight per client SPKI); expiry pruning, shutdown
+and invalidation retire it. Claim binds the exact same mTLS leaf SPKI and request
+bytes and removes the permit before the mutation handler, even on subsequent
+failure. An expired, foreign, absent, spent or restarted permit is refused.
+The claim returns a stricter server-local deadline; the custodian's existing
+under-lock transaction-admission gate rechecks the deadline and owner epoch
+before allowing durable commit. A claimed permit cannot be reused for another
+attempt; a new permit for the exact same logical request does not replace the
+original idempotency/lookup rules.
+
+**Clock assumption and budget:** no absolute monotonic readings cross hosts.
+The client uses one absolute local deadline for both RPCs and asks for at most
+half its remaining budget, bounded to 20–5,000 ms. Before transmitting the
+mutation it verifies the echoed permit and requires that the full returned
+lifetime times the declared maximum 1.01 relative monotonic clock-rate factor,
+plus 25 ms margin, fits within its remaining deadline. Since the permit was
+minted before the authenticated response arrived, that is a conservative bound
+on server expiry *under the stated relative-rate assumption*. C independently
+uses its own monotonic clock, limits the TTL to the issue RPC's remaining
+deadline, and caps mutation admission by its expiry. Host suspend, a clock
+that stops/changes rate outside this assumption, or arbitrary physical time
+synchronization are not qualified. TCP disconnect does not atomically revoke
+already admitted execution; no promise of exact physical cross-host timing is
+made.
+
+No implicit retries, no speculative refunds, no replacement of logical request
+IDs. If expiry occurs before commit admission the mutation must not advance the
+journal. An outcome lost after durable admission is uncertain until
+authenticated lookup reconciles it; the client must not claim rollback or
+send a fresh logical write. Permit data is not an execution-history receipt,
+not an externally verifiable checkpoint, and not a new source of trust.
 
 ## Endpoint, TLS, resource bounds, and lifecycle
 
@@ -165,7 +225,7 @@ python3 -B -m pilots.network.custodian_transport serve \
 
 ```json
 {
-  "version": "ailee-custodian-rpc/1",
+  "version": "ailee-custodian-rpc/2",
   "clients": [
     {"client_id": "witness-a", "role": "witness", "spki_sha256": "<64-hex>", "run_id": "<64-hex>", "peer_ids": ["a"]},
     {"client_id": "witness-b", "role": "witness", "spki_sha256": "<64-hex>", "run_id": "<64-hex>", "peer_ids": ["b"]},

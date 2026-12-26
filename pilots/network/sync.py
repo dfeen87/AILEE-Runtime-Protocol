@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
 
+_REAL_MONOTONIC = time.monotonic
+
 from pilots.execution_history import profile as h
 from pilots.interchange import contract, importer, store
 from . import _sync_io as io, components as c
@@ -222,12 +224,34 @@ class _Peer:
         self.seen = state["revision"]
         self.due = time.monotonic_ns() + self.run.interval
 
-    def load(self):
+    def _real_deadline(self, state):
+        if getattr(self.run.ref, "is_disposable", True) or not state.get("deadline_ns"):
+            return None
+        left_ns = state["deadline_ns"] - time.monotonic_ns()
+        require(left_ns > 0, DEADLINE)
+        return _REAL_MONOTONIC() + (left_ns / 1e9)
+
+    def _ref_check(self, ref, approval, run_id, *, deadline=None):
+        if deadline is None or getattr(ref, "is_disposable", True):
+            return ref.check(approval, run_id)
+        return ref.check(approval, run_id, _deadline=deadline)
+
+    def _ref_compare(self, ref, pid, raw, *, deadline=None):
+        if deadline is None or getattr(ref, "is_disposable", True):
+            return ref.compare(pid, raw)
+        return ref.compare(pid, raw, _deadline=deadline)
+
+    def _ref_signed(self, ref, peer, *, deadline=None):
+        if deadline is None or getattr(ref, "is_disposable", True):
+            return ref.signed(peer)
+        return ref.signed(peer, _deadline=deadline)
+
+    def load(self, *, _deadline=None):
         c.check_private_dir(self.run.root)
         c.check_private_dir(self.slot)
-        self.run.ref.check(self.approval, self.run.run_id)
+        self._ref_check(self.run.ref, self.approval, self.run.run_id, deadline=_deadline)
         raw = io.secret(self.path, STATE_MAX)
-        self.run.ref.compare(self.pid, raw)
+        self._ref_compare(self.run.ref, self.pid, raw, deadline=_deadline)
         state = c.parse_strict_json(raw, max_bytes=STATE_MAX, code=STATE)
         require(all(state.get(k) == v for k, v in self.binding.items())
                 and contract.is_strict_int(state.get("round"), 0, MAX_ROUNDS)
@@ -250,11 +274,11 @@ class _Peer:
         return state
 
     def save(self, state, *, initial=False, transition="state_sync",
-             package_sha256=None, decision_sha256=None, reason=None):
+             package_sha256=None, decision_sha256=None, reason=None, _deadline=None):
         # W's gate is held. A late worker never overwrites an intervening disable.
         old = None
         if not initial:
-            current = self.load()
+            current = self.load(_deadline=_deadline)
             require(current["revision"] == state["revision"], FENCE)
             old = c.encode_canonical_json(current)
         state["revision"] += 1
@@ -263,19 +287,21 @@ class _Peer:
         if getattr(self.run.ref, "is_disposable", True):
             self.run.ref.replace(self.pid, old, raw)
         else:
+            extra = {"_deadline": _deadline} if _deadline is not None else {}
             self.run.ref.replace(
                 self.pid, old, raw, transition=transition,
                 package_sha256=package_sha256, decision_sha256=decision_sha256, reason=reason,
+                **extra,
             )
         if initial:
             c.atomic_write_new_mode(self.path, raw)
         else:
             c.atomic_replace_private(self.path, raw)
         require(io.secret(self.path, STATE_MAX) == raw, STATE)
-        self.run.ref.compare(self.pid, raw)
+        self._ref_compare(self.run.ref, self.pid, raw, deadline=_deadline)
         self.seen = state["revision"]
 
-    def fence(self, state, *, active=True):
+    def fence(self, state, *, active=True, _deadline=None):
         run = self.run
         cfg, digest = c.load_component_config(run.directory, expected_role="relying")
         require(digest == self.binding["config_sha256"] and cfg["enabled"] is True
@@ -284,7 +310,7 @@ class _Peer:
         if active:
             require(state["enabled"] and self.peer["enabled"] and state["generation"] == self.generation
                     and not state["hold"], FENCE)
-        require(self.load()["revision"] == state["revision"], FENCE)
+        require(self.load(_deadline=_deadline)["revision"] == state["revision"], FENCE)
         db = run.directory / "store"
         _, pub = store._load_seal_key(db)
         with store._transaction(db) as conn:
@@ -300,7 +326,7 @@ class _Peer:
         actual = io.row(snap)
         intent = state["intent"]
         require(actual == state["accepted"] or (intent and actual == intent["target"]), "ERR_SYNC_CONTINUITY")
-        signed, cp = run.ref.signed(self.peer)
+        signed, cp = self._ref_signed(run.ref, self.peer, deadline=_deadline)
         require(cp["count"] >= actual["count"] and
                 (cp["count"] != actual["count"] or cp["head"].hex() == actual["head"])
                 and (signed.hex() == state["signed"] or cp["count"] > state["signed_count"]), REF_ERROR)
@@ -370,11 +396,12 @@ class _Peer:
                 time.sleep(attempt)
             with self.gate(state):
                 self.budget(state, 10)
-                _, _, files = self.fence(state)
+                dl = self._real_deadline(state)
+                _, _, files = self.fence(state, _deadline=dl)
                 require(state["remaining"][kind] > 0, STATE)
                 state["remaining"][kind] -= 1
                 state["attempts"] += 1
-                self.save(state, transition="reserve_attempt")
+                self.save(state, transition="reserve_attempt", _deadline=dl)
             try:
                 return io.fetch(self.peer, files, state["selected"], lambda s: self.budget(state, s))
             except contract.InterchangeError as exc:
@@ -393,9 +420,10 @@ class _Peer:
                 state["selected"] = io.select_digest(doc, state["cursor"])
                 if state["selected"] is None:
                     with c.directory_lock(self.run.directory):
-                        self.fence(state)
+                        dl = self._real_deadline(state)
+                        self.fence(state, _deadline=dl)
                         self.budget(state)
-                        return self.finish(state, "empty")
+                        return self.finish(state, "empty", _deadline=dl)
                 raw = self.get(state, "package")
             self.budget(state)
             require(type(raw) is bytes and io.sha(raw) == state["selected"], "ERR_TRANSPORT_DIGEST_MISMATCH")
@@ -419,7 +447,8 @@ class _Peer:
 
     def admit(self, state, pkg, recovery):
         self.budget(state, 15)
-        cfg, snap, _ = self.fence(state)
+        dl = self._real_deadline(state)
+        cfg, snap, _ = self.fence(state, _deadline=dl)
         with tempfile.TemporaryDirectory(prefix="ailee-sync-") as tmp, c.executable_snapshot(
                 cfg["verifier_bin"], cfg["verifier_sha256"], kind="verifier") as (prefix, _):
             verifier = Path(prefix[0])
@@ -436,12 +465,12 @@ class _Peer:
                     state["retained"].append(pkg.package_sha256)
                 state.update(phase="commit", intent=dict(digest=pkg.package_sha256, target=target))
                 self.save(state, transition="intent", package_sha256=pkg.package_sha256,
-                          decision_sha256=target["decision"])
+                          decision_sha256=target["decision"], _deadline=self._real_deadline(state))
             # Hold the same gate through the unchanged v47 verifier/CAS and
             # completion. Local custodian owns its own lock per call.
             ref_lock = c.directory_lock(self.run.ref.root) if getattr(self.run.ref, "is_disposable", True) else nullcontext()
             with ref_lock:
-                _, prior, _ = self.fence(state)
+                _, prior, _ = self.fence(state, _deadline=self._real_deadline(state))
                 require(io.row(prior) == io.row(snap), "ERR_SYNC_CONTINUITY")
                 if pkg.event_count > prior.state["count"]:
                     require(pkg.witness_raw.hex() == state["signed"], "ERR_SYNC_OUTSTANDING")
@@ -451,7 +480,7 @@ class _Peer:
                     peer_trust_sha256=self.peer["trust_sha256"], history_id=self.peer["history_id"],
                     verifier_bin=verifier)
                 self.budget(state)
-                _, after, _ = self.fence(state)
+                _, after, _ = self.fence(state, _deadline=self._real_deadline(state))
                 require(io.row(after) == target and receipt["package_sha256"] == target["package"]
                         and receipt["row_version"] == target["version"]
                         and receipt["decision_sha256"] == target["decision"] == contract.decision_digest(receipt["verdict"])
@@ -459,9 +488,10 @@ class _Peer:
                         "ERR_SYNC_RECEIPT")
                 self.budget(state)
             state.update(accepted=target, intent=None)
-            return self.finish(state, receipt["delivery"], receipt=receipt, recovered=recovery)
+            return self.finish(state, receipt["delivery"], receipt=receipt, recovered=recovery,
+                               _deadline=self._real_deadline(state))
 
-    def finish(self, state, status, *, error=None, receipt=None, recovered=False, transition=None, reason=None):
+    def finish(self, state, status, *, error=None, receipt=None, recovered=False, transition=None, reason=None, _deadline=None):
         if error in TRANSIENT:
             state["exhausted"] += 1
             if state["exhausted"] >= 3:
@@ -479,9 +509,9 @@ class _Peer:
         if receipt is not None:
             self.save(state, transition="commit_complete",
                       package_sha256=receipt["package_sha256"],
-                      decision_sha256=receipt["decision_sha256"])
+                      decision_sha256=receipt["decision_sha256"], _deadline=_deadline)
         else:
-            self.save(state, transition=transition or "state_sync", reason=reason)
+            self.save(state, transition=transition or "state_sync", reason=reason, _deadline=_deadline)
         self.due = time.monotonic_ns() + self.run.interval
         if receipt and time.monotonic_ns() >= state["deadline_ns"]:
             return _public("blocked", run=self.run, peer_id=self.pid, error=DEADLINE)

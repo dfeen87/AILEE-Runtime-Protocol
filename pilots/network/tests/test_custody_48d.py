@@ -651,10 +651,10 @@ def test_disable_reenable_fences_and_peer_isolation(clab, monkeypatch):
     run = clab.open(create=True)
     # Outage on A's custodian read blocks A while B still progresses cleanly.
     real_signed = clab.client.signed
-    def outage_a(peer):
+    def outage_a(peer, *, _deadline=None):
         if peer["peer_id"] == "a":
             raise c.OperatorError(cust.ERR_CORRUPT, "custodian read unavailable for A")
-        return real_signed(peer)
+        return real_signed(peer, _deadline=_deadline)
     with monkeypatch.context() as m:
         m.setattr(clab.client, "signed", outage_a)
         res = run.tick()

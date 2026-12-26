@@ -264,19 +264,33 @@ def check_private_dir(path: Path, code: str = "ERR_OP_UNSAFE_FILE") -> os.stat_r
 
 
 @contextmanager
-def directory_lock(directory: Path, *, timeout: float = 10.0, shared: bool = False):
+def directory_lock(
+    directory: Path,
+    *,
+    timeout: float = 10.0,
+    shared: bool = False,
+    deadline: float | None = None,
+    timeout_code: str = "ERR_OP_BUSY",
+):
     """All cooperating writers lock the stable directory, never a replaceable file."""
+    if deadline is not None:
+        require(time.monotonic() < deadline, timeout_code, "component lock deadline exceeded")
     info = check_private_dir(directory)
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        until = time.monotonic() + timeout
+        until = deadline if deadline is not None else time.monotonic() + timeout
         while True:
+            if deadline is not None:
+                require(time.monotonic() < deadline, timeout_code, "component lock deadline exceeded")
             try:
                 fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                require(time.monotonic() < until, "ERR_OP_BUSY", "component lock unavailable")
-                time.sleep(0.01)
+                left = until - time.monotonic()
+                require(left > 0, timeout_code, "component lock unavailable")
+                time.sleep(min(0.01, left))
+        if deadline is not None:
+            require(time.monotonic() < deadline, timeout_code, "component lock deadline exceeded")
         require(os.path.samestat(info, os.fstat(fd)) and os.path.samestat(info, check_private_dir(directory)),
                 "ERR_OP_STATE_CORRUPT", "component directory changed")
         yield fd

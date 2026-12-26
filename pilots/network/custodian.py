@@ -27,10 +27,10 @@ import sqlite3
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from ailee_interop.cbor import encode_cbor
 from ailee_interop.crypto import sha256_bytes
@@ -170,6 +170,17 @@ _RECORDS_SCHEMA = (
 _EXPECTED_SCHEMAS = frozenset((_META_SCHEMA, _ENROLL_SCHEMA, _HEADS_SCHEMA, _RECORDS_SCHEMA))
 _FIXTURE_KEYS = frozenset((h.ROOT, h.ISSUER, h.EXECUTOR))
 
+LISTENER_STATE_VERSION = "ailee-custodian-listener-state/1"
+LISTENER_STATE_FILE = "rpc-listener.json"
+LISTENER_LOCK_FILE = ".rpc-listener.lock"
+LISTENER_LOCK_MARKER = b"ailee-custodian-rpc-lease/1\n"
+MAX_LISTENER_STATE_BYTES = 4_096
+_LISTENER_STATE_FIELDS = frozenset({
+    "version", "custodian_id", "custodian_pub_hex", "active",
+    "owner_epoch", "owner_id", "config_sha256", "config_generation",
+    "endpoint", "listener_config_sha256",
+})
+
 # Error codes
 ERR_MISSING = "ERR_CUSTODY_STATE_MISSING"
 ERR_CORRUPT = "ERR_CUSTODY_STATE_CORRUPT"
@@ -190,6 +201,56 @@ ERR_CLIENT_MISSING = "ERR_CUSTODY_CLIENT_STATE_MISSING"
 ERR_CLIENT_CORRUPT = "ERR_CUSTODY_CLIENT_STATE_CORRUPT"
 ERR_UNIMPLEMENTED = "ERR_CUSTODY_UNIMPLEMENTED_TRANSPORT"
 ERR_REQUIRED = "ERR_SYNC_CUSTODY_REQUIRED"
+ERR_RPC_TIMEOUT = "ERR_CUSTODY_RPC_TIMEOUT"
+ERR_RPC_UNAVAILABLE = "ERR_CUSTODY_RPC_UNAVAILABLE"
+
+
+@dataclass(frozen=True)
+class RpcGuard:
+    """Linearizable listener-epoch, config, and liveness guard checked at commit admission."""
+
+    expected_generation: int
+    config_sha256: str
+    owner_epoch: int
+    owner_id: str
+    listener_config_sha256: str
+    is_live: Callable[[], bool]
+    verify_integrity: Callable[[], None]
+    on_revoke: Callable[[], None] | None = None
+
+
+def _remaining_deadline(deadline: float | None) -> float | None:
+    if deadline is None:
+        return None
+    left = deadline - time.monotonic()
+    if left <= 0.0:
+        raise OperatorError(ERR_RPC_TIMEOUT, "RPC monotonic deadline exceeded")
+    return left
+
+
+def _validate_listener_state_doc(doc: Any) -> dict[str, Any]:
+    require(type(doc) is dict and doc.keys() == _LISTENER_STATE_FIELDS, ERR_CORRUPT, "invalid rpc-listener.json fields")
+    require(doc["version"] == LISTENER_STATE_VERSION, ERR_CORRUPT, "unsupported rpc-listener.json version")
+    c._check_node_id(doc["custodian_id"], "custodian_id")
+    _check_hex64(doc["custodian_pub_hex"], "custodian_pub_hex")
+    require(type(doc["active"]) is bool, ERR_CORRUPT, "invalid listener active flag")
+    require(contract.is_strict_int(doc["owner_epoch"], 1, (1 << 63) - 1), ERR_CORRUPT, "invalid listener owner_epoch")
+    _check_hex64(doc["owner_id"], "owner_id")
+    _check_hex64(doc["config_sha256"], "config_sha256")
+    require(contract.is_strict_int(doc["config_generation"], 1, c.MAX_GENERATION), ERR_CORRUPT, "invalid config_generation")
+    require(type(doc["endpoint"]) is str and 8 <= len(doc["endpoint"]) <= 128, ERR_CORRUPT, "invalid listener endpoint")
+    _check_hex64(doc["listener_config_sha256"], "listener_config_sha256")
+    return doc
+
+
+def _load_listener_state_locked(directory: Path) -> dict[str, Any] | None:
+    path = directory / LISTENER_STATE_FILE
+    if not path.exists() and not path.is_symlink():
+        return None
+    raw, _ = c.read_checked_file(path, MAX_LISTENER_STATE_BYTES, secret=True, code=ERR_CORRUPT)
+    doc = c.parse_strict_json(raw, max_bytes=MAX_LISTENER_STATE_BYTES, code=ERR_CORRUPT)
+    require(raw == _canon(doc), ERR_CORRUPT, "non-canonical rpc-listener.json encoding")
+    return _validate_listener_state_doc(doc)
 
 
 def _canon(obj: Any) -> bytes:
@@ -671,7 +732,12 @@ def _verify_bundle_extension(
             c.atomic_write_new_mode(prev_f, prior_cp_raw, 0o600)
             cmd.extend(["--previous", str(prev_f), "--previous-digest", prior_cp_digest])  # type: ignore[list-item]
         with c.executable_snapshot(verifier_bin, verifier_sha256, kind="verifier") as (prefix, _):
-            rc, stdout, stderr = c.run_scrubbed([*prefix, *cmd], cwd=tmp, env={"PATH": ""}, timeout_s=min(15.0, timeout_s))
+            try:
+                rc, stdout, stderr = c.run_scrubbed([*prefix, *cmd], cwd=tmp, env={"PATH": ""}, timeout_s=min(15.0, timeout_s))
+            except OperatorError as exc:
+                if exc.code == "ERR_OP_BINARY" and exc.detail == "subprocess timed out":
+                    raise OperatorError(ERR_RPC_TIMEOUT, "verifier deadline exhausted") from exc
+                raise
         if rc != 0:
             line = stderr.decode("utf-8", errors="replace").strip().splitlines()[:1]
             code = line[0].split(":", 1)[0].strip() if line else "ERR_VERIFIER_FAILED"
@@ -830,6 +896,7 @@ class CustodianBackend(Protocol):
         from_seq: int,
         from_record_digest: str,
         max_steps: int = MAX_PROOF_STEP,
+        _deadline: float | None = None,
     ) -> dict[str, Any]: ...
 
     def lookup_request(
@@ -839,11 +906,12 @@ class CustodianBackend(Protocol):
         peer_id: str,
         request_id: str,
         challenge: str,
+        _deadline: float | None = None,
     ) -> dict[str, Any]: ...
 
-    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any]) -> str: ...
+    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any], _deadline: float | None = None) -> str: ...
 
-    def get_slot_state(self, *, run_id: str, peer_id: str) -> tuple[bytes, bytes | None, int, str]: ...
+    def get_slot_state(self, *, run_id: str, peer_id: str, _deadline: float | None = None) -> tuple[bytes, bytes | None, int, str]: ...
 
     def record_witness_signed(
         self,
@@ -855,6 +923,7 @@ class CustodianBackend(Protocol):
         expected_seq: int,
         expected_record_digest: str,
         request_id: str,
+        _deadline: float | None = None,
     ) -> dict[str, Any]: ...
 
     def commit_state_transition(
@@ -871,6 +940,7 @@ class CustodianBackend(Protocol):
         package_sha256: str | None = None,
         decision_sha256: str | None = None,
         reason: str | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -946,7 +1016,16 @@ def _load_enrollment(db: sqlite3.Connection, pub_hex: str, run_id: str) -> tuple
     return enr_digest, doc
 
 
-def _verify_chain_locked(db: sqlite3.Connection, pub_hex: str, run_id: str, peer_id: str, enr_digest: str) -> tuple[int, str, dict[str, Any]]:
+def _verify_chain_locked(
+    db: sqlite3.Connection,
+    pub_hex: str,
+    run_id: str,
+    peer_id: str,
+    enr_digest: str,
+    *,
+    deadline: float | None = None,
+) -> tuple[int, str, dict[str, Any]]:
+    _remaining_deadline(deadline)
     rows = db.execute(
         "SELECT seq, record_digest, request_id, request_digest, receipt_json "
         "FROM journal_records WHERE run_id=? AND peer_id=? ORDER BY seq ASC",
@@ -956,6 +1035,7 @@ def _verify_chain_locked(db: sqlite3.Connection, pub_hex: str, run_id: str, peer
     prev_digest = ZERO32
     last_record: dict[str, Any] = {}
     for expected_seq, (seq, rec_digest, req_id, req_digest, rec_json) in enumerate(rows, 1):
+        _remaining_deadline(deadline)
         require(seq == expected_seq, ERR_CHAIN, "non-contiguous custodian sequence")
         receipt = c.parse_strict_json(rec_json, max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT)
         record = verify_receipt(receipt, expected_pub_hex=pub_hex)
@@ -1015,17 +1095,69 @@ class Custodian:
         self,
         cfg: dict[str, Any],
         cfg_sha: str,
-        rpc_guard: tuple[int, str] | None,
+        rpc_guard: RpcGuard | None,
     ) -> None:
         if rpc_guard is None:
             return
-        exp_gen, exp_sha = rpc_guard
-        require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
-        require(
-            cfg["generation"] == exp_gen and cfg_sha == exp_sha,
-            ERR_CAS,
-            "custodian config generation or digest changed",
-        )
+        require(type(rpc_guard) is RpcGuard, ERR_SCOPE, "valid RpcGuard required")
+
+        def _revoke() -> None:
+            if rpc_guard.on_revoke is not None:
+                rpc_guard.on_revoke()
+
+        if cfg["enabled"] is not True:
+            _revoke()
+            raise OperatorError(ERR_DISABLED, "custodian is disabled")
+        if cfg["generation"] != rpc_guard.expected_generation or cfg_sha != rpc_guard.config_sha256:
+            _revoke()
+            raise OperatorError(ERR_CAS, "custodian config generation or digest changed")
+        require(rpc_guard.is_live() is True, ERR_RPC_UNAVAILABLE, "listener lifecycle is not admitting")
+        owner = _load_listener_state_locked(self.directory)
+        if owner is None:
+            _revoke()
+            raise OperatorError(ERR_RPC_UNAVAILABLE, "missing custodian listener ownership state")
+        if (
+            owner["custodian_id"] != cfg["custodian_id"]
+            or owner["custodian_pub_hex"] != cfg["custodian_pub_hex"]
+        ):
+            _revoke()
+            raise OperatorError(ERR_CORRUPT, "listener ownership state identity mismatch")
+        if (
+            owner["active"] is not True
+            or owner["owner_epoch"] != rpc_guard.owner_epoch
+            or owner["owner_id"] != rpc_guard.owner_id
+        ):
+            _revoke()
+            raise OperatorError(ERR_RPC_UNAVAILABLE, "listener ownership epoch revoked")
+        if (
+            owner["config_sha256"] != cfg_sha
+            or owner["config_generation"] != cfg["generation"]
+            or owner["listener_config_sha256"] != rpc_guard.listener_config_sha256
+        ):
+            _revoke()
+            raise OperatorError(ERR_CAS, "listener or custodian configuration changed")
+        try:
+            rpc_guard.verify_integrity()
+        except OperatorError:
+            _revoke()
+            raise
+
+    def _commit_admission_gate(
+        self,
+        db: sqlite3.Connection,
+        *,
+        rpc_guard: RpcGuard | None,
+        deadline: float | None,
+        tx_control: dict[str, bool],
+    ) -> None:
+        _remaining_deadline(deadline)
+        if rpc_guard is not None:
+            cfg_now, cfg_sha_now = self._load_config()
+            self._check_rpc_guard(cfg_now, cfg_sha_now, rpc_guard)
+        _remaining_deadline(deadline)
+        tx_control["admitted"] = True
+        if deadline is not None:
+            db.set_progress_handler(None, 0)
 
     def _load_key(self, expected_pub_hex: str) -> Ed25519PrivateKey:
         key_path = self.directory / "custodian.key"
@@ -1040,14 +1172,66 @@ class Custodian:
         return key
 
     @contextmanager
-    def _db_tx(self):
+    def _db_tx(self, *, deadline: float | None = None, tx_control: dict[str, bool] | None = None):
         db_path = self.directory / "custodian.db"
         if not db_path.exists() and not db_path.is_symlink():
             raise OperatorError(ERR_MISSING, "custodian.db missing")
+        if deadline is None:
+            try:
+                with c.journal_transaction(db_path) as db:
+                    yield db
+            except OperatorError as exc:
+                if exc.code == "ERR_OP_STATE_MISSING":
+                    raise OperatorError(ERR_MISSING, "custodian.db missing") from exc
+                if exc.code in ("ERR_OP_STATE_CORRUPT", "ERR_OP_UNSAFE_FILE"):
+                    raise OperatorError(ERR_CORRUPT, exc.detail) from exc
+                raise
+            return
+
+        left = _remaining_deadline(deadline)
+        limit = 1024 * 1024
         try:
-            with c.journal_transaction(db_path) as db:
-                yield db
+            info = c._check_sqlite_file(db_path, max_bytes=limit)
         except OperatorError as exc:
+            if exc.code == "ERR_OP_STATE_MISSING":
+                raise OperatorError(ERR_MISSING, "custodian.db missing") from exc
+            if exc.code in ("ERR_OP_STATE_CORRUPT", "ERR_OP_UNSAFE_FILE"):
+                raise OperatorError(ERR_CORRUPT, exc.detail) from exc
+            raise
+        uri = db_path.absolute().as_uri() + "?mode=rw"
+        wait_s = min(3.0, left)
+        busy_ms = max(0, int(wait_s * 1000))
+        try:
+            with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=wait_s)) as db:
+                db.execute(f"PRAGMA busy_timeout={busy_ms}")
+                db.set_progress_handler(lambda: 1 if time.monotonic() >= deadline else 0, 100)
+                db.execute("PRAGMA trusted_schema=OFF")
+                require(db.execute("PRAGMA journal_mode").fetchone() == ("delete",), ERR_CORRUPT, "unsafe journal mode")
+                db.execute("PRAGMA synchronous=EXTRA")
+                db.execute("PRAGMA fullfsync=ON")
+                require(db.execute("PRAGMA synchronous").fetchone() == (3,), ERR_CORRUPT, "unsafe sync mode")
+                _remaining_deadline(deadline)
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    _remaining_deadline(deadline)
+                    c._same_database(db_path, info, limit)
+                    yield db
+                    c._same_database(db_path, info, limit)
+            c._same_database(db_path, info, limit)
+        except sqlite3.OperationalError as exc:
+            if tx_control is not None and tx_control.get("admitted"):
+                raise OperatorError(ERR_RPC_UNAVAILABLE, "durable commit outcome uncertain") from exc
+            msg = str(exc).lower()
+            if time.monotonic() >= deadline or "locked" in msg or "busy" in msg or "interrupted" in msg:
+                raise OperatorError(ERR_RPC_TIMEOUT, "database lock or query deadline exceeded") from exc
+            raise OperatorError(ERR_CORRUPT, "custodian database error") from exc
+        except sqlite3.Error as exc:
+            if tx_control is not None and tx_control.get("admitted"):
+                raise OperatorError(ERR_RPC_UNAVAILABLE, "durable commit outcome uncertain") from exc
+            raise OperatorError(ERR_CORRUPT, "custodian database error") from exc
+        except OperatorError as exc:
+            if tx_control is not None and tx_control.get("admitted"):
+                raise OperatorError(ERR_RPC_UNAVAILABLE, "durable commit outcome uncertain") from exc
             if exc.code == "ERR_OP_STATE_MISSING":
                 raise OperatorError(ERR_MISSING, "custodian.db missing") from exc
             if exc.code in ("ERR_OP_STATE_CORRUPT", "ERR_OP_UNSAFE_FILE"):
@@ -1436,7 +1620,8 @@ class Custodian:
         from_seq: int,
         from_record_digest: str,
         max_steps: int = MAX_PROOF_STEP,
-        _rpc_guard: tuple[int, str] | None = None,
+        _rpc_guard: RpcGuard | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         """Return a challenge-bound /2 read with contiguous extension proof from anchor."""
         _check_hex64(run_id, "run_id")
@@ -1445,16 +1630,18 @@ class Custodian:
         _check_hex64(from_record_digest, "from_record_digest")
         require(contract.is_strict_int(from_seq, 1, MAX_CHAIN_SEQ), ERR_SCOPE, "invalid from_seq")
         require(contract.is_strict_int(max_steps, 0, MAX_PROOF_STEP), ERR_SCOPE, "invalid max_steps")
-        with c.directory_lock(self.directory, shared=True):
+        _remaining_deadline(_deadline)
+        with c.directory_lock(self.directory, shared=True, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             cfg, cfg_sha = self._load_config()
             self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
+            _remaining_deadline(_deadline)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
-            with self._db_tx() as db:
+            with self._db_tx(deadline=_deadline) as db:
                 _check_schema(db)
                 _load_meta(db, pub_hex)
                 enr_digest, _ = _load_enrollment(db, pub_hex, run_id)
-                chain_seq, chain_digest, _ = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest)
+                chain_seq, chain_digest, _ = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest, deadline=_deadline)
                 slot = self._get_head_locked(db, run_id, peer_id)
                 require(slot[0] == chain_seq and slot[1] == chain_digest, ERR_CHAIN, "slot_heads disagrees with journal")
                 if chain_seq < from_seq:
@@ -1481,9 +1668,10 @@ class Custodian:
                         "WHERE run_id=? AND peer_id=? AND seq>? AND seq<=? ORDER BY seq ASC",
                         (run_id, peer_id, from_seq, target_seq),
                     ).fetchall()
-                    ext_receipts = [
-                        c.parse_strict_json(r[2], max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT) for r in rows
-                    ]
+                    ext_receipts = []
+                    for r in rows:
+                        _remaining_deadline(_deadline)
+                        ext_receipts.append(c.parse_strict_json(r[2], max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT))
                     if target_seq == from_seq:
                         head_digest = from_record_digest
                         h_row = db.execute(
@@ -1495,6 +1683,7 @@ class Custodian:
                     else:
                         head_digest = str(rows[-1][1])
                         head_receipt = ext_receipts[-1]
+        _remaining_deadline(_deadline)
         body = {
             "version": EXTENDED_READ_VERSION,
             "challenge": challenge,
@@ -1520,23 +1709,26 @@ class Custodian:
         peer_id: str,
         request_id: str,
         challenge: str,
-        _rpc_guard: tuple[int, str] | None = None,
+        _rpc_guard: RpcGuard | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         """Challenge-bound authenticated lookup for an already committed request ID."""
         _check_hex64(run_id, "run_id")
         c._check_node_id(peer_id, "peer_id")
         _check_hex64(request_id, "request_id")
         _check_hex64(challenge, "challenge")
-        with c.directory_lock(self.directory, shared=True):
+        _remaining_deadline(_deadline)
+        with c.directory_lock(self.directory, shared=True, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             cfg, cfg_sha = self._load_config()
             self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
+            _remaining_deadline(_deadline)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
-            with self._db_tx() as db:
+            with self._db_tx(deadline=_deadline) as db:
                 _check_schema(db)
                 _load_meta(db, pub_hex)
                 enr_digest, _ = _load_enrollment(db, pub_hex, run_id)
-                chain_seq, chain_digest, _ = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest)
+                chain_seq, chain_digest, _ = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest, deadline=_deadline)
                 slot = self._get_head_locked(db, run_id, peer_id)
                 require(slot[0] == chain_seq and slot[1] == chain_digest, ERR_CHAIN, "slot_heads disagrees with journal")
                 row = db.execute(
@@ -1544,6 +1736,7 @@ class Custodian:
                     (run_id, peer_id, request_id),
                 ).fetchone()
                 receipt = c.parse_strict_json(row[0], max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT) if row else None
+        _remaining_deadline(_deadline)
         body = {
             "version": LOOKUP_VERSION,
             "challenge": challenge,
@@ -1591,19 +1784,23 @@ class Custodian:
         *,
         run_id: str,
         inventory: dict[str, Any],
-        _rpc_guard: tuple[int, str] | None = None,
+        _rpc_guard: RpcGuard | None = None,
+        _deadline: float | None = None,
     ) -> str:
         _check_hex64(run_id, "run_id")
-        with c.directory_lock(self.directory, shared=True):
+        _remaining_deadline(_deadline)
+        with c.directory_lock(self.directory, shared=True, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             cfg, cfg_sha = self._load_config()
-            require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
             self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
+            require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
+            _remaining_deadline(_deadline)
             pub_hex = cfg["custodian_pub_hex"]
-            with self._db_tx() as db:
+            with self._db_tx(deadline=_deadline) as db:
                 _check_schema(db)
                 _load_meta(db, pub_hex)
                 enr_digest, enr = _load_enrollment(db, pub_hex, run_id)
                 self._check_inventory_matches(enr, inventory, run_id)
+                _remaining_deadline(_deadline)
                 return enr_digest
 
     def get_slot_state(
@@ -1611,20 +1808,24 @@ class Custodian:
         *,
         run_id: str,
         peer_id: str,
-        _rpc_guard: tuple[int, str] | None = None,
+        _rpc_guard: RpcGuard | None = None,
+        _deadline: float | None = None,
     ) -> tuple[bytes, bytes | None, int, str]:
         """Return (signed_envelope, state_blob, seq, record_digest) under shared lock."""
         _check_hex64(run_id, "run_id")
         c._check_node_id(peer_id, "peer_id")
-        with c.directory_lock(self.directory, shared=True):
+        _remaining_deadline(_deadline)
+        with c.directory_lock(self.directory, shared=True, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             cfg, cfg_sha = self._load_config()
             self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
+            _remaining_deadline(_deadline)
             pub_hex = cfg["custodian_pub_hex"]
-            with self._db_tx() as db:
+            with self._db_tx(deadline=_deadline) as db:
                 _check_schema(db)
                 _load_meta(db, pub_hex)
                 _load_enrollment(db, pub_hex, run_id)
                 slot = self._get_head_locked(db, run_id, peer_id)
+                _remaining_deadline(_deadline)
                 return bytes(slot[6]), (bytes(slot[5]) if slot[5] is not None else None), int(slot[0]), str(slot[1])
 
     def record_witness_signed(
@@ -1637,7 +1838,7 @@ class Custodian:
         expected_seq: int,
         expected_record_digest: str,
         request_id: str,
-        _rpc_guard: tuple[int, str] | None = None,
+        _rpc_guard: RpcGuard | None = None,
         _deadline: float | None = None,
     ) -> dict[str, Any]:
         """Advance C's witness-signed head ONLY after native replay + prefix verification."""
@@ -1654,20 +1855,27 @@ class Custodian:
             witness_sha256=sha256_bytes(witness_envelope).hex(),
             bundle_sha256=sha256_bytes(bundle_raw).hex(),
         )
-        with c.directory_lock(self.directory):
+        _remaining_deadline(_deadline)
+        tx_ctl = {"admitted": False}
+        with c.directory_lock(self.directory, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             cfg, cfg_sha = self._load_config()
-            require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
             self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
+            require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
+            _remaining_deadline(_deadline)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
-            with self._db_tx() as db:
+            with self._db_tx(deadline=_deadline, tx_control=tx_ctl) as db:
                 _check_schema(db)
                 _load_meta(db, pub_hex)
                 enr_digest, enr = _load_enrollment(db, pub_hex, run_id)
                 replay = self._lookup_idempotent_locked(db, run_id, peer_id, request_id, req_digest)
                 if replay is not None:
+                    _remaining_deadline(_deadline)
+                    if _rpc_guard is not None:
+                        cfg_r, cfg_sha_r = self._load_config()
+                        self._check_rpc_guard(cfg_r, cfg_sha_r, _rpc_guard)
                     return replay
-                head_seq, head_digest, last_rec = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest)
+                head_seq, head_digest, last_rec = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest, deadline=_deadline)
                 slot = self._get_head_locked(db, run_id, peer_id)
                 require(slot[0] == head_seq and slot[1] == head_digest, ERR_CHAIN, "slot head mismatch")
                 require(head_seq == expected_seq and head_digest == expected_record_digest, ERR_CAS, "expected-head CAS conflict")
@@ -1686,7 +1894,8 @@ class Custodian:
                     require(witness_envelope == prior_env, ERR_CONTINUITY, "conflicting witness envelope at retained count")
                 # Native replay + prefix continuity check against C's retained signed checkpoint.
                 prior_digest = h.digest("checkpoint", prior_cp).hex() if prior_count > 0 else None
-                verify_timeout = 15.0 if _deadline is None else _deadline - time.monotonic()
+                left = _remaining_deadline(_deadline)
+                verify_timeout = 15.0 if left is None else min(15.0, left)
                 report, verified_cp_raw = _verify_bundle_extension(
                     verifier_bin=cfg["verifier_bin"],
                     verifier_sha256=cfg["verifier_sha256"],
@@ -1721,13 +1930,16 @@ class Custodian:
                     "new_accepted_head": last_rec["new_accepted_head"],
                     "reason_sha256": None,
                 }
+                # Linearizable commit admission fence: recheck deadline, config, listener epoch, and pin integrity.
+                self._commit_admission_gate(db, rpc_guard=_rpc_guard, deadline=_deadline, tx_control=tx_ctl)
                 receipt = self._emit_receipt_locked(db, key, rec)
-                db.execute(
+                cur = db.execute(
                     "UPDATE slot_heads SET seq=?, record_digest=?, signed_envelope=?, signed_checkpoint=? "
                     "WHERE run_id=? AND peer_id=? AND seq=? AND record_digest=?",
                     (rec["seq"], receipt["record_digest"], witness_envelope, verified_cp_raw,
                      run_id, peer_id, expected_seq, expected_record_digest),
                 )
+                require(cur.rowcount == 1, ERR_CAS, "slot head CAS failed")
         return receipt
 
     def commit_state_transition(
@@ -1744,7 +1956,8 @@ class Custodian:
         package_sha256: str | None = None,
         decision_sha256: str | None = None,
         reason: str | None = None,
-        _rpc_guard: tuple[int, str] | None = None,
+        _rpc_guard: RpcGuard | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         """Atomically append one authenticated W state transition with CAS + idempotency."""
         _check_hex64(run_id, "run_id")
@@ -1775,20 +1988,27 @@ class Custodian:
             reason_sha256=r_sha,
         )
 
-        with c.directory_lock(self.directory):
+        _remaining_deadline(_deadline)
+        tx_ctl = {"admitted": False}
+        with c.directory_lock(self.directory, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             cfg, cfg_sha = self._load_config()
-            require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
             self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
+            require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
+            _remaining_deadline(_deadline)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
-            with self._db_tx() as db:
+            with self._db_tx(deadline=_deadline, tx_control=tx_ctl) as db:
                 _check_schema(db)
                 _load_meta(db, pub_hex)
                 enr_digest, enr = _load_enrollment(db, pub_hex, run_id)
                 replay = self._lookup_idempotent_locked(db, run_id, peer_id, request_id, req_digest)
                 if replay is not None:
+                    _remaining_deadline(_deadline)
+                    if _rpc_guard is not None:
+                        cfg_r, cfg_sha_r = self._load_config()
+                        self._check_rpc_guard(cfg_r, cfg_sha_r, _rpc_guard)
                     return replay
-                head_seq, head_digest, last_rec = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest)
+                head_seq, head_digest, last_rec = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest, deadline=_deadline)
                 slot = self._get_head_locked(db, run_id, peer_id)
                 require(slot[0] == head_seq and slot[1] == head_digest, ERR_CHAIN, "slot head mismatch")
                 require(head_seq == expected_seq and head_digest == expected_record_digest, ERR_CAS, "expected-head CAS conflict")
@@ -2034,6 +2254,8 @@ class Custodian:
                     "decision_sha256": decision_sha256,
                     "reason_sha256": r_sha,
                 }
+                # Linearizable commit admission fence: recheck deadline, config, listener epoch, and pin integrity.
+                self._commit_admission_gate(db, rpc_guard=_rpc_guard, deadline=_deadline, tx_control=tx_ctl)
                 receipt = self._emit_receipt_locked(db, key, rec)
                 cur = db.execute(
                     "UPDATE slot_heads SET seq=?, record_digest=?, peer_generation=?, enabled=?, "
@@ -2064,6 +2286,7 @@ class LocalCustodianBackend:
         from_seq: int,
         from_record_digest: str,
         max_steps: int = MAX_PROOF_STEP,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         return self._custodian.fresh_read_extended(
             run_id=run_id,
@@ -2072,6 +2295,7 @@ class LocalCustodianBackend:
             from_seq=from_seq,
             from_record_digest=from_record_digest,
             max_steps=max_steps,
+            _deadline=_deadline,
         )
 
     def lookup_request(
@@ -2081,19 +2305,21 @@ class LocalCustodianBackend:
         peer_id: str,
         request_id: str,
         challenge: str,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         return self._custodian.lookup_request(
             run_id=run_id,
             peer_id=peer_id,
             request_id=request_id,
             challenge=challenge,
+            _deadline=_deadline,
         )
 
-    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any]) -> str:
-        return self._custodian.check_enrollment(run_id=run_id, inventory=inventory)
+    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any], _deadline: float | None = None) -> str:
+        return self._custodian.check_enrollment(run_id=run_id, inventory=inventory, _deadline=_deadline)
 
-    def get_slot_state(self, *, run_id: str, peer_id: str) -> tuple[bytes, bytes | None, int, str]:
-        return self._custodian.get_slot_state(run_id=run_id, peer_id=peer_id)
+    def get_slot_state(self, *, run_id: str, peer_id: str, _deadline: float | None = None) -> tuple[bytes, bytes | None, int, str]:
+        return self._custodian.get_slot_state(run_id=run_id, peer_id=peer_id, _deadline=_deadline)
 
     def record_witness_signed(
         self,
@@ -2105,6 +2331,7 @@ class LocalCustodianBackend:
         expected_seq: int,
         expected_record_digest: str,
         request_id: str,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         return self._custodian.record_witness_signed(
             run_id=run_id,
@@ -2114,6 +2341,7 @@ class LocalCustodianBackend:
             expected_seq=expected_seq,
             expected_record_digest=expected_record_digest,
             request_id=request_id,
+            _deadline=_deadline,
         )
 
     def commit_state_transition(
@@ -2130,6 +2358,7 @@ class LocalCustodianBackend:
         package_sha256: str | None = None,
         decision_sha256: str | None = None,
         reason: str | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         return self._custodian.commit_state_transition(
             run_id=run_id,
@@ -2143,6 +2372,7 @@ class LocalCustodianBackend:
             package_sha256=package_sha256,
             decision_sha256=decision_sha256,
             reason=reason,
+            _deadline=_deadline,
         )
 
 
@@ -2275,11 +2505,20 @@ class _CustodianClientCore:
         require(len(raw) <= MAX_CLIENT_STATE_BYTES, ERR_QUOTA, "client state exceeded bound")
         c.atomic_replace_private(self._state_path, raw)
 
-    def _walk_extension_locked(self, peer_id: str, from_seq: int, from_digest: str, *, target_seq: int | None = None) -> tuple[int, str, dict[str, Any]]:
+    def _walk_extension_locked(
+        self,
+        peer_id: str,
+        from_seq: int,
+        from_digest: str,
+        *,
+        target_seq: int | None = None,
+        _deadline: float | None = None,
+    ) -> tuple[int, str, dict[str, Any]]:
         """Walk bounded contiguous /2 extension proof pages from exact anchor."""
         cur_seq, cur_digest = from_seq, from_digest
         last_rec: dict[str, Any] | None = None
         for _ in range((MAX_CHAIN_SEQ // MAX_PROOF_STEP) + 2):
+            _remaining_deadline(_deadline)
             step_cap = MAX_PROOF_STEP if target_seq is None else min(MAX_PROOF_STEP, max(0, target_seq - cur_seq))
             challenge = secrets.token_hex(32)
             resp = self._backend.fresh_read_extended(
@@ -2289,6 +2528,7 @@ class _CustodianClientCore:
                 from_seq=cur_seq,
                 from_record_digest=cur_digest,
                 max_steps=step_cap,
+                _deadline=_deadline,
             )
             last_rec = verify_extended_read(
                 resp,
@@ -2312,9 +2552,17 @@ class _CustodianClientCore:
                 return cur_seq, cur_digest, last_rec
         raise OperatorError(ERR_CHAIN, "extension proof exceeded maximum chain span")
 
-    def _refresh_locked(self, doc: dict[str, Any], peer_id: str) -> tuple[int, str, dict[str, Any]]:
+    def _refresh_locked(
+        self,
+        doc: dict[str, Any],
+        peer_id: str,
+        *,
+        _deadline: float | None = None,
+    ) -> tuple[int, str, dict[str, Any]]:
         anchor = doc["retained"][peer_id]
-        new_seq, new_digest, rec = self._walk_extension_locked(peer_id, anchor["seq"], anchor["record_digest"])
+        new_seq, new_digest, rec = self._walk_extension_locked(
+            peer_id, anchor["seq"], anchor["record_digest"], _deadline=_deadline
+        )
         if new_seq > anchor["seq"]:
             doc["retained"][peer_id] = {"seq": new_seq, "record_digest": new_digest}
             self._save_client_state_locked(doc)
@@ -2330,6 +2578,7 @@ class _CustodianClientCore:
         expected_request_id: str,
         expected_request_digest_fn: Any,
         expected_cas: tuple[int, str] | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         rec = verify_receipt(receipt, expected_pub_hex=self.pin.custodian_pub_hex)
         rec_digest = str(receipt["record_digest"])
@@ -2362,7 +2611,7 @@ class _CustodianClientCore:
                 require(prior_digest == ret_digest, ERR_CHAIN, "new receipt does not extend retained anchor")
             else:
                 tip_seq, tip_digest, _ = self._walk_extension_locked(
-                    peer_id, ret_seq, ret_digest, target_seq=rec["seq"]
+                    peer_id, ret_seq, ret_digest, target_seq=rec["seq"], _deadline=_deadline
                 )
                 require(tip_seq == rec["seq"] and tip_digest == rec_digest, ERR_CHAIN, "receipt not on retained extension")
             doc["retained"][peer_id] = {"seq": rec["seq"], "record_digest": rec_digest}
@@ -2372,15 +2621,22 @@ class _CustodianClientCore:
             # Older valid idempotent receipt: prove it lies on retained ancestry,
             # and NEVER move the retained head backward.
             tip_seq, tip_digest, _ = self._walk_extension_locked(
-                peer_id, rec["seq"], rec_digest, target_seq=ret_seq
+                peer_id, rec["seq"], rec_digest, target_seq=ret_seq, _deadline=_deadline
             )
             require(tip_seq == ret_seq and tip_digest == ret_digest, ERR_CHAIN, "older receipt is not an ancestor of retained head")
         return rec
 
-    def _lookup_verified_locked(self, peer_id: str, request_id: str) -> dict[str, Any] | None:
+    def _lookup_verified_locked(
+        self,
+        peer_id: str,
+        request_id: str,
+        *,
+        _deadline: float | None = None,
+    ) -> dict[str, Any] | None:
+        _remaining_deadline(_deadline)
         challenge = secrets.token_hex(32)
         resp = self._backend.lookup_request(
-            run_id=self.pin.run_id, peer_id=peer_id, request_id=request_id, challenge=challenge
+            run_id=self.pin.run_id, peer_id=peer_id, request_id=request_id, challenge=challenge, _deadline=_deadline
         )
         return verify_lookup_response(
             resp,
@@ -2392,33 +2648,39 @@ class _CustodianClientCore:
             expected_challenge=challenge,
         )
 
-    def check(self, inventory: dict[str, Any], run_id: str) -> None:
+    def check(self, inventory: dict[str, Any], run_id: str, *, _deadline: float | None = None) -> None:
+        _remaining_deadline(_deadline)
         require(run_id == self.pin.run_id, ERR_SCOPE, "run_id disagrees with custodian pin")
         require(
             sha256_bytes(c.encode_canonical_json(inventory)).hex() == self.pin.approval_sha256,
             ERR_SCOPE, "inventory disagrees with custodian pin",
         )
-        enr_digest = self._backend.check_enrollment(run_id=run_id, inventory=inventory)
+        enr_digest = self._backend.check_enrollment(run_id=run_id, inventory=inventory, _deadline=_deadline)
         require(enr_digest == self.pin.enrollment_digest, ERR_SCOPE, "enrollment_digest mismatch")
-        with c.directory_lock(self.state_dir):
+        with c.directory_lock(self.state_dir, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             doc = self._load_client_state_locked()
             for pid in self.pin.peer_ids:
-                self._refresh_locked(doc, pid)
+                self._refresh_locked(doc, pid, _deadline=_deadline)
 
-    def fresh_read(self, peer_id: str, *, min_seq: int = 0) -> dict[str, Any]:
+    def fresh_read(self, peer_id: str, *, min_seq: int = 0, _deadline: float | None = None) -> dict[str, Any]:
         c._check_node_id(peer_id, "peer_id")
-        with c.directory_lock(self.state_dir):
+        _remaining_deadline(_deadline)
+        with c.directory_lock(self.state_dir, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             doc = self._load_client_state_locked()
-            seq, _, rec = self._refresh_locked(doc, peer_id)
+            seq, _, rec = self._refresh_locked(doc, peer_id, _deadline=_deadline)
             require(seq >= min_seq, ERR_STALE, "custodian head behind required seq")
             return rec
 
-    def signed(self, peer: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    def signed(self, peer: dict[str, Any], *, _deadline: float | None = None) -> tuple[bytes, dict[str, Any]]:
         pid = c._check_node_id(peer["peer_id"], "peer_id")
-        with c.directory_lock(self.state_dir):
+        _remaining_deadline(_deadline)
+        with c.directory_lock(self.state_dir, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             doc = self._load_client_state_locked()
-            seq, r_digest, rec = self._refresh_locked(doc, pid)
-            raw, blob, cur_seq, cur_digest = self._backend.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+            seq, r_digest, rec = self._refresh_locked(doc, pid, _deadline=_deadline)
+            _remaining_deadline(_deadline)
+            raw, blob, cur_seq, cur_digest = self._backend.get_slot_state(
+                run_id=self.pin.run_id, peer_id=pid, _deadline=_deadline
+            )
         _check_slot_snapshot(
             expected_seq=seq, expected_digest=r_digest, rec=rec,
             signed_envelope=raw, state_blob=blob, cur_seq=cur_seq, cur_digest=cur_digest,
@@ -2439,8 +2701,10 @@ class _CustodianClientCore:
         *,
         bundle_raw: bytes,
         request_id: str | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         pid = c._check_node_id(peer["peer_id"], "peer_id")
+        _remaining_deadline(_deadline)
         wit_sha = sha256_bytes(witness_envelope).hex()
         bun_sha = sha256_bytes(bundle_raw).hex()
         expected_cp = _verify_witness_envelope(peer, witness_envelope)
@@ -2452,11 +2716,11 @@ class _CustodianClientCore:
                 witness_sha256=wit_sha, bundle_sha256=bun_sha,
             )
 
-        with c.directory_lock(self.state_dir):
+        with c.directory_lock(self.state_dir, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             doc = self._load_client_state_locked()
             if request_id is not None:
                 _check_hex64(request_id, "request_id")
-                found = self._lookup_verified_locked(pid, request_id)
+                found = self._lookup_verified_locked(pid, request_id, _deadline=_deadline)
                 if found is not None:
                     pend_entry = doc["pending"][pid].get(request_id)
                     exp_cas = (
@@ -2470,6 +2734,7 @@ class _CustodianClientCore:
                         expected_request_id=request_id,
                         expected_request_digest_fn=req_digest_for,
                         expected_cas=exp_cas,
+                        _deadline=_deadline,
                     )
                     require(rec["new_witness_head"] == expected_w_head, ERR_RECEIPT, "witness head mismatch")
                     popped = doc["pending"][pid].pop(request_id, None)
@@ -2486,7 +2751,7 @@ class _CustodianClientCore:
                         ERR_CONFLICT, "pending request_id disagrees with operation bytes")
                 req_id = request_id
             else:
-                exp_seq, exp_digest, _ = self._refresh_locked(doc, pid)
+                exp_seq, exp_digest, _ = self._refresh_locked(doc, pid, _deadline=_deadline)
                 req_id = request_id or _dom_sha(_REQUEST_DOMAIN, {
                     "run_id": self.pin.run_id, "peer_id": pid, "transition": "witness_signed",
                     "seq": exp_seq, "witness_sha256": wit_sha, "bundle_sha256": bun_sha,
@@ -2501,6 +2766,7 @@ class _CustodianClientCore:
                 }
                 self._save_client_state_locked(doc)
 
+            _remaining_deadline(_deadline)
             receipt = self._backend.record_witness_signed(
                 run_id=self.pin.run_id,
                 peer_id=pid,
@@ -2509,6 +2775,7 @@ class _CustodianClientCore:
                 expected_seq=exp_seq,
                 expected_record_digest=exp_digest,
                 request_id=req_id,
+                _deadline=_deadline,
             )
             rec = self._verify_and_integrate_receipt_locked(
                 doc, pid, receipt,
@@ -2516,17 +2783,22 @@ class _CustodianClientCore:
                 expected_request_id=req_id,
                 expected_request_digest_fn=req_digest_for,
                 expected_cas=(exp_seq, exp_digest),
+                _deadline=_deadline,
             )
             require(rec["new_witness_head"] == expected_w_head, ERR_RECEIPT, "witness head mismatch")
             doc["pending"][pid].pop(req_id, None)
             self._save_client_state_locked(doc)
             return receipt
 
-    def compare(self, pid: str, raw: bytes) -> None:
-        with c.directory_lock(self.state_dir):
+    def compare(self, pid: str, raw: bytes, *, _deadline: float | None = None) -> None:
+        _remaining_deadline(_deadline)
+        with c.directory_lock(self.state_dir, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             doc = self._load_client_state_locked()
-            seq, r_digest, rec = self._refresh_locked(doc, pid)
-            env, blob, cur_seq, cur_digest = self._backend.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+            seq, r_digest, rec = self._refresh_locked(doc, pid, _deadline=_deadline)
+            _remaining_deadline(_deadline)
+            env, blob, cur_seq, cur_digest = self._backend.get_slot_state(
+                run_id=self.pin.run_id, peer_id=pid, _deadline=_deadline
+            )
         _check_slot_snapshot(
             expected_seq=seq, expected_digest=r_digest, rec=rec,
             signed_envelope=env, state_blob=blob, cur_seq=cur_seq, cur_digest=cur_digest,
@@ -2545,7 +2817,9 @@ class _CustodianClientCore:
         package_sha256: str | None = None,
         decision_sha256: str | None = None,
         reason: str | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
+        _remaining_deadline(_deadline)
         old_sha = sha256_bytes(old).hex() if old is not None else ZERO32
         new_sha = sha256_bytes(new).hex()
         r_sha = reason_digest(reason) if reason is not None else None
@@ -2569,9 +2843,9 @@ class _CustodianClientCore:
                 reason_sha256=r_sha,
             )
 
-        with c.directory_lock(self.state_dir):
+        with c.directory_lock(self.state_dir, deadline=_deadline, timeout_code=ERR_RPC_TIMEOUT):
             doc = self._load_client_state_locked()
-            found = self._lookup_verified_locked(pid, req_id)
+            found = self._lookup_verified_locked(pid, req_id, _deadline=_deadline)
             if found is not None:
                 pend_entry = doc["pending"][pid].get(req_id)
                 exp_cas = (
@@ -2585,6 +2859,7 @@ class _CustodianClientCore:
                     expected_request_id=req_id,
                     expected_request_digest_fn=req_digest_for,
                     expected_cas=exp_cas,
+                    _deadline=_deadline,
                 )
                 require(
                     rec["prior_state_sha256"] == old_sha and rec["new_state_sha256"] == new_sha
@@ -2606,8 +2881,11 @@ class _CustodianClientCore:
                         and pend_entry["request_digest"] == req_digest_for(exp_seq, exp_digest),
                         ERR_CONFLICT, "pending request_id disagrees with state transition bytes")
             else:
-                exp_seq, exp_digest, rec = self._refresh_locked(doc, pid)
-                env, blob, cur_seq, cur_digest = self._backend.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+                exp_seq, exp_digest, rec = self._refresh_locked(doc, pid, _deadline=_deadline)
+                _remaining_deadline(_deadline)
+                env, blob, cur_seq, cur_digest = self._backend.get_slot_state(
+                    run_id=self.pin.run_id, peer_id=pid, _deadline=_deadline
+                )
                 _check_slot_snapshot(
                     expected_seq=exp_seq, expected_digest=exp_digest, rec=rec,
                     signed_envelope=env, state_blob=blob, cur_seq=cur_seq, cur_digest=cur_digest,
@@ -2626,6 +2904,7 @@ class _CustodianClientCore:
                 }
                 self._save_client_state_locked(doc)
 
+            _remaining_deadline(_deadline)
             receipt = self._backend.commit_state_transition(
                 run_id=self.pin.run_id,
                 peer_id=pid,
@@ -2638,6 +2917,7 @@ class _CustodianClientCore:
                 package_sha256=package_sha256,
                 decision_sha256=decision_sha256,
                 reason=reason,
+                _deadline=_deadline,
             )
             rec = self._verify_and_integrate_receipt_locked(
                 doc, pid, receipt,
@@ -2645,6 +2925,7 @@ class _CustodianClientCore:
                 expected_request_id=req_id,
                 expected_request_digest_fn=req_digest_for,
                 expected_cas=(exp_seq, exp_digest),
+                _deadline=_deadline,
             )
             require(
                 rec["prior_state_sha256"] == old_sha and rec["new_state_sha256"] == new_sha
