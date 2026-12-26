@@ -66,3 +66,7 @@ The opt-in endpoint accumulates at most 32,768 grant bytes and rejects a larger 
 ## Mixed-history capacity check
 
 A separate real-API regression fills a catalog history with 16 alternating add/multiply events across two processes, independently replays the full history, and checks that a fresh 17th request is rejected without a pending reservation. Retries of the first and last committed grants return their original byte-identical evidence both before and after server restart. This is one bounded capacity/retry observation, not proof of availability under load or filesystem rollback resistance.
+
+### Catalog trust boundary regression
+
+`tests/test_catalog_trust_e2e.py` exercises a mixed real API history with independent CLI replay and checkpoint output, then rejects a separately provisioned same-history trust under either the original pin or its own pin against that bundle. It also rejects a nonminimal trust-map encoding even with a hash of the altered bytes; failures emit no stdout and create no checkpoint. See STATUS.md for the exact command and result. The pin must be obtained and protected independently; replacing both the pin and the evidence is outside this check. This regression is not a complete security audit.

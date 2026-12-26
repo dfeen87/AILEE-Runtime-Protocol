@@ -185,3 +185,13 @@ After the capacity test, the full pilot/API snapshot was rerun:
 (set -eu; RUN_ROOT=$(mktemp -d); trap 'rm -rf "$RUN_ROOT"' EXIT; AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=sdk/ailee-interop "$API_VENV/bin/python" -m pytest -o addopts='' -q --basetemp="$RUN_ROOT/pytest" pilots/execution_history/tests pilots/runtime_execution/tests); echo "full pilot exit=$?"
 ```
 Result: 188 passed in 74.93s, exit 0. This is not completion of the security review or independent qualification.
+
+## Catalog trust substitution regression — security review incomplete
+
+A mixed add/multiply history from a real loopback ARP process replayed and produced a checkpoint with its provisioned trust and pin through the independently installed CLI. A separately provisioned catalog trust with the same history ID was rejected both with the original pin and with its own pin against the original bundle (`ERR_OPERATOR_TRUST`). A nonminimal top-level trust-map encoding was rejected (`ERR_CBOR_NONCANONICAL_INT`) even when its altered raw bytes were hashed as the supplied pin. Each rejected invocation had no stdout or checkpoint output. This does not protect a verifier whose independently obtained pin and evidence are both replaced.
+
+Exact targeted command (disposable state removed by the EXIT trap):
+```sh
+(set -eu; RUN_ROOT=$(mktemp -d); trap 'rm -rf "$RUN_ROOT"' EXIT; AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=sdk/ailee-interop "$API_VENV/bin/python" -m pytest -o addopts='' -q --basetemp="$RUN_ROOT/pytest" pilots/runtime_execution/tests/test_catalog_trust_e2e.py); echo "trust target exit=$?"
+```
+Result: 1 passed in 1.27s, exit 0. The comprehensive adversarial audit and independent qualification remain open.
