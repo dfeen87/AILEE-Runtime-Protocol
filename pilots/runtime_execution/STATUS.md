@@ -195,3 +195,5 @@ Exact targeted command (disposable state removed by the EXIT trap):
 (set -eu; RUN_ROOT=$(mktemp -d); trap 'rm -rf "$RUN_ROOT"' EXIT; AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=sdk/ailee-interop "$API_VENV/bin/python" -m pytest -o addopts='' -q --basetemp="$RUN_ROOT/pytest" pilots/runtime_execution/tests/test_catalog_trust_e2e.py); echo "trust target exit=$?"
 ```
 Result: 1 passed in 1.27s, exit 0. The comprehensive adversarial audit and independent qualification remain open.
+
+Full pilot/API rerun after the trust regression used the same disposable-basetemp command recorded above for the capacity snapshot. Result: 189 passed in 76.37s, exit 0. This remains test evidence, not closure of the security review or independent qualification.
