@@ -697,6 +697,9 @@ def test_mock_https_redirects_framing_retries_spki_secret_safety_and_rotation(tm
     state: dict[str, Any] = {"mode": "redirect", "calls": 0, "saw_auth": False}
 
     class MockHandler(BaseHTTPRequestHandler):
+        # Phase 47F requires strict HTTP/1.1 responses from peers.
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 

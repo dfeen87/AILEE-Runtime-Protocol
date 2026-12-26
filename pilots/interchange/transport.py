@@ -401,7 +401,7 @@ class _DeadlineSocketReader:
         self._buf.extend(chunk)
         return True
 
-    def read_crlf_line(self, max_bytes: int, *, too_long_code: str, error_cls: type[Exception] | None = None) -> bytes:
+    def read_crlf_line(self, max_bytes: int, *, too_long_code: str) -> bytes:
         while True:
             nl = self._buf.find(b"\n")
             if nl != -1:
@@ -421,7 +421,7 @@ class _DeadlineSocketReader:
             if not self._fill(need):
                 if self._buf:
                     raise _HttpParseError(400, too_long_code, "truncated line")
-                return b"" if max_bytes < 0 else _EOF_MARKER  # type: ignore[return-value]
+                return _EOF_MARKER
 
     def read_exact(self, length: int, *, max_bytes: int) -> bytes:
         if length < 0 or length > max_bytes:
@@ -721,7 +721,7 @@ class ExchangeServer:
             except UnicodeDecodeError:
                 self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "non-ASCII request line")
                 return
-            if not path.startswith("/"):
+            if not path.startswith("/") or any(b <= 0x20 or b >= 0x7F for b in target_b):
                 self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "invalid request target")
                 return
 
@@ -738,6 +738,13 @@ class ExchangeServer:
             client_id = self._authenticate(conn, deadline, headers, client_addr)
             if client_id is None:
                 return
+            if "transfer-encoding" in headers:
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "Transfer-Encoding forbidden on GET")
+                return
+            cl_values = headers.get("content-length", [])
+            if cl_values and (len(cl_values) != 1 or cl_values[0] != "0"):
+                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "request body forbidden on GET")
+                return
             allowed, retry_after = self.rate_limiter.allow(client_id)
             if not allowed:
                 self._send_error(
@@ -746,13 +753,6 @@ class ExchangeServer:
                 )
                 return
 
-            if "transfer-encoding" in headers:
-                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "Transfer-Encoding forbidden on GET")
-                return
-            cl_values = headers.get("content-length", [])
-            if cl_values and (len(cl_values) != 1 or cl_values[0] != "0"):
-                self._send_error(conn, deadline, 400, "ERR_TRANSPORT_RESPONSE", "request body forbidden on GET")
-                return
             if "?" in path or "#" in path or "\\" in path or ".." in path or "%" in path:
                 self._send_error(conn, deadline, 404, "ERR_TRANSPORT_NOT_FOUND", "invalid route")
                 return
@@ -837,6 +837,13 @@ class ExchangeServer:
         if self.bearer_token is not None:
             auth_headers = headers.get("authorization", [])
             if len(auth_headers) != 1:
+                allowed_fail, retry_after = self.auth_fail_limiter.allow(f"auth:{client_spki}")
+                if not allowed_fail:
+                    self._send_error(
+                        conn, deadline, 429, "ERR_TRANSPORT_RATE_LIMITED", "rate limit exceeded",
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
+                    return None
                 self._send_error(conn, deadline, 401, "ERR_TRANSPORT_AUTH", "missing or duplicate authorization header")
                 return None
             scheme, sep, token = auth_headers[0].partition(" ")
@@ -989,6 +996,10 @@ def _https_get(
                 raw_sock = None
                 tls_sock.settimeout(_remaining_timeout(connect_deadline))
                 tls_sock.do_handshake()
+            except ssl.SSLEOFError as exc:
+                # Server dropped connection before completing TLS handshake (e.g., saturation/restart);
+                # no credentials or request bytes have been sent yet.
+                raise InterchangeError("ERR_TRANSPORT_UNAVAILABLE", "TLS handshake closed by peer") from exc
             except ssl.SSLError as exc:
                 raise InterchangeError("ERR_TRANSPORT_TLS", "TLS handshake failed") from exc
             except (OSError, TimeoutError) as exc:
