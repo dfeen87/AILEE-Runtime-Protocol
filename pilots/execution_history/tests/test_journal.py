@@ -141,17 +141,37 @@ def test_concurrent_retries_are_serialized_and_conflicts_are_private(state, monk
 
 
 def test_timeout_is_indeterminate_and_blocks_followup(state, monkeypatch):
-    def timeout(*args, **kwargs):
-        assert kwargs["timeout"] == 3
+    wait = subprocess.Popen.wait
+
+    def fail_wait(child, timeout=None):
+        if timeout is None:
+            return wait(child)
+        assert timeout == 3
         raise subprocess.TimeoutExpired("node", 3)
 
-    monkeypatch.setattr(subprocess, "run", timeout)
+    monkeypatch.setattr(subprocess.Popen, "wait", fail_wait)
     with pytest.raises(PilotError, match="WORKER_FAILED"):
         submit(state, issue())
     monkeypatch.setattr(producer, "_execute", no_dispatch)
     for grant in (issue(), issue(2)):
         with pytest.raises(PilotError, match="UNRESOLVED_HOLD"):
             submit(state, grant)
+
+
+@pytest.mark.parametrize("length", [9, 15, 1048576])
+def test_invalid_worker_response_never_releases_hold(state, monkeypatch, length):
+    popen = subprocess.Popen
+
+    def oversized(_argv, **kwargs):
+        return popen([sys.executable, "-B", "-c", f"import sys;sys.stdout.buffer.write(bytes({length}))"], **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", oversized)
+        patch.setattr(producer, "TIMEOUT_MS", 500)
+        with pytest.raises(PilotError, match="INVALID_WORKER_RESPONSE|WORKER_FAILED"):
+            submit(state, issue())
+    with pytest.raises(PilotError, match="UNRESOLVED_HOLD"):
+        submit(state, issue())
 
 
 def test_bounded_history(state, monkeypatch):
@@ -222,3 +242,27 @@ def test_real_process_exit_at_commit_boundaries(state, monkeypatch, phase):
         for grant in (issue(), issue(2)):
             with pytest.raises(PilotError, match="UNRESOLVED_HOLD"):
                 submit(state, grant)
+
+
+def test_worker_pipe_must_reach_eof(monkeypatch):
+    import os
+
+    class ExitedWorkerWithOpenPipe:
+        def __init__(self, *args, **kwargs):
+            read_fd, self.write_fd = os.pipe()
+            os.write(self.write_fd, b"0000v1.2.3")
+            self.stdout = os.fdopen(read_fd, "rb", buffering=0)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.stdout.close()
+            os.close(self.write_fd)
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", ExitedWorkerWithOpenPipe)
+    with pytest.raises(PilotError, match="INVALID_WORKER_RESPONSE"):
+        producer._execute(producer.ARTIFACT, bytes(8))

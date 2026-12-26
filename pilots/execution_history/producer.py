@@ -169,17 +169,29 @@ def _execute(artifact: bytes, data: bytes) -> tuple[str, bytes]:
     node = shutil.which("node")
     require(node is not None, "ENGINE_UNAVAILABLE")
     try:
-        child = subprocess.run(
+        # The protocol fits in one tiny pipe write (four bytes + at most
+        # ten version bytes). Wait under a deadline before reading at most
+        # one extra byte. An oversized writer that fills the pipe times out.
+        with subprocess.Popen(
             [node, "--no-addons", str(Path(__file__).with_name("worker.cjs")), artifact.hex(), data.hex()],
             env={},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=TIMEOUT_MS / 1000,
-            check=True,
-        )
-        require(10 <= len(child.stdout) <= 14, "INVALID_WORKER_RESPONSE")
-        return child.stdout[4:].decode("ascii"), child.stdout[:4]
+            bufsize=0,
+        ) as child:
+            try:
+                status = child.wait(timeout=TIMEOUT_MS / 1000)
+            except BaseException:
+                child.kill()
+                raise
+            require(status == 0, "WORKER_FAILED")
+            # Fail closed if EOF is not visible: a descendant may retain stdout.
+            os.set_blocking(child.stdout.fileno(), False)
+            response = child.stdout.read(15)
+            require(response is not None and 10 <= len(response) <= 14, "INVALID_WORKER_RESPONSE")
+            require(child.stdout.read(1) == b"", "INVALID_WORKER_RESPONSE")
+        return response[4:].decode("ascii"), response[:4]
     except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
         raise PilotError("WORKER_FAILED") from exc
 
