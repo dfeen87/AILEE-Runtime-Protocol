@@ -1531,9 +1531,25 @@ def test_gate1_close_during_native_replay_tls_read_post_commit_and_bind_fail(tmp
         for th in threads:
             th.start()
         time.sleep(0.01)
-        _stop_server(s_r, t_r)
+        try:
+            _stop_server(s_r, t_r)
+        except c.OperatorError as exc:
+            # Under concurrent TLS handshakes a shared runner can exhaust the
+            # bounded 5s drain budget. Safety requires a fenced DRAINING
+            # listener retaining ownership, not instantaneous deregistration.
+            assert exc.code == "ERR_OP_BUSY", exc.detail
+            assert s_r.state == "DRAINING" and s_r.lease_owned is True
+            with pytest.raises(c.OperatorError, match="ERR_OP_BUSY"):
+                _start_server_cfg(clab_st.c_dir, pki, clab_st.run_id)
+            assert s_r.state == "DRAINING" and s_r.lease_owned is True
         for th in threads:
-            th.join(timeout=5.0)
+            th.join(timeout=10.0)
+            assert not th.is_alive(), "client worker did not complete within its bounded budget"
+        # The bounded second close must actually finish; never accept a
+        # leaked worker or grant the lease to a successor while draining.
+        s_r.server_close()
+        t_r.join(timeout=5.0)
+        assert not t_r.is_alive()
         assert s_r.state == "CLOSED" and s_r.active_worker_count == 0 and s_r.lease_owned is False
         # serve_forever on a CLOSED server exits immediately.
         s_r.serve_forever(poll_interval=0.05)

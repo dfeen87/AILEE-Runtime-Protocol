@@ -6,8 +6,9 @@ or the 48E.2 qualification matrix. The test uses generated disposable keys,
 separate directories, and three in-process listeners bound to ephemeral loopback
 ports. It never binds to a public or private-network interface. Producer-route
 TCP destinations are explicitly mapped to loopback; original private IP SANs,
-CA/SPKI and role pins are still verified on the real TLS streams. Scheduler wait
-intervals alone are accelerated with the existing test clock; no fake package
+CA/SPKI and role pins are still verified on the real TLS streams. The first two local runs accelerated only scheduler waits. The current smoke
+honors actual 30-second poll intervals to keep the custodian rate window and
+scheduler on the same timebase on fast or noisy CI runners. No fake package
 fetch, receipt, custodian, native replay or journal state is used.
 
 ## Reproduce
@@ -41,13 +42,20 @@ transaction, or externally reachable host.
 | Disable A; restart C listener (owner epoch increases); restart B outbox; reopen W's persisted client and scheduler | Disabled, stays at event 2 | New, accepted event 2 |
 | Final custody-chain verification against W retained pin | Valid, signed and accepted 2 | Valid, signed and accepted 2 |
 
-Two runs on the owner's Mac on 2026-12-26 passed in 34.47s and 34.90s.
-The second run recorded A custody sequence 20, B sequence 23, new C owner epoch
+Two original accelerated-clock runs on the owner's Mac on 2026-12-26 passed
+in 34.47s and 34.90s. A real-clock rerun passed in 124.87s after hosted Ubuntu
+reported a blocked A extension with a truncated error. These wall-clock waits
+remove an artificial scheduler/rate-window mismatch; they do not establish
+the specific prior refusal code. The real-clock run recorded A custody
+sequence 20, B sequence 23, new C owner epoch
 2, and six/eight outbox connection attempts (the B count includes failed
 connections during refusal). Fresh synthetic keys mean record digests differ
 between valid runs. The prior 158-case network suite passed in one combined run;
-this new case adds one separately run integrated smoke. No claim that a clean
-combined 159-test sweep has run yet.
+this new case adds one separately run integrated smoke. Hosted Ubuntu passed
+158/159 with the accelerated-clock smoke failing; hosted macOS passed 158/159
+with the concurrent shutdown stress fixture returning fail-closed ERR_OP_BUSY.
+The stress regression now explicitly checks lease retention and then complete
+bounded drainage. No claim that a clean combined 159-test sweep has run yet.
 
 ## Nonclaims
 

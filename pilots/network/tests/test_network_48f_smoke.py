@@ -1,8 +1,9 @@
 """Integrated 48F single-host network smoke; never independent-host qualification.
 
 Real operator, export, stage, mTLS index/package fetch, guarded witness,
-RPC/2 custody and native replay/CAS. Only the scheduler's waiting clock and
-TCP routing to disposable loopback endpoints are substituted. The original
+RPC/2 custody and native replay/CAS. Only TCP routing to disposable loopback
+endpoints is substituted. Poll intervals and rate limits use real monotonic
+time so accelerated bursts cannot distort runner-dependent admission. The original
 private destination SANs and pinned client/server certificates are checked.
 """
 from __future__ import annotations
@@ -11,6 +12,7 @@ import json
 import socket
 import subprocess
 import threading
+import time
 
 from pilots.interchange import transport
 from pilots.network import components as c, custodian_transport as ct, handoff, sync
@@ -50,7 +52,6 @@ def test_v48_two_history_real_transport_custody_extension_and_restart(full_lab, 
         return original_connect(endpoint, **kwargs)
 
     monkeypatch.setattr(socket, "create_connection", route_to_loopback)
-    monkeypatch.setattr(sync, "time", clab.clock)
 
     def start_edge(pid):
         material = lab["edge_pki"][pid]
@@ -140,8 +141,28 @@ def test_v48_two_history_real_transport_custody_extension_and_restart(full_lab, 
             "package_sha256": sync.io.sha(package.read_bytes()),
         }
 
+    def tick_and_report(run, stage):
+        started = time.monotonic()
+        result = run.tick()
+        print("V48_SMOKE_STAGE " + json.dumps({
+            "stage": stage,
+            "elapsed_s": round(time.monotonic() - started, 3),
+            "peers": {pid: {"status": r.get("status"), "error": r.get("error")}
+                      for pid, r in result.items()},
+        }, sort_keys=True), flush=True)
+        return result
+
+    def wait_for_poll():
+        # Each peer's due time was established before the preceding tick
+        # returned. Honor the actual configured interval (30s), including C's
+        # real 10s rate window, rather than compress multiple rounds into one
+        # runner-dependent burst. No production timeout is changed.
+        time.sleep(clab.approval["topology"]["poll_interval_s"] + 0.05)
+
     def assert_accepted(result, pid, n):
-        assert result["status"] == "new", result
+        assert result["status"] == "new", (
+            f"peer={pid} expected_count={n} status={result.get('status')} error={result.get('error')}"
+        )
         assert result["custody_independence_proven"] is False
         assert result["cross_host_custody"] == "blocked_48e2"
         assert result["operational_authority"] is False
@@ -163,13 +184,13 @@ def test_v48_two_history_real_transport_custody_extension_and_restart(full_lab, 
         publish("a", 1, witness["a"])
         publish("b", 1, witness["b"])
         run = run_open(relying, create=True)
-        first = run.tick()
+        first = tick_and_report(run, "initial")
         for pid in ("a", "b"):
             assert_accepted(first[pid], pid, 1)
         assert network_calls.count("a") == network_calls.count("b") == 2
         # Same package, real TLS again: idempotent recipient rows.
-        clab.clock.sleep(30)
-        duplicate = run.tick()
+        wait_for_poll()
+        duplicate = tick_and_report(run, "duplicate")
         assert all(duplicate[pid]["status"] == "duplicate" for pid in ("a", "b")), duplicate
         assert all(clab.row(pid)["version"] == 1 for pid in ("a", "b"))
         # Publish extensions from both producers. B's HTTP/TLS server now
@@ -177,8 +198,8 @@ def test_v48_two_history_real_transport_custody_extension_and_restart(full_lab, 
         publish("a", 2, witness["a"])
         publish("b", 2, witness["b"])
         stop_edge("b")
-        clab.clock.sleep(30)
-        partition = run.tick()
+        wait_for_poll()
+        partition = tick_and_report(run, "partition")
         assert_accepted(partition["a"], "a", 2)
         assert partition["b"]["status"] == "refused", partition
         assert partition["b"]["error"] == "ERR_TRANSPORT_UNAVAILABLE"
@@ -197,8 +218,8 @@ def test_v48_two_history_real_transport_custody_extension_and_restart(full_lab, 
         reopened = remote("relying", c_ep, create=False)
         assert {pid: reopened.retained_head(pid) for pid in ("a", "b")} == retained
         resumed = run_open(reopened, create=False)
-        clab.clock.sleep(30)
-        recovered = resumed.tick()
+        wait_for_poll()
+        recovered = tick_and_report(resumed, "restart")
         assert recovered["a"]["status"] == "disabled", recovered
         assert_accepted(recovered["b"], "b", 2)
         chains = {pid: clab.custodian.verify_chain(run_id=clab.run_id, peer_id=pid) for pid in ("a", "b")}
