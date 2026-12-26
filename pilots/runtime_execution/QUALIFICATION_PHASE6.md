@@ -62,3 +62,7 @@ The script provisions disposable state, runs two loopback API processes, validat
 ## Request-body bound
 
 The opt-in endpoint accumulates at most 32,768 grant bytes and rejects a larger stream before dispatch. Loopback regressions in both fixed profiles send an invalid body exactly at the cap and one byte above it using chunked transfer without Content-Length, check rejection and no pending or committed reservation, then successfully execute and independently replay a valid grant. This is a narrowly scoped body-size check, not a denial-of-service or overall resource guarantee: transport/server buffering, slow clients, concurrent request admission and rate control are outside this assertion. Keep deployment access and resource controls outside the pilot.
+
+## Mixed-history capacity check
+
+A separate real-API regression fills a catalog history with 16 alternating add/multiply events across two processes, independently replays the full history, and checks that a fresh 17th request is rejected without a pending reservation. Retries of the first and last committed grants return their original byte-identical evidence both before and after server restart. This is one bounded capacity/retry observation, not proof of availability under load or filesystem rollback resistance.

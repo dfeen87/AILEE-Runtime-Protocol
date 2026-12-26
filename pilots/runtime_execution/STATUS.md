@@ -169,3 +169,13 @@ The router's 32,768-byte grant cap was exercised against real loopback ARP proce
 This checks only the application byte cap, not admission, timeouts, server buffering or exhaustion resistance. Worker timeout, fixed input and history bounds are not a substitute for external deployment resource controls. No production availability guarantee is established, and the broader systematic security review remains incomplete.
 
 After adding the body-cap regression, the full pilot/API rerun `AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=sdk/ailee-interop "$API_VENV/bin/python" -m pytest -o addopts='' -q pilots/execution_history/tests pilots/runtime_execution/tests` passed 187 in 70.95s. This is a test-only addition; it does not close the outstanding security review or Phase 6 qualification.
+
+## Mixed catalog capacity and retry — qualification incomplete
+
+The real loopback catalog API was exercised with 16 alternating add/multiply commits across two servers. The final history independently replayed; a new seventeenth grant returned 409 and left no pending reservation. Duplicates of the first and last grants returned byte-identical original evidence at capacity and after both servers stopped and a new server started. This is not a load test or an anti-rollback guarantee.
+
+Exact targeted command (temporary test state cleaned by the EXIT trap):
+```sh
+(set -eu; RUN_ROOT=$(mktemp -d); trap 'rm -rf "$RUN_ROOT"' EXIT; AILEE_VERIFY_BIN="$VERIFY_V2_ROOT/bin/ailee-verify" PYTHONPATH=sdk/ailee-interop "$API_VENV/bin/python" -m pytest -o addopts='' -q --basetemp="$RUN_ROOT/pytest" pilots/runtime_execution/tests/test_catalog_capacity_e2e.py); echo "target exit=$?"
+```
+Result: 1 passed in 4.38s, exit 0. The comprehensive audit and independent qualification remain open.
