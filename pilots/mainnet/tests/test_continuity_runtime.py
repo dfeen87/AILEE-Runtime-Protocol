@@ -1,0 +1,108 @@
+"""V50G executable native runtime contract, run against the actual CLI.
+A cumulative root commits to local checkpoints, not a Bitcoin settlement.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+SCOPE="49"*32
+OTHER="50"*32
+
+
+@pytest.fixture(scope="module")
+def clock():
+    path=os.environ.get("V50_CONTINUITY_CLOCK")
+    if not path:
+        pytest.fail("qualify the actual native ailee_dual_clock with V50_CONTINUITY_CLOCK")
+    return path
+
+
+def run(clock,*args,ok=True):
+    result=subprocess.run([clock,*map(str,args)],env={"PATH":""},timeout=30,capture_output=True)
+    assert (result.returncode==0)==ok,result.stderr.decode()
+    if ok:
+        assert not result.stderr
+        return json.loads(result.stdout)
+    assert not result.stdout
+
+
+def sha(*parts):
+    return hashlib.sha256(b"\0".join(str(x).encode("ascii") for x in parts)).hexdigest()
+
+
+def recompute(doc):
+    r=sha("ailee-runtime-continuity-1/genesis",SCOPE,doc["mode"])
+    committed=[c for c in doc["checkpoints"] if c["state"]=="LOCALLY_COMMITTED"]
+    for i,c in enumerate(committed,1):
+        leaf=sha("ailee-runtime-continuity-1/checkpoint",SCOPE,i,c["fast_tick_index"],c["local_epoch_id"],
+                 c["checkpoint_id"],c["local_state_root"].removeprefix("0x"),c["local_anchor_commitment"].removeprefix("0x"))
+        r=sha("ailee-runtime-continuity-1/link",r,leaf)
+    return r,len(committed)
+
+
+def test_legacy_summary_unchanged(clock):
+    doc=run(clock,"--mode","SIMULATED","--fast-ticks",50,"--required-confs",2)
+    raw=json.dumps(doc,sort_keys=True,separators=(",",":")).encode()
+    assert hashlib.sha256(raw).hexdigest()=="8657297f58d469a59a79bd92b2e3ee68f96e9a69376b1ee311f61fce4e62546d"
+    assert "continuity" not in doc
+
+
+def test_many_offline_epochs_coalesce_to_one_selected_root_and_restart(clock,tmp_path):
+    state=tmp_path/"runtime"
+    first=run(clock,"--mode","SIMULATED","--continuity-scope",SCOPE,
+              "--simulate-external-outage","--fast-ticks",6000,"--select-continuity-tip","--state-dir",state)
+    c=first["continuity"]
+    assert first["fast_tick_index"]==6000 and first["completed_epochs"]>=100
+    assert not first["external_connected"] and c["selected"] is None and c["selection_status"]=="hold_unavailable"
+    assert (c["root"],c["checkpoint_count"])==recompute(first)
+    assert c["per_checkpoint_anchor_scan_enabled"] is False and c["settlement_verified"] is False
+    old_pin=first["continuity_snapshot_pin"]
+    # Reconnect, retaining all offline evidence but selecting only latest root.
+    second=run(clock,"--mode","SIMULATED","--continuity-scope",SCOPE,"--continuity-state-pin",old_pin,
+               "--fast-ticks",100,"--select-continuity-tip","--state-dir",state)
+    d=second["continuity"]; selected=d["selected"]
+    assert second["external_connected"] and second["fast_tick_index"]==6100
+    assert (d["root"],d["checkpoint_count"])==recompute(second)
+    assert selected["root"]==d["root"] and selected["checkpoint_count"]==d["checkpoint_count"]
+    assert d["selection_status"]=="selected" and d["pending_after_selection"]==0
+    assert selected["selection_id"]==sha("ailee-runtime-continuity-1/selection",SCOPE,selected["root"],
+                                           selected["checkpoint_count"],selected["external_tip_height"],selected["external_tip_hash"])
+    assert len([cp for cp in second["checkpoints"] if cp["state"]=="LOCALLY_COMMITTED"])==d["checkpoint_count"]
+    assert all(not cp["on_chain_settled"] for cp in second["checkpoints"])
+    # New local epochs accumulate behind the fixed, persisted selection.
+    third=run(clock,"--mode","SIMULATED","--continuity-scope",SCOPE,"--continuity-state-pin",second["continuity_snapshot_pin"],
+              "--fast-ticks",100,"--simulate-external-outage","--select-continuity-tip","--state-dir",state)
+    e=third["continuity"]
+    assert third["fast_tick_index"]==6200 and e["selected"]==selected
+    assert e["selection_status"]=="retained_selection"
+    assert e["root"]!=selected["root"] and e["pending_after_selection"]==e["checkpoint_count"]-selected["checkpoint_count"]
+    assert e["pending_after_selection"]>0
+    assert not e["transaction_created"] and not e["broadcast_authorized"] and not e["settlement_verified"]
+
+
+def test_scope_separation_and_no_selection_without_opt_in(clock):
+    a=run(clock,"--continuity-scope",SCOPE,"--fast-ticks",50)
+    b=run(clock,"--continuity-scope",OTHER,"--fast-ticks",50)
+    assert a["continuity"]["root"]!=b["continuity"]["root"]
+    run(clock,"--fast-ticks",50,"--select-continuity-tip",ok=False)
+    run(clock,"--continuity-scope","00"*32,ok=False)
+    run(clock,"--mode","REGTEST_OBSERVATION","--simulate-external-outage",ok=False)
+
+
+def test_snapshot_pin_inventory_and_mode_fail_closed(clock,tmp_path):
+    state=tmp_path/"native"
+    doc=run(clock,"--continuity-scope",SCOPE,"--fast-ticks",60,"--select-continuity-tip","--state-dir",state)
+    pin=doc["continuity_snapshot_pin"]
+    assert hashlib.sha256((state/"runtime_meta.json").read_bytes()).hexdigest()==pin
+    # No pin, wrong pin, wrong scope, and silent downgrade are all rejected.
+    run(clock,"--continuity-scope",SCOPE,"--fast-ticks",1,"--state-dir",state,ok=False)
+    run(clock,"--continuity-scope",SCOPE,"--continuity-state-pin","11"*32,"--state-dir",state,ok=False)
+    run(clock,"--continuity-scope",OTHER,"--continuity-state-pin",pin,"--state-dir",state,ok=False)
+    run(clock,"--state-dir",state,ok=False)
+    # Mutate one component while retaining exact trusted metadata pin.
+    cp=state/"checkpoints.json";cp.write_bytes(cp.read_bytes()+b" ")
+    run(clock,"--continuity-scope",SCOPE,"--continuity-state-pin",pin,"--state-dir",state,ok=False)
