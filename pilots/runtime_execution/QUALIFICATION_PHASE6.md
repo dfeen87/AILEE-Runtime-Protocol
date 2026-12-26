@@ -58,3 +58,7 @@ export API_VENV=/absolute/path/to/python311-venv
 ```
 
 The script provisions disposable state, runs two loopback API processes, validates 16 sequential mixed commits and duplicates across the processes, and checks five independent CLI replays of the final history. It reports individual samples and min/median/max with setup and signing excluded. Context, three actual observations, an intentional optimization-guard failure and limitations are recorded in STATUS.md. This is not a production performance claim; interruptions that cannot run cleanup may leave temporary artifacts.
+
+## Request-body bound
+
+The opt-in endpoint accumulates at most 32,768 grant bytes and rejects a larger stream before dispatch. Loopback regressions in both fixed profiles send an invalid body exactly at the cap and one byte above it using chunked transfer without Content-Length, check rejection and no pending or committed reservation, then successfully execute and independently replay a valid grant. This is a narrowly scoped body-size check, not a denial-of-service or overall resource guarantee: transport/server buffering, slow clients, concurrent request admission and rate control are outside this assertion. Keep deployment access and resource controls outside the pilot.
