@@ -1598,6 +1598,11 @@ class CustodianRpcServer:
                 self._serve_loops -= 1
                 if self._serve_loops == 0:
                     self._serve_thread_ident = None
+                    # A draining owner has detached the listener from future
+                    # accepts. Its serving thread owns the final close, after
+                    # the outstanding accept has returned.
+                    if self._listen_sock is None:
+                        self._safe_close(listen_sock)
                 self._lifecycle_cond.notify_all()
 
     def _revoke_on_disk(self, drain_deadline: float) -> bool:
@@ -1622,12 +1627,15 @@ class CustodianRpcServer:
         except OperatorError:
             return False
 
-    def _force_close_conn(self, conn: socket.socket) -> None:
+    def _interrupt_conn_locked(self, conn: socket.socket) -> None:
+        # Interrupt the kernel's I/O without SSLSocket.shutdown(), which
+        # clears _sslobj, or close(), which may recycle the fd while another
+        # thread is inside OpenSSL/poll (notably on macOS). The I/O owner
+        # closes under the lifecycle lock after it leaves that operation.
         try:
-            conn.shutdown(socket.SHUT_RDWR)
+            socket.socket.shutdown(conn, socket.SHUT_RDWR)
         except OSError:
             pass
-        self._safe_close(conn)
 
     def _drain_and_maybe_close(self, *, release_leases: bool) -> None:
         drain_deadline = time.monotonic() + self._drain_timeout_s
@@ -1641,12 +1649,15 @@ class CustodianRpcServer:
             self._permits.clear()
             listen_sock = self._listen_sock
             self._listen_sock = None
-            active_conns = [pair[0] for pair in self._active_workers.values()]
-
-        if listen_sock is not None:
-            self._safe_close(listen_sock)
-        for conn in active_conns:
-            self._force_close_conn(conn)
+            if listen_sock is not None:
+                if self._serve_loops:
+                    self._interrupt_conn_locked(listen_sock)
+                else:
+                    self._safe_close(listen_sock)
+            # Interrupt while serialized with each worker's final close.
+            # Do not touch SSL state or close a descriptor owned by I/O.
+            for conn, _ in self._active_workers.values():
+                self._interrupt_conn_locked(conn)
 
         self._revoke_on_disk(drain_deadline)
 
@@ -1728,8 +1739,8 @@ class CustodianRpcServer:
         try:
             thread.start()
         except BaseException:
-            self._safe_close(conn)
             with self._lifecycle_lock:
+                self._safe_close(conn)
                 self._active_workers.pop(worker_id, None)
                 self._lifecycle_cond.notify_all()
 
@@ -1880,8 +1891,8 @@ class CustodianRpcServer:
             except (OSError, ssl.SSLError, OperatorError):
                 pass
         finally:
-            self._safe_close(conn)
             with self._lifecycle_lock:
+                self._safe_close(conn)
                 self._active_workers.pop(worker_id, None)
                 self._lifecycle_cond.notify_all()
 
