@@ -1,6 +1,24 @@
 # Release Process (Draft)
 
-## Release candidate: 46.0.0
+## Release candidate: 47.0.0
+
+The v47 candidate adds bounded cross-operator execution-history interchange,
+offline verified import, sealed recipient-owned peer stores and default-off
+authenticated transport. See [release notes](../CHANGELOG.md#v4700--cross-operator-verifiable-history-interoperability),
+[operator guide](OPERATOR_INTEROP_GUIDE.md), and [47G qualification](QUALIFICATION_47G.md).
+
+Require the full interchange suite including 47G regressions, both demos,
+current C++/Python builds, metadata consistency, locked Rust tests, frozen
+dual-verifier conformance, existing SDK and pilot/API regression suites, and
+hosted checks on the exact versioned PR head. The Linux/macOS interchange
+workflow covers the v46 pilot gates; dispatch the frozen execution-history
+workflow separately if its filters do not trigger it. Runtime 47.0.0,
+Python SDK 1.0.0 and Rust verifier 1.1.0 are versioned separately. Merge,
+tag, package publication and deployment remain distinct author-controlled
+actions. Scope remains bounded local qualification; independently administered
+separate-host network qualification is a later milestone.
+
+## Historical release candidate: 46.0.0
 
 The v46 candidate introduces the bounded, default-off ARP execution-history
 pilot: authenticated add/multiply workloads, durable sealed receipts, independent

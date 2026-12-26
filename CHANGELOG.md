@@ -6,6 +6,51 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 
 ## [Unreleased]
 
+## v47.0.0 — Cross-Operator Verifiable History Interoperability
+
+### Added
+
+- Versioned, canonical, bounded CBOR `ailee-history-interchange/1` envelope
+  carrying existing signed histories, checkpoints and optional witness or
+  conditional Bitcoin evidence; 31 deterministic interchange vectors.
+- Offline export and independent import using the installed Rust verifier
+  1.1.0 and recipient-pinned trust. Sealed peer stores retain checkpoints
+  with atomic compare-and-swap advancement, duplicate verdicts and fork,
+  rollback and trust/profile mismatch refusal.
+- Default-off, pull-only, content-addressed local-file and TLS 1.3 mTLS
+  transport, optional SPKI pins and bearer credentials, separate operator
+  CLI, onboarding and manual key-rotation guidance.
+- Reproducible two-direction demonstration, evidence pack and read-only
+  Linux/macOS qualification workflow.
+
+### Hardening
+
+- Absolute transport deadlines, bounded raw HTTP parsing and verifier output,
+  rate and concurrency limits, lock-aware recovery and fail-closed diagnostics.
+- SQLite-safe transaction ownership, monotonic checkpoint and sealed-row
+  validation, subprocess lifecycle cleanup, durable publication and operator
+  output preflight. Separate evidence verification from local operational
+  authority; imported histories never authorize recipient execution.
+- Independent Phase 47G review regressions: 39 failed and 13 passed against
+  the prior implementation; all 52 passed after targeted corrections.
+
+### Qualification and release boundaries
+
+At the corrected local checkpoint `161a379`, the qualification record reports
+103 interchange tests, 192 v46 pilot/API tests, 46 Rust tests in each build mode,
+43/43 frozen conformance vectors in each independent implementation run,
+16 SDK checks, 19 CTest targets, 171 repository tests plus 13 subtests, and two
+nine-PASS interchange demonstration runs. Hosted checks remain required on the
+exact versioned release head. See [47G qualification](docs/QUALIFICATION_47G.md).
+
+Qualification is bounded to the two existing fixed add/multiply Wasm workloads
+and two isolated operators on one host. It does not establish independent
+administration, arbitrary Wasm execution, global non-equivocation, physical
+execution proof or live Bitcoin finality. The frozen Wire Spec v1 and
+conformance suite, separately released Python SDK 1.0.0 and Rust verifier
+1.1.0 remain unchanged. No package publication, deployment or mainnet use
+is implied by this release candidate.
+
 ## v46.0.0 — Verifiable Execution Histories
 
 ### Added

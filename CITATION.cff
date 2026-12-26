@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
-version: 46.0.0
+version: 47.0.0
 doi: "10.5281/zenodo.25637669"
 identifiers:
   - type: doi
@@ -23,10 +23,12 @@ license: MIT
 abstract: >
   AILEE-Core is a Bitcoin-anchored research runtime separating deterministic
   execution, asynchronous observation, context-bound authority, and governed
-  recovery. Version 46.0.0 introduces an opt-in bounded execution-history
-  pilot with signed grants and receipts, independent deterministic replay,
-  retained checkpoints and persistent witness validation. The frozen v1 wire
-  contract and its historical verification boundaries remain unchanged.
+  recovery. Version 47.0.0 adds bounded cross-operator execution-history
+  interchange, independently verified offline import, recipient-owned retained
+  checkpoints and default-off authenticated peer transport. Qualification is
+  single-host and does not establish independent operator administration.
+  The frozen v1 wire contract and its historical verification boundaries
+  remain unchanged.
 keywords:
   - Bitcoin
   - Layer-2

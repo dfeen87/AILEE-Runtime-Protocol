@@ -1,5 +1,5 @@
 /**
- * AILEE Trust Layer v46.0.0 - TypeScript Governance Mirror & Context-Bound Verifier
+ * AILEE Trust Layer v47.0.0 - TypeScript Governance Mirror & Context-Bound Verifier
  */
 
 import * as crypto from 'node:crypto';
