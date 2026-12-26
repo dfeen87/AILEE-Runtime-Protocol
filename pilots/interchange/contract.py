@@ -8,6 +8,7 @@ runtime credentials, pending reservations, local paths, or trust roots.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -740,36 +741,55 @@ def read_regular_file(path: Path, limit: int, *, secret: bool = False) -> bytes:
         return raw
 
 
+class OutputExistsError(InterchangeError):
+    """Destination conflicts only, including a concurrent publication."""
+
+    def __init__(self) -> None:
+        super().__init__("ERR_INTERCHANGE_FILE", "output path already exists")
+
+
+def sync_directory(directory: Path) -> None:
+    """Only a filesystem explicitly lacking directory fsync may skip this step."""
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                os.fsync(fd)
+            except OSError as exc:
+                if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+                    raise
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise InterchangeError(
+            "ERR_INTERCHANGE_FILE", "directory sync failed, persistence uncertain"
+        ) from exc
+
+
 def atomic_write_new(path: Path, raw: bytes) -> None:
-    """Write exclusively without leaving truncated output on interrupted persistence."""
-    require(not path.exists() and not path.is_symlink(), "ERR_INTERCHANGE_FILE", "output path already exists")
+    """Publish exclusively. After link, a sync failure leaves a complete file."""
+    if path.exists() or path.is_symlink():
+        raise OutputExistsError()
     parent = path.parent
     tmp_path = parent / f".{path.name}.tmp-{secrets.token_hex(8)}"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     try:
-        with os.fdopen(os.open(tmp_path, flags, 0o600), "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(tmp_path, path)
-    except FileExistsError as exc:
-        raise InterchangeError("ERR_INTERCHANGE_FILE", "output path already exists") from exc
+        fd = os.open(tmp_path, flags, 0o600)
+        # A failed exclusive open gives us no right to unlink that name.
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                os.link(tmp_path, path)
+            except FileExistsError as exc:
+                raise OutputExistsError() from exc
+        finally:
+            tmp_path.unlink(missing_ok=True)
     except OSError as exc:
         raise InterchangeError("ERR_INTERCHANGE_FILE", "write failed") from exc
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
-    try:
-        dir_fd = os.open(parent, os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
-    except OSError:
-        # Some filesystems do not support fsync on directories; file itself is already fsynced.
-        pass
+    sync_directory(parent)
 
 
 def local_policy_sha256(

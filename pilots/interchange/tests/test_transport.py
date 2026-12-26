@@ -937,4 +937,3 @@ def test_tls12_rejection_http_framing_unsafe_creds_and_secret_free_logs(tmp_path
     combined = out_log + err_log
     assert tls_a.bearer_file.read_text(encoding="ascii") not in combined
     assert "PRIVATE KEY" not in combined
-

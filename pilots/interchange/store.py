@@ -41,6 +41,7 @@ from .contract import (
     make_checkpoint,
     read_regular_file,
     require,
+    sync_directory,
     validate_peer_label,
 )
 
@@ -119,10 +120,7 @@ def _load_seal_key(directory: Path) -> tuple[Ed25519PrivateKey, bytes]:
     return key, pub
 
 
-@contextmanager
-def _transaction(directory: Path):
-    _check_store_dir(directory)
-    db_path = directory / STORE_DB_NAME
+def _database_info(db_path: Path) -> os.stat_result:
     try:
         info = db_path.lstat()
     except FileNotFoundError as exc:
@@ -138,26 +136,27 @@ def _transaction(directory: Path):
         "ERR_INTERCHANGE_STATE_CORRUPT",
         "unsafe or oversized peer_store.db",
     )
-    # Verify inode identity with O_NOFOLLOW right before SQLite opens the path.
-    try:
-        fd = os.open(db_path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    except FileNotFoundError as exc:
-        raise InterchangeError("ERR_INTERCHANGE_STATE_MISSING", "peer_store.db missing") from exc
-    except OSError as exc:
-        raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", "cannot open peer_store.db") from exc
-    try:
-        finfo = os.fstat(fd)
-    finally:
-        os.close(fd)
-    require(
-        (finfo.st_dev, finfo.st_ino) == (info.st_dev, info.st_ino) and stat.S_ISREG(finfo.st_mode),
-        "ERR_INTERCHANGE_STATE_CORRUPT",
-        "peer_store.db changed during open",
-    )
+    return info
+
+
+@contextmanager
+def _transaction(directory: Path):
+    _check_store_dir(directory)
+    db_path = directory / STORE_DB_NAME
+    # Only SQLite may open/close the database here. Closing even an unrelated
+    # descriptor on this inode cancels the process's POSIX SQLite locks.
+    # lstat rejects symlinks without taking an independent descriptor.
+    info = _database_info(db_path)
+
+    def check_identity() -> None:
+        require(os.path.samestat(info, _database_info(db_path)),
+                "ERR_INTERCHANGE_STATE_CORRUPT", "peer_store.db changed during open")
+
     # mode=rw refuses to auto-create a missing database.
     uri = db_path.absolute().as_uri() + "?mode=rw"
     try:
         with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=5)) as db:
+            check_identity()
             db.execute("PRAGMA trusted_schema=OFF")
             require(db.execute("PRAGMA journal_mode").fetchone() == ("delete",), "ERR_INTERCHANGE_STATE_CORRUPT", "unsafe journal mode")
             db.execute("PRAGMA synchronous=EXTRA")
@@ -165,6 +164,7 @@ def _transaction(directory: Path):
             require(db.execute("PRAGMA synchronous").fetchone() == (3,), "ERR_INTERCHANGE_STATE_CORRUPT", "unsafe sync mode")
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                check_identity()
                 yield db
     except InterchangeError:
         raise
@@ -453,14 +453,8 @@ def init_recipient(directory: Path) -> dict[str, Any]:
         raise
     except (OSError, sqlite3.Error) as exc:
         raise InterchangeError("ERR_INTERCHANGE_STATE_CORRUPT", "failed to initialize peer store") from exc
-    try:
-        dir_fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
-    except OSError:
-        pass
+    sync_directory(directory)
+    sync_directory(directory.parent)
     return {"initialized": True, "recipient_seal_key_id": sha256_bytes(pub).hex(), "store_version": STORE_VERSION}
 
 

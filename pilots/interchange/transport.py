@@ -19,6 +19,7 @@ Phase 47F hardening:
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hmac
 import json
@@ -48,6 +49,8 @@ from .contract import (
     CATALOG_PROFILE,
     EXPECTED_EPOCH,
     InterchangeError,
+    OutputExistsError,
+    sync_directory,
     atomic_write_new,
     is_hex,
     is_strict_int,
@@ -117,8 +120,16 @@ def _check_private_dir(path: Path, code: str = "ERR_TRANSPORT_OUTBOX") -> None:
     )
 
 
+def _outbox_budget(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    require(left > 0, "ERR_TRANSPORT_UNAVAILABLE", "outbox deadline exceeded")
+    return left
+
+
 @contextmanager
-def _outbox_lock(outbox_dir: Path, *, exclusive: bool):
+def _outbox_lock(outbox_dir: Path, *, exclusive: bool, deadline: float | None = None):
+    if deadline is None:
+        deadline = time.monotonic() + DEFAULT_TIMEOUT_S
     _check_private_dir(outbox_dir, "ERR_TRANSPORT_OUTBOX")
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
@@ -133,8 +144,17 @@ def _outbox_lock(outbox_dir: Path, *, exclusive: bool):
             "directory must be non-symlink, owned by current user, and mode 0700",
         )
         mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
-        fcntl.flock(dir_fd, mode)
+        while True:
+            _outbox_budget(deadline)
+            try:
+                fcntl.flock(dir_fd, mode | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                    raise InterchangeError("ERR_TRANSPORT_OUTBOX", "outbox lock failed") from exc
+                time.sleep(min(0.01, _outbox_budget(deadline)))
         try:
+            _outbox_budget(deadline)
             yield
         finally:
             fcntl.flock(dir_fd, fcntl.LOCK_UN)
@@ -258,16 +278,33 @@ def _read_outbox_package_locked(outbox_dir: Path, digest: str) -> tuple[bytes, A
     return raw, parsed
 
 
-def _read_outbox_package(outbox_dir: Path, digest: str) -> tuple[bytes, Any]:
-    with _outbox_lock(outbox_dir, exclusive=False):
-        return _read_outbox_package_locked(outbox_dir, digest)
+def _read_outbox_package(
+    outbox_dir: Path, digest: str, *, deadline: float | None = None
+) -> tuple[bytes, Any]:
+    if deadline is None:
+        deadline = time.monotonic() + DEFAULT_TIMEOUT_S
+    with _outbox_lock(outbox_dir, exclusive=False, deadline=deadline):
+        result = _read_outbox_package_locked(outbox_dir, digest)
+        _outbox_budget(deadline)
+        return result
 
 
-def _list_outbox_entries_locked(outbox_dir: Path) -> list[dict[str, Any]]:
-    names = sorted(os.listdir(outbox_dir))
-    require(len(names) <= MAX_OUTBOX_PACKAGES, "ERR_TRANSPORT_OUTBOX", "outbox exceeds maximum package count")
+def _outbox_names(outbox_dir: Path, deadline: float, *, allow_temp: bool = False) -> list[str]:
+    limit = MAX_OUTBOX_PACKAGES + int(allow_temp)
+    names = []
+    with os.scandir(outbox_dir) as entries:
+        for entry in entries:
+            _outbox_budget(deadline)
+            require(len(names) < limit, "ERR_TRANSPORT_OUTBOX", "outbox exceeds maximum package count")
+            names.append(entry.name)
+    return sorted(names)
+
+
+def _list_outbox_entries_locked(outbox_dir: Path, deadline: float) -> list[dict[str, Any]]:
+    names = _outbox_names(outbox_dir, deadline)
     entries = []
     for name in names:
+        _outbox_budget(deadline)
         if name.startswith(".") and ".tmp-" in name:
             raise InterchangeError("ERR_TRANSPORT_OUTBOX", "incomplete temp file found in outbox")
         require(name.endswith(PACKAGE_SUFFIX), "ERR_TRANSPORT_OUTBOX", "unexpected file in outbox")
@@ -286,12 +323,40 @@ def _list_outbox_entries_locked(outbox_dir: Path) -> list[dict[str, Any]]:
                 "witness_included": parsed.witness_raw is not None,
             }
         )
+    _outbox_budget(deadline)
     return entries
 
 
-def _list_outbox_entries(outbox_dir: Path) -> list[dict[str, Any]]:
-    with _outbox_lock(outbox_dir, exclusive=False):
-        return _list_outbox_entries_locked(outbox_dir)
+def _list_outbox_entries(outbox_dir: Path, *, deadline: float | None = None) -> list[dict[str, Any]]:
+    if deadline is None:
+        deadline = time.monotonic() + DEFAULT_TIMEOUT_S
+    with _outbox_lock(outbox_dir, exclusive=False, deadline=deadline):
+        return _list_outbox_entries_locked(outbox_dir, deadline)
+
+
+def _recover_stage_locked(temp: Path, dest: Path, raw: bytes) -> None:
+    """An explicit same-package retry can reconcile the two link cut points.
+
+    Never promote an orphan. The caller holds LOCK_EX and supplies the
+    independently parsed source bytes. A second link must be the destination.
+    """
+    code = "ERR_TRANSPORT_OUTBOX"
+    info = temp.lstat()
+    require(
+        stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+        and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size == len(raw),
+        code, "unsafe staging residue",
+    )
+    try:
+        published = dest.lstat()
+    except FileNotFoundError:
+        require(info.st_nlink == 1, code, "unexpected staging link")
+    else:
+        require(info.st_nlink == 2 and os.path.samestat(info, published), code, "ambiguous staging links")
+    require(read_regular_file(temp, MAX_PACKAGE_BYTES) == raw, code, "staging bytes differ")
+    require(os.path.samestat(info, temp.lstat()), code, "staging file changed")
+    temp.unlink()
+    sync_directory(dest.parent)
 
 
 def stage_package(*, outbox_dir: Path, package_path: Path) -> dict[str, Any]:
@@ -299,49 +364,46 @@ def stage_package(*, outbox_dir: Path, package_path: Path) -> dict[str, Any]:
     raw = _check_public_file(package_path, MAX_PACKAGE_BYTES, "ERR_TRANSPORT_CONFIG")
     parsed = parse_package(raw)
     digest = parsed.package_sha256
-    with _outbox_lock(outbox_dir, exclusive=True):
-        existing_names = os.listdir(outbox_dir)
-        for name in existing_names:
-            if name.startswith(".") and ".tmp-" in name:
-                raise InterchangeError("ERR_TRANSPORT_OUTBOX", "incomplete temp file found in outbox")
-            require(
-                name.endswith(PACKAGE_SUFFIX) and is_hex(name[: -len(PACKAGE_SUFFIX)], 64),
-                "ERR_TRANSPORT_OUTBOX",
-                "unexpected file in outbox",
-            )
+    deadline = time.monotonic() + DEFAULT_TIMEOUT_S
+    with _outbox_lock(outbox_dir, exclusive=True, deadline=deadline):
         dest = outbox_dir / f"{digest}{PACKAGE_SUFFIX}"
-        if dest.exists() or dest.is_symlink():
-            existing_raw, _ = _read_outbox_package_locked(outbox_dir, digest)
-            require(existing_raw == raw, "ERR_TRANSPORT_OUTBOX", "conflicting file at staged digest")
-            return {
-                "package_sha256": digest,
-                "bytes": len(raw),
-                "staged": False,
-                "already_staged": True,
-                "history_id": parsed.history_id,
-                "event_count": parsed.event_count,
-            }
-        require(len(existing_names) < MAX_OUTBOX_PACKAGES, "ERR_TRANSPORT_OUTBOX", "outbox package cap reached")
+        temp_pattern = re.compile(r"\." + re.escape(dest.name) + r"\.tmp-[0-9a-f]{16}")
+        temp = None
+        packages = 0
         try:
-            atomic_write_new(dest, raw)
-        except InterchangeError as exc:
-            if "already exists" in exc.detail:
+            for name in _outbox_names(outbox_dir, deadline, allow_temp=True):
+                if temp is None and temp_pattern.fullmatch(name):
+                    temp = outbox_dir / name
+                    continue
+                require(
+                    name.endswith(PACKAGE_SUFFIX) and is_hex(name[: -len(PACKAGE_SUFFIX)], 64),
+                    "ERR_TRANSPORT_OUTBOX", "unexpected file in outbox",
+                )
+                packages += 1
+            existing = dest.exists() or dest.is_symlink()
+            require(packages + int(not existing) <= MAX_OUTBOX_PACKAGES,
+                    "ERR_TRANSPORT_OUTBOX", "outbox package cap reached")
+            if temp is not None:
+                _recover_stage_locked(temp, dest, raw)
+            if not existing:
+                try:
+                    atomic_write_new(dest, raw)
+                except OutputExistsError:
+                    existing = True
+            if existing:
                 existing_raw, _ = _read_outbox_package_locked(outbox_dir, digest)
                 require(existing_raw == raw, "ERR_TRANSPORT_OUTBOX", "conflicting file at staged digest")
-                return {
-                    "package_sha256": digest,
-                    "bytes": len(raw),
-                    "staged": False,
-                    "already_staged": True,
-                    "history_id": parsed.history_id,
-                    "event_count": parsed.event_count,
-                }
-            raise InterchangeError("ERR_TRANSPORT_OUTBOX", "outbox write failed") from exc
+                # A prior link may have succeeded but its directory sync failed.
+                sync_directory(outbox_dir)
+        except (OSError, InterchangeError) as exc:
+            if isinstance(exc, InterchangeError) and exc.code != "ERR_INTERCHANGE_FILE":
+                raise
+            raise InterchangeError("ERR_TRANSPORT_OUTBOX", "outbox publication failed") from exc
     return {
         "package_sha256": digest,
         "bytes": len(raw),
-        "staged": True,
-        "already_staged": False,
+        "staged": not existing,
+        "already_staged": existing,
         "history_id": parsed.history_id,
         "event_count": parsed.event_count,
     }
@@ -353,8 +415,8 @@ def fetch_file_package(*, source_dir: Path, package_sha256: str, out_path: Path)
     require(not out_path.exists() and not out_path.is_symlink(), "ERR_TRANSPORT_EXISTS", "output path already exists")
     try:
         atomic_write_new(out_path, raw)
-    except InterchangeError as exc:
-        raise InterchangeError("ERR_TRANSPORT_EXISTS", "output write failed") from exc
+    except OutputExistsError as exc:
+        raise InterchangeError("ERR_TRANSPORT_EXISTS", "output path already exists") from exc
     return {
         "transport": "local_file",
         "package_sha256": package_sha256,
@@ -620,7 +682,7 @@ class ExchangeServer:
         self._ssl_ctx = ctx
 
         # Validate existing outbox contents eagerly at startup.
-        _list_outbox_entries(config.outbox_dir)
+        _list_outbox_entries(config.outbox_dir, deadline=time.monotonic() + timeout_s)
 
         try:
             infos = socket.getaddrinfo(config.host, config.port, type=socket.SOCK_STREAM)
@@ -759,7 +821,7 @@ class ExchangeServer:
 
             if path == _INDEX_ROUTE:
                 try:
-                    entries = _list_outbox_entries(self.config.outbox_dir)
+                    entries = _list_outbox_entries(self.config.outbox_dir, deadline=deadline)
                 except InterchangeError as exc:
                     self._send_error(conn, deadline, 503, exc.code, "outbox unavailable")
                     return
@@ -784,7 +846,7 @@ class ExchangeServer:
                 return
             digest = match.group(1)
             try:
-                raw, _ = _read_outbox_package(self.config.outbox_dir, digest)
+                raw, _ = _read_outbox_package(self.config.outbox_dir, digest, deadline=deadline)
             except InterchangeError as exc:
                 status = 404 if exc.code == "ERR_TRANSPORT_NOT_FOUND" else 503
                 msg = "package not found" if status == 404 else "outbox unavailable"
@@ -1100,8 +1162,8 @@ def fetch_https_package(
     parsed = parse_package(body)
     try:
         atomic_write_new(out_path, body)
-    except InterchangeError as exc:
-        raise InterchangeError("ERR_TRANSPORT_EXISTS", "output write failed") from exc
+    except OutputExistsError as exc:
+        raise InterchangeError("ERR_TRANSPORT_EXISTS", "output path already exists") from exc
     return {
         "transport": "https_mtls",
         "package_sha256": package_sha256,

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import signal
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,7 @@ from pilots.execution_history import operator, producer, profile as h, witness a
 from pilots.runtime_execution import catalog_operator, journal, profile as catalog
 
 from .contract import (
+    MAX_WITNESS_BYTES,
     InterchangeError,
     atomic_write_new,
     decode_strict_cbor,
@@ -86,6 +89,29 @@ def _operator_provision(directory: Path, history_id: str, runtime_profile: str) 
     }
 
 
+class _CommittedOutputError(InterchangeError):
+    """Dispatch succeeded, so retries must reuse the original nonce."""
+
+
+def _validate_outputs(bundle: Path | None, witness: Path | None) -> None:
+    require(witness is None or bundle is not None, "ERR_INTERCHANGE_FIELDS",
+            "--witness-out requires --bundle-out")
+    for path in (bundle, witness):
+        if path is None:
+            continue
+        require(not path.exists() and not path.is_symlink(), "ERR_INTERCHANGE_FILE",
+                "output path already exists")
+        require(path.parent.is_dir() and os.access(path.parent, os.W_OK | os.X_OK),
+                "ERR_INTERCHANGE_FILE", "output directory unavailable")
+        # Include the sibling temporary name used by atomic_write_new.
+        limit = os.pathconf(path.parent, "PC_NAME_MAX")
+        require(limit < 0 or len(os.fsencode(path.name)) + len("..tmp-") + 16 <= limit,
+                "ERR_INTERCHANGE_FILE", "output name too long")
+    if bundle is not None and witness is not None:
+        require(not (bundle.parent.samefile(witness.parent) and bundle.name == witness.name),
+                "ERR_INTERCHANGE_FIELDS", "bundle and witness outputs must differ")
+
+
 def _operator_run(
     *,
     directory: Path,
@@ -105,6 +131,15 @@ def _operator_run(
     scope, catalog_mode, history_profile, _, _ = load_v46_trust_bytes(trust_raw, trust_sha256)
     require(catalog_mode or module == "add", "ERR_INTERCHANGE_ARTIFACT_MISMATCH", "single-add profile permits only add")
 
+    _validate_outputs(bundle_out, witness_out)
+    witness_dir = directory / "witness"
+    if witness_out is not None:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        wit_priv = read_regular_file(witness_dir / "witness.key", 32, secret=True)
+        require(len(wit_priv) == 32, "ERR_INTERCHANGE_FILE", "invalid witness key length")
+        wit_hex = Ed25519PrivateKey.from_private_bytes(wit_priv).public_key().public_bytes_raw().hex()
+
     data = bytes.fromhex(input_hex)
     try:
         executor = producer.Executor(scope, operator.load_key(roles / "executor.key", scope.executor))
@@ -118,32 +153,38 @@ def _operator_run(
     except h.PilotError as exc:
         raise InterchangeError(str(exc), "local operator execution failed") from exc
 
-    bundle = decode_strict_cbor(bundle_raw, max_bytes=h.MAX_BYTES, max_array_items=h.MAX_EVENTS, max_map_entries=16)
-    if bundle_out is not None:
-        atomic_write_new(bundle_out, bundle_raw)
+    # A concurrent filesystem change or I/O failure can still occur after
+    # validation. Distinguish publication failure from rejected dispatch.
     witness_digest = None
-    if witness_out is not None:
-        require(bundle_out is not None, "ERR_INTERCHANGE_FIELDS", "--witness-out requires --bundle-out")
-        witness_dir = directory / "witness"
-        wit_priv = read_regular_file(witness_dir / "witness.key", 32, secret=True)
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-        wit_hex = Ed25519PrivateKey.from_private_bytes(wit_priv).public_key().public_bytes_raw().hex()
-        try:
-            wit_res = w_mod.execute(
-                argparse.Namespace(
-                    command="sign",
-                    directory=witness_dir,
-                    trust=trust_path,
-                    trust_sha256=trust_sha256,
-                    witness_key=wit_hex,
-                    bundle=bundle_out,
-                    out=witness_out,
+    try:
+        bundle = decode_strict_cbor(
+            bundle_raw, max_bytes=h.MAX_BYTES, max_array_items=h.MAX_EVENTS, max_map_entries=16
+        )
+        if bundle_out is not None:
+            atomic_write_new(bundle_out, bundle_raw)
+        if witness_out is not None:
+            # Keep the frozen witness implementation intact and publish its
+            # output with the same exclusive, synced writer as the bundle.
+            with tempfile.TemporaryDirectory(prefix="ailee-witness-") as temp:
+                signed = Path(temp) / "witness.sig"
+                wit_res = w_mod.execute(
+                    argparse.Namespace(
+                        command="sign", directory=witness_dir, trust=trust_path,
+                        trust_sha256=trust_sha256, witness_key=wit_hex,
+                        bundle=bundle_out, out=signed,
+                    )
                 )
-            )
-        except h.PilotError as exc:
-            raise InterchangeError(str(exc), "witness signing failed") from exc
-        witness_digest = wit_res["checkpoint_digest"]
+                atomic_write_new(witness_out, read_regular_file(signed, MAX_WITNESS_BYTES))
+                witness_digest = wit_res["checkpoint_digest"]
+    except (InterchangeError, h.PilotError, OSError, sqlite3.Error) as exc:
+        code = "ERR_INTERCHANGE_FILE"
+        if isinstance(exc, InterchangeError):
+            code = exc.code
+        elif isinstance(exc, h.PilotError):
+            code = str(exc)
+        raise _CommittedOutputError(
+            code, "execution committed, check outputs and retry with the same nonce"
+        ) from exc
 
     return {
         "history_id": scope.history_id,
@@ -405,10 +446,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = _dispatch(args)
     except InterchangeError as exc:
-        print(
-            json.dumps({"error": exc.code, "detail": exc.detail, "local_execution_authorized": False}),
-            file=sys.stderr,
-        )
+        error = {"error": exc.code, "detail": exc.detail, "local_execution_authorized": False}
+        if isinstance(exc, _CommittedOutputError):
+            error["execution_committed"] = True
+        print(json.dumps(error), file=sys.stderr)
         return 1
     except FileNotFoundError:
         print(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
 import stat
 import subprocess
 import tempfile
@@ -75,21 +76,27 @@ def _write_temp(directory: Path, name: str, raw: bytes) -> Path:
 
 
 def _read_bounded_pipe(
-    stream: Any, limit: int, out: list[bytes], flags: dict[str, bool], on_overflow: Any
+    stream: Any, limit: int, out: list[bytes], flags: dict[str, bool], abort: Any,
+    stop: threading.Event,
 ) -> None:
     buf = bytearray()
     try:
-        while True:
+        # Popen uses unbuffered pipes. Poll cancellation even if another
+        # process inherited a write end and the verifier has already exited.
+        while not stop.is_set():
+            if not select.select([stream], [], [], 0.05)[0]:
+                continue
             chunk = stream.read(min(8192, limit + 1 - len(buf)))
             if not chunk:
                 break
             buf.extend(chunk)
             if len(buf) > limit:
                 flags["overflow"] = True
-                on_overflow()
+                abort()
                 break
-    except OSError:
+    except (OSError, ValueError):
         flags["io_error"] = True
+        abort()
     finally:
         out.append(bytes(buf))
 
@@ -113,6 +120,12 @@ def _reject_verifier_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _run_verifier_bounded(cmd: list[str], cwd: Path) -> tuple[int, bytes, bytes]:
     deadline = time.monotonic() + VERIFIER_TIMEOUT_S
+    stop = threading.Event()
+    readers: list[threading.Thread] = []
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    out_flags: dict[str, bool] = {}
+    err_flags: dict[str, bool] = {}
     try:
         proc = subprocess.Popen(
             cmd,
@@ -126,61 +139,65 @@ def _run_verifier_bounded(cmd: list[str], cwd: Path) -> tuple[int, bytes, bytes]
     except OSError as exc:
         raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", f"verifier execution failed: {exc}") from exc
 
-    out_chunks: list[bytes] = []
-    err_chunks: list[bytes] = []
-    out_flags: dict[str, bool] = {}
-    err_flags: dict[str, bool] = {}
-    def _kill_on_overflow() -> None:
+    def abort() -> None:
+        stop.set()
         try:
             proc.kill()
-        except OSError:
+        except ProcessLookupError:
             pass
 
-    t_out = threading.Thread(
-        target=_read_bounded_pipe,
-        args=(proc.stdout, MAX_VERIFIER_STDOUT_BYTES, out_chunks, out_flags, _kill_on_overflow),
-        daemon=True,
-    )
-    t_err = threading.Thread(
-        target=_read_bounded_pipe,
-        args=(proc.stderr, MAX_VERIFIER_STDERR_BYTES, err_chunks, err_flags, _kill_on_overflow),
-        daemon=True,
-    )
-    t_out.start()
-    t_err.start()
+    def remaining() -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(cmd, VERIFIER_TIMEOUT_S)
+        return left
+
     try:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(cmd, VERIFIER_TIMEOUT_S)
-        rc = proc.wait(timeout=remaining)
-        t_out.join(timeout=max(0.1, deadline - time.monotonic()))
-        t_err.join(timeout=max(0.1, deadline - time.monotonic()))
-        if t_out.is_alive() or t_err.is_alive():
-            raise subprocess.TimeoutExpired(cmd, VERIFIER_TIMEOUT_S)
+        for stream, limit, chunks, flags in (
+            (proc.stdout, MAX_VERIFIER_STDOUT_BYTES, out_chunks, out_flags),
+            (proc.stderr, MAX_VERIFIER_STDERR_BYTES, err_chunks, err_flags),
+        ):
+            reader = threading.Thread(
+                target=_read_bounded_pipe, args=(stream, limit, chunks, flags, abort, stop), daemon=True
+            )
+            readers.append(reader)
+            reader.start()
+        rc = proc.wait(timeout=remaining())
+        for reader in readers:
+            reader.join(timeout=remaining())
+            if reader.is_alive():
+                raise subprocess.TimeoutExpired(cmd, VERIFIER_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:
-        proc.kill()
-        proc.wait(timeout=5)
-        t_out.join(timeout=1.0)
-        t_err.join(timeout=1.0)
-        if out_flags.get("overflow"):
-            raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stdout too large") from exc
-        if err_flags.get("overflow"):
-            raise InterchangeError("ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stderr too large") from exc
         raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", "verifier subprocess timed out") from exc
-    except BaseException:
-        proc.kill()
-        proc.wait(timeout=5)
-        raise
+    except (RuntimeError, OSError) as exc:
+        raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", "verifier pipe setup failed") from exc
     finally:
-        if proc.stdout is not None:
-            proc.stdout.close()
-        if proc.stderr is not None:
-            proc.stderr.close()
+        # Includes construction/start failures and interrupts. Never join an
+        # unstarted thread or wait for a child blocked on an undrained pipe.
+        stop.set()
+        try:
+            if proc.poll() is None:
+                abort()
+                proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise InterchangeError("ERR_INTERCHANGE_VERIFIER_BIN", "verifier cleanup failed") from exc
+        finally:
+            for reader in readers:
+                if reader.ident is not None:
+                    reader.join(timeout=1)
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
 
     stdout = out_chunks[0] if out_chunks else b""
     stderr = err_chunks[0] if err_chunks else b""
     require(not out_flags.get("overflow") and len(stdout) <= MAX_VERIFIER_STDOUT_BYTES, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stdout too large")
     require(not err_flags.get("overflow") and len(stderr) <= MAX_VERIFIER_STDERR_BYTES, "ERR_INTERCHANGE_VERIFIER_MISMATCH", "verifier stderr too large")
+    require(
+        not out_flags.get("io_error") and not err_flags.get("io_error")
+        and len(out_chunks) == len(err_chunks) == 1,
+        "ERR_INTERCHANGE_VERIFIER_BIN", "verifier pipe read failed",
+    )
     return rc, stdout, stderr
 
 
