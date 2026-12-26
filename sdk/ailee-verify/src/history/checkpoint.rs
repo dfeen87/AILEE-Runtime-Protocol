@@ -86,7 +86,7 @@ fn save(path: &Path, checkpoint: &Cbor) -> Result<()> {
 }
 
 impl VerifiedPrefix {
-    fn current(&self, id: &str) -> Result<Cbor> {
+    pub(super) fn current(&self, id: &str) -> Result<Cbor> {
         let head = self
             .heads
             .last()
@@ -155,10 +155,17 @@ impl VerifiedPrefix {
         pin: &str,
         trust: &super::operator::Trust,
     ) -> Result<()> {
-        let key = trust.witness_key(pin)?;
+        trust.witness_key(pin)?;
         let signed = read_cbor(path, 512)?;
-        fields(&signed, &["checkpoint", "signature"])?;
-        let body = field(&signed, "checkpoint")?;
+        self.check_witness_value(current, &signed, pin, trust)
+    }
+
+    pub(super) fn check_witness_value(
+        &mut self, current: &Cbor, signed: &Cbor, pin: &str, trust: &super::operator::Trust,
+    ) -> Result<()> {
+        let key = trust.witness_key(pin)?;
+        fields(signed, &["checkpoint", "signature"])?;
+        let body = field(signed, "checkpoint")?;
         need(
             encode_cbor(body)? == encode_cbor(current)?,
             "ERR_CHECKPOINT_WITNESS",
@@ -167,7 +174,7 @@ impl VerifiedPrefix {
         crate::crypto::verify_ed25519(
             &key,
             &message("witness", current)?,
-            bytes(&signed, "signature", 64)?,
+            bytes(signed, "signature", 64)?,
         )?;
         self.report["witness_evidence"] = json!("pinned_signature_matched");
         self.report["witness_key"] = json!(pin);

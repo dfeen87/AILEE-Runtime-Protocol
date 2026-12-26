@@ -1,4 +1,4 @@
-# `ailee-verify` (`v1.1.0`)
+# `ailee-verify` (`v1.2.0`)
 
 Standalone independent Rust verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
@@ -63,3 +63,34 @@ convey no operational authority. Neither verdict establishes historical
 execution, exact time, proof or completeness. Both commands run offline
 without Node or Python. See the [pilot guide](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/v46.0.0/pilots/execution_history/README.md)
 for the signed false output and altered module controls.
+
+
+### Native v47 portable history interchange verification (1.2.0)
+
+`verify-history-interchange` verifies the complete bounded
+`ailee-history-interchange/1` envelope directly in Rust, without Python,
+Node.js, network access or temporary extraction. It checks strict canonical
+CBOR, manifest and attachment hashes, profile, epoch, role binding and exact
+checkpoint bytes, then independently authenticates and replays the signed
+history under the caller's separately obtained trust file and SHA-256 pin.
+
+```sh
+ailee-verify verify-history-interchange \
+  --package history.ailee-ih1.cbor \
+  --history-id "$HISTORY_ID" \
+  --trust peer-trust.cbor --trust-sha256 "$TRUST_SHA256"
+```
+
+Supply `--previous` with `--previous-digest` to check retained-prefix
+continuity, `--event-index` with `--event-digest` for independently pinned
+inclusion, `--witness-key` to require and verify the embedded witness, or
+`--trusted-mainnet-tip` to require and conditionally verify embedded Bitcoin
+evidence. An attachment without an independent pin is not trusted. This
+command is read-only: it neither persists checkpoints nor grants local
+execution authority. Its verdict does not establish separately administered
+operators, arbitrary Wasm execution, historical host/time, global
+non-equivocation, completeness or live Bitcoin finality.
+
+The crate carries an exact copy of the 31 deterministic v47 interchange
+fixtures for native structural and CLI regression tests. Existing verifier
+commands and frozen Wire Spec v1 conformance remain unchanged.

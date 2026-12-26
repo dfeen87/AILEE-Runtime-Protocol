@@ -38,12 +38,23 @@ impl VerifiedPrefix {
             "expected independently obtained mainnet tip in lowercase display hex",
         )?;
         let raw = read_evidence(path, 256 * 1024)?;
+        self.check_bitcoin_bytes(digest, &raw, tip, confirmations)
+    }
+
+    pub(super) fn check_bitcoin_bytes(
+        &mut self, digest: &str, raw: &[u8], tip: &str, confirmations: u64,
+    ) -> Result<()> {
+        need(
+            tip.len() == 64 && tip.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "ERR_BTC_TRUST",
+            "expected independently obtained mainnet tip in lowercase display hex",
+        )?;
         need(
             raw.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{'),
             SCHEMA,
             "expected JSON object",
         )?;
-        let anchor: Anchor = serde_json::from_slice(&raw).map_err(|_| {
+        let anchor: Anchor = serde_json::from_slice(raw).map_err(|_| {
             VerifyError::new(SCHEMA, "invalid or incomplete Bitcoin checkpoint object")
         })?;
         need(
@@ -84,4 +95,19 @@ impl VerifiedPrefix {
         // No trusted execution timestamp or wall-clock conversion.
         Ok(())
     }
+}
+
+
+pub(super) fn validate_interchange_anchor(raw: &[u8], digest: &str) -> Result<()> {
+    const C: &str = "ERR_INTERCHANGE_ANCHOR_INVALID";
+    need(raw.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{'), C, "expected JSON object")?;
+    let a: Anchor = serde_json::from_slice(raw).map_err(|_|VerifyError::new(C,"invalid anchor JSON"))?;
+    let hex = |s: &str, n: usize| s.len()==n && s.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'));
+    need(a.commitment_hex==digest && hex(&a.commitment_hex,64)
+        && a.anchor_tx_hex.len()>=2 && a.anchor_tx_hex.len()<=131072
+        && a.anchor_tx_hex.len()%2==0 && hex(&a.anchor_tx_hex,a.anchor_tx_hex.len())
+        && a.merkle_branch_hex.len()<=32 && a.merkle_branch_hex.iter().all(|x|hex(x,64))
+        && (1..=256).contains(&a.headers_hex.len()) && a.headers_hex.iter().all(|x|hex(x,160))
+        && a.anchor_header_index < a.headers_hex.len() as u64 && a.required_confirmations>=1,
+        C,"invalid anchor profile or checkpoint commitment")
 }

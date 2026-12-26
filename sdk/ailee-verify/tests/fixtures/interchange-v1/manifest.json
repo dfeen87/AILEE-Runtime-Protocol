@@ -1,0 +1,239 @@
+{
+  "cases": [
+    {
+      "bytes": 2664,
+      "case": "single-add-one",
+      "import": "ok",
+      "note": "single-add profile, 1 event",
+      "parse": "ok",
+      "sha256": "23bd78ac1306d6d22bf1132667e07cfc5c5d5e14e3a710139e46c57312cb58d1"
+    },
+    {
+      "bytes": 2972,
+      "case": "catalog-one-prefix",
+      "import": "ok",
+      "note": "catalog-v1 prefix, 1 add event",
+      "parse": "ok",
+      "sha256": "e0c620e83c5bde8224357a70f32095515fcb96164ff35299d17b8e0fe8d2d468"
+    },
+    {
+      "bytes": 3802,
+      "case": "catalog-two",
+      "import": "ok",
+      "note": "catalog-v1 full history, add + mul",
+      "parse": "ok",
+      "sha256": "1c9dac74c0430d0aca8533eb5a8ba09ca8967bdd3d1a6d509608ec1c9c340828"
+    },
+    {
+      "bytes": 4103,
+      "case": "catalog-two-witnessed",
+      "import": "ok",
+      "note": "catalog-v1 full history with separate vector witness",
+      "parse": "ok",
+      "sha256": "470aa002c5ef36b01feeabc92a2329121fb0ede39c22fd6b7fe64914087a8970"
+    },
+    {
+      "bytes": 3802,
+      "case": "signed-false-output",
+      "import": "ERR_REPLAY_OUTPUT_MISMATCH",
+      "note": "valid signatures, false mul output",
+      "parse": "ok",
+      "sha256": "3cca03bccafde904176e5628c9b5622b74c0467cc0c06d3bbbb0137f914ce461"
+    },
+    {
+      "bytes": 4103,
+      "case": "signed-false-witnessed",
+      "import": "ERR_REPLAY_OUTPUT_MISMATCH",
+      "note": "witnessed false mul output",
+      "parse": "ok",
+      "sha256": "1bd1c768aa4a3e8edb9fdfc36eb880ba429b6e34042867c61b410531c2ba760c"
+    },
+    {
+      "bytes": 2972,
+      "case": "fork-at-event-1",
+      "import": "ERR_HISTORY_FORK",
+      "note": "valid alternate history against retained prefix",
+      "parse": "ok",
+      "sha256": "89685cbe0143f23bad2de2e2efcc107a665444525e6a351ab2f32b4e3095d2e2"
+    },
+    {
+      "bytes": 2972,
+      "case": "wrong-trust-authority",
+      "import": "ERR_INTERCHANGE_HISTORY_MISMATCH",
+      "note": "different pinned operator and history",
+      "parse": "ok",
+      "sha256": "703ff9e0ab210ab9ece1ac2dc78bc82e761f10de0beba43feafe9be461ba4883"
+    },
+    {
+      "bytes": 2973,
+      "case": "cbor-noncanonical-int",
+      "import": "ERR_INTERCHANGE_CBOR",
+      "parse": "ERR_INTERCHANGE_CBOR",
+      "sha256": "f496ced69bb63f1ba9effd665f5f804cebc47be2e465b80662f16b4ed07cd8a4"
+    },
+    {
+      "bytes": 4696,
+      "case": "cbor-duplicate-key",
+      "import": "ERR_INTERCHANGE_DUPLICATE_KEY",
+      "parse": "ERR_INTERCHANGE_DUPLICATE_KEY",
+      "sha256": "fec6ad90b1be8eaa2cca0476644074fe35e02beec4638a74a3c45252eebcff4e"
+    },
+    {
+      "bytes": 2972,
+      "case": "cbor-unsorted-keys",
+      "import": "ERR_INTERCHANGE_CBOR",
+      "parse": "ERR_INTERCHANGE_CBOR",
+      "sha256": "5f5d348ed06ee91e122c0e4a320f2018ae38b35bf131f0ef292088563f378840"
+    },
+    {
+      "bytes": 2973,
+      "case": "cbor-tagged",
+      "import": "ERR_INTERCHANGE_CBOR",
+      "parse": "ERR_INTERCHANGE_CBOR",
+      "sha256": "39edab7e5815546b0f99ac70801d9bba23a9bd97b18973c681cc41fcc7110713"
+    },
+    {
+      "bytes": 2973,
+      "case": "cbor-trailing-bytes",
+      "import": "ERR_INTERCHANGE_CBOR",
+      "parse": "ERR_INTERCHANGE_CBOR",
+      "sha256": "b86da0386ea43bf5b16aa02d41ec2100ebf80ecc415200370a749888b3039cdd"
+    },
+    {
+      "bytes": 2971,
+      "case": "cbor-truncated",
+      "import": "ERR_INTERCHANGE_CBOR",
+      "parse": "ERR_INTERCHANGE_CBOR",
+      "sha256": "14b238c5516c3557830bb66f1ee36030cbb1086eddec44758365fd7fda3e90f0"
+    },
+    {
+      "bytes": 2972,
+      "case": "unknown-version",
+      "import": "ERR_INTERCHANGE_UNKNOWN_VERSION",
+      "parse": "ERR_INTERCHANGE_UNKNOWN_VERSION",
+      "sha256": "a8d9384ae65766b098544076952581f1c723dc32bae3617d258afbcf03fe8020"
+    },
+    {
+      "bytes": 2959,
+      "case": "unknown-profile",
+      "import": "ERR_INTERCHANGE_UNKNOWN_PROFILE",
+      "parse": "ERR_INTERCHANGE_UNKNOWN_PROFILE",
+      "sha256": "ed18e748e6cd2cb80b0d82eaeb63499ff50bde456bfa599704adeaa61fae5197"
+    },
+    {
+      "bytes": 2963,
+      "case": "profile-trust-mismatch",
+      "import": "ERR_INTERCHANGE_PROFILE_MISMATCH",
+      "parse": "ERR_INTERCHANGE_PROFILE_MISMATCH",
+      "sha256": "cb780b271c9b3fe75223fed31f6a713c5c5062ed3e2d91dc947875541d9fab72"
+    },
+    {
+      "bytes": 2972,
+      "case": "wrong-epoch",
+      "import": "ERR_INTERCHANGE_EPOCH_MISMATCH",
+      "parse": "ERR_INTERCHANGE_EPOCH_MISMATCH",
+      "sha256": "21803d8e680f7f5687f1d34b05953bf4b62f4027ab16f632ccac7702c92c3992"
+    },
+    {
+      "bytes": 2989,
+      "case": "extra-envelope-field",
+      "import": "ERR_INTERCHANGE_FIELDS",
+      "parse": "ERR_INTERCHANGE_FIELDS",
+      "sha256": "93de41b9627b2c5845307b24fdb8fda76e75d57e41703ba7b57c809de2f6a398"
+    },
+    {
+      "bytes": 2996,
+      "case": "extra-manifest-field",
+      "import": "ERR_INTERCHANGE_FIELDS",
+      "parse": "ERR_INTERCHANGE_FIELDS",
+      "sha256": "ed93c9d6f7bc88a02647d01de86c3888267f7901ab5072f275d56b15d1b25d6e"
+    },
+    {
+      "bytes": 2972,
+      "case": "bad-manifest-digest",
+      "import": "ERR_INTERCHANGE_MANIFEST_DIGEST",
+      "parse": "ERR_INTERCHANGE_MANIFEST_DIGEST",
+      "sha256": "3ca8dfaf49ffc3f578f1ae9c1066e18dce2fac96cc8b2a55d8b0362d152d1a95"
+    },
+    {
+      "bytes": 2972,
+      "case": "bundle-sha256-mismatch",
+      "import": "ERR_INTERCHANGE_MANIFEST_MISMATCH",
+      "parse": "ERR_INTERCHANGE_MANIFEST_MISMATCH",
+      "sha256": "7fd3a3a2ec196d8cedfb81ad3d2d9f6cc23a06c8090dd909daf2d32a587ce60c"
+    },
+    {
+      "bytes": 2796,
+      "case": "checkpoint-mismatch",
+      "import": "ERR_INTERCHANGE_CHECKPOINT_MISMATCH",
+      "parse": "ERR_INTERCHANGE_CHECKPOINT_MISMATCH",
+      "sha256": "67a322dc0bb0c2ec645cf133fbbe97b7ce4939d9615e95c956cc161105965799"
+    },
+    {
+      "bytes": 2972,
+      "case": "empty-witness-mismatch",
+      "import": "ERR_INTERCHANGE_WITNESS_INVALID",
+      "parse": "ERR_INTERCHANGE_WITNESS_INVALID",
+      "sha256": "c5597b266173faff4c2d95b581f4e530ef6dfaa1d4083bde3cf35ef39251e64c"
+    },
+    {
+      "bytes": 3006,
+      "case": "witness-malformed",
+      "import": "ERR_INTERCHANGE_WITNESS_INVALID",
+      "parse": "ERR_INTERCHANGE_WITNESS_INVALID",
+      "sha256": "af458bb942cd4e559ebc18250c2183705bf9293a686f16a6a109f267c28c25de"
+    },
+    {
+      "bytes": 3823,
+      "case": "anchor-duplicate-json-key",
+      "import": "ERR_INTERCHANGE_ANCHOR_INVALID",
+      "parse": "ERR_INTERCHANGE_ANCHOR_INVALID",
+      "sha256": "4402b09944de7bc5f8a60dc8402ad9c1b0771b63320447f2279b80b97f842e24"
+    },
+    {
+      "bytes": 3810,
+      "case": "anchor-wrong-commitment",
+      "import": "ERR_INTERCHANGE_ANCHOR_INVALID",
+      "parse": "ERR_INTERCHANGE_ANCHOR_INVALID",
+      "sha256": "653ac48fd44d57b7c84db0f5caa889bf9401d796fd28aa74df4bc49785d7ae8b"
+    },
+    {
+      "bytes": 2911,
+      "case": "artifact-ref-mismatch",
+      "import": "ERR_INTERCHANGE_ARTIFACT_MISMATCH",
+      "parse": "ERR_INTERCHANGE_ARTIFACT_MISMATCH",
+      "sha256": "34cfd8fc9114d9f0803dc32b66a634f327712ace7020089bc0b0dc5cac67a5be"
+    },
+    {
+      "bytes": 2972,
+      "case": "complete-history-false",
+      "import": "ERR_INTERCHANGE_MANIFEST_MISMATCH",
+      "parse": "ERR_INTERCHANGE_MANIFEST_MISMATCH",
+      "sha256": "ff084aa732abca111bf820f2d3c34601b36543f64e5ae270e3b506a4273c8301"
+    },
+    {
+      "bytes": 2142,
+      "case": "empty-bundle",
+      "import": "ERR_INTERCHANGE_EMPTY_HISTORY",
+      "parse": "ERR_INTERCHANGE_EMPTY_HISTORY",
+      "sha256": "9a9f5bc3802d5478b3cd5cf555f35e33eac0e5b4135edcbc4266ebb632973c63"
+    },
+    {
+      "bytes": 307201,
+      "case": "oversized-package",
+      "import": "ERR_INTERCHANGE_SIZE",
+      "parse": "ERR_INTERCHANGE_SIZE",
+      "sha256": "36f092b501c795eecc3bc5a10f4fce1448ae5b600e71e30bea26cd7d39d56fbc"
+    }
+  ],
+  "catalog_profile": "ailee-runtime-execution/operator-v1",
+  "catalog_trust_sha256": "52a5a3744d69f4837263884622e62e52e0400db5fea9ecea7d54d44385909f94",
+  "catalog_witness_key_hex": "64b3007f462bd72363961d75151428ddcab9ad04eced009cebd2396f2d59d198",
+  "history_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "interchange_format": "ailee-history-interchange/1",
+  "operational_authority": false,
+  "single_add_profile": "ailee-execution-history/operator-v1",
+  "single_add_trust_sha256": "5c317db73c2bfb6f47313d1bdb3c27739b2d1802c8693d0251ad65b02d3a4f12",
+  "synthetic_interchange_vector_only": true,
+  "version": "ailee-history-interchange-vectors/1"
+}
