@@ -106,3 +106,22 @@ def test_snapshot_pin_inventory_and_mode_fail_closed(clock,tmp_path):
     # Mutate one component while retaining exact trusted metadata pin.
     cp=state/"checkpoints.json";cp.write_bytes(cp.read_bytes()+b" ")
     run(clock,"--continuity-scope",SCOPE,"--continuity-state-pin",pin,"--state-dir",state,ok=False)
+
+
+def test_locked_and_incomplete_state_never_silently_replaced(clock,tmp_path):
+    import fcntl
+    state=tmp_path/"runtime"
+    doc=run(clock,"--continuity-scope",SCOPE,"--fast-ticks",60,"--select-continuity-tip","--state-dir",state)
+    pin=doc["continuity_snapshot_pin"]
+    assert doc["continuity"]["selection_persisted"] is True
+    with (state/"continuity.lock").open("rb") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        run(clock,"--continuity-scope",SCOPE,"--continuity-state-pin",pin,"--fast-ticks",1,"--state-dir",state,ok=False)
+        assert hashlib.sha256((state/"runtime_meta.json").read_bytes()).hexdigest()==pin
+    rec=run(clock,"--continuity-scope",SCOPE,"--continuity-state-pin",pin,"--fast-ticks",1,"--state-dir",state)
+    assert rec["continuity"]["selected"]==doc["continuity"]["selected"]
+    broken=tmp_path/"partial";broken.mkdir();(broken/"heartbeat.ckpt").write_bytes(b"interrupted")
+    run(clock,"--continuity-scope",SCOPE,"--fast-ticks",50,"--state-dir",broken,ok=False)
+    assert not (broken/"runtime_meta.json").exists()
+    transient=run(clock,"--continuity-scope",SCOPE,"--fast-ticks",60,"--select-continuity-tip")
+    assert transient["continuity"]["selected"] is not None and transient["continuity"]["selection_persisted"] is False

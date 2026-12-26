@@ -22,6 +22,10 @@ struct DualClockConfig {
     double wnn_omega{126000.0};
     uint64_t initial_sync_window{20};
     uint64_t max_reorg_walk{256};
+    // Empty preserves the released per-checkpoint behavior byte-for-byte.
+    // A nonzero, independently selected scope enables the v50 cumulative pilot.
+    std::string continuity_scope;
+    std::string continuity_restore_pin;
 };
 
 struct ReplayObservationEvent {
@@ -105,7 +109,12 @@ public:
     const ObservationJournal& journal() const { return journal_; }
     const CheckpointStateMachine& checkpoints() const { return checkpoints_; }
 
-    bool save_snapshot(const std::string& state_dir, std::string* err = nullptr) const;
+    // Select the latest cumulative root once connected. This is evidence only;
+    // never a transaction or authority to submit/spend. Retry retains selection.
+    void select_continuity_tip();
+    std::string continuity_summary_json() const;
+    bool save_snapshot(const std::string& state_dir, std::string* err = nullptr,
+                       std::string* continuity_snapshot_pin = nullptr) const;
     bool load_snapshot(const std::string& state_dir, std::string* err = nullptr);
 
     static bool export_replay_events_json(
@@ -138,6 +147,24 @@ private:
     std::string active_provisional_checkpoint_id_;
     bool external_connected_{false};
     uint64_t rpc_seq_{0};
+
+    struct ContinuitySelection {
+        uint64_t checkpoint_count{0};
+        std::string root;
+        uint64_t external_tip_height{0};
+        std::string external_tip_hash;
+        std::string selection_id;
+    };
+    std::string continuity_root_;
+    uint64_t continuity_count_{0};
+    uint64_t continuity_last_tick_{0};
+    uint64_t continuity_last_epoch_{0};
+    std::optional<ContinuitySelection> continuity_selected_;
+    std::string continuity_selection_status_{"unselected"};
+    // Local cooperating-writer CAS; not independent anti-rollback storage.
+    mutable std::string continuity_snapshot_directory_;
+    mutable std::string continuity_last_snapshot_pin_;
+    mutable std::string continuity_persisted_selection_id_;
 
     std::string expected_chain_name() const;
     void attach_locally_committed_to_tip(const ExternalBlockObservation& tip);

@@ -4,8 +4,135 @@
 #include <fstream>
 #include <json/json.h>
 #include <stdexcept>
+#include <sstream>
+#include <initializer_list>
+#include <limits>
+#include <array>
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace ailee::dual_clock {
+namespace {
+
+constexpr uint64_t kContinuityFileLimit = 64ULL * 1024 * 1024;
+constexpr const char* kContinuityLock = "continuity.lock";
+
+// Advisory lock serializes cooperating processes during snapshot CAS. A
+// different owner or replaced lock is rejected; malicious OS/storage and
+// physical power loss are deliberately not qualified by this local pilot.
+class SnapshotLease {
+public:
+    SnapshotLease() = default;
+    SnapshotLease(const SnapshotLease&) = delete;
+    SnapshotLease& operator=(const SnapshotLease&) = delete;
+    ~SnapshotLease() {
+#if defined(__unix__) || defined(__APPLE__)
+        if (fd_ >= 0) ::close(fd_);
+#endif
+    }
+    bool acquire(const std::filesystem::path& dir) {
+#if defined(__unix__) || defined(__APPLE__)
+        const auto path = dir / kContinuityLock;
+        fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd_ < 0) return false;
+        struct stat opened{}, retained{};
+        if (::fstat(fd_, &opened) || !S_ISREG(opened.st_mode) || opened.st_nlink != 1 ||
+            opened.st_uid != ::geteuid() || (opened.st_mode & (S_IRWXG | S_IRWXO)) ||
+            ::flock(fd_, LOCK_EX | LOCK_NB) || ::lstat(path.c_str(), &retained) ||
+            retained.st_dev != opened.st_dev || retained.st_ino != opened.st_ino) return false;
+        return true;
+#else
+        (void)dir;
+        return false;
+#endif
+    }
+private:
+    int fd_{-1};
+};
+
+bool snapshot_directory(const std::filesystem::path& path, std::filesystem::path& out) {
+    std::error_code ec;
+    const auto st=std::filesystem::symlink_status(path,ec);
+    if (ec || !std::filesystem::is_directory(st)) return false;
+    out=std::filesystem::canonical(path,ec);
+    return !ec;
+}
+
+bool strict_digest(const std::string& v) {
+    return v.size() == 64 && v != std::string(64, '0') &&
+        std::all_of(v.begin(), v.end(), [](unsigned char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        });
+}
+
+std::string exact_local_digest(const std::string& v) {
+    const std::string h = v.rfind("0x", 0) == 0 ? v.substr(2) : v;
+    return strict_digest(h) ? h : std::string{};
+}
+
+std::string continuity_hash(std::initializer_list<std::string> parts) {
+    std::string data;
+    bool first = true;
+    for (const auto& p : parts) {
+        if (!first) data.push_back('\0');
+        data += p;
+        first = false;
+    }
+    return sha256_hex(data);
+}
+
+std::string continuity_genesis(const std::string& scope, OperatingMode mode) {
+    return continuity_hash({"ailee-runtime-continuity-1/genesis", scope, to_string(mode)});
+}
+
+std::string continuity_next(const std::string& scope, const std::string& previous,
+                            uint64_t count, uint64_t tick, uint64_t epoch,
+                            const std::string& id, const std::string& state, const std::string& anchor) {
+    const auto state_hash = exact_local_digest(state);
+    const auto anchor_hash = exact_local_digest(anchor);
+    if (state_hash.empty() || anchor_hash.empty() || id.empty() || id.find('\0') != std::string::npos) return {};
+    auto leaf = continuity_hash({"ailee-runtime-continuity-1/checkpoint", scope, std::to_string(count),
+                                 std::to_string(tick), std::to_string(epoch), id, state_hash, anchor_hash});
+    return continuity_hash({"ailee-runtime-continuity-1/link", previous, leaf});
+}
+
+std::string continuity_selection_id(const std::string& scope, const std::string& root,
+                                    uint64_t count, uint64_t height, const std::string& tip) {
+    return continuity_hash({"ailee-runtime-continuity-1/selection", scope, root, std::to_string(count),
+                            std::to_string(height), tip});
+}
+
+// Exact bounded component reads. Independent meta pin detects replacement or
+// interrupted multi-file snapshots; this is not a power-loss atomicity claim.
+bool read_exact_file(const std::filesystem::path& path, std::string& data, uint64_t max) {
+    std::error_code ec;
+    const auto status = std::filesystem::symlink_status(path, ec);
+    if (ec || !std::filesystem::is_regular_file(status)) return false;
+    auto size = std::filesystem::file_size(path, ec);
+    if (ec || size == 0 || size > max) return false;
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) return false;
+    data.assign(static_cast<size_t>(size), '\0');
+    if (!in.read(data.data(), static_cast<std::streamsize>(size))) return false;
+    return in.peek() == std::char_traits<char>::eof();
+}
+
+bool snapshot_inventory(const std::filesystem::path& root, Json::Value& inventory) {
+    inventory = Json::Value(Json::objectValue);
+    for (const char* name : {"heartbeat.ckpt", "journal.json", "checkpoints.json"}) {
+        std::string bytes;
+        if (!read_exact_file(root / name, bytes, kContinuityFileLimit)) return false;
+        inventory[name] = sha256_hex(bytes);
+    }
+    return true;
+}
+
+} // namespace
+
 
 std::string DualClockSnapshotSummary::to_json_string() const {
     Json::Value j(Json::objectValue);
@@ -45,6 +172,15 @@ DualClockRuntime::DualClockRuntime(
             "DualClockRuntime mode mismatch: observer mode differs from runtime mode (no automatic fallback allowed)"
         );
     }
+    if (!config_.continuity_scope.empty()) {
+        if (!strict_digest(config_.continuity_scope) || config_.required_confirmations==0 ||
+            (!config_.continuity_restore_pin.empty() && !strict_digest(config_.continuity_restore_pin))) {
+            throw std::invalid_argument("Invalid cumulative continuity scope or restore pin");
+        }
+        continuity_root_ = continuity_genesis(config_.continuity_scope, config_.mode);
+    } else if (!config_.continuity_restore_pin.empty()) {
+        throw std::invalid_argument("Continuity restore pin requires opt-in scope");
+    }
     runtime_.initialize();
     active_provisional_checkpoint_id_ = checkpoints_.begin_provisional(0, 0);
 }
@@ -72,6 +208,21 @@ bool DualClockRuntime::step_fast_clock(uint64_t ticks, std::string* err) {
         }
 
         if (rec.transition_outcome == "EPOCH_ROLLOVER") {
+            std::string next_continuity;
+            if (!config_.continuity_scope.empty()) {
+                if (continuity_count_ == std::numeric_limits<uint64_t>::max() ||
+                    rec.tick_index <= continuity_last_tick_ || rec.epoch_id <= continuity_last_epoch_) {
+                    if (err) *err = "Invalid cumulative checkpoint sequence";
+                    return false;
+                }
+                next_continuity = continuity_next(config_.continuity_scope, continuity_root_,
+                    continuity_count_+1, rec.tick_index, rec.epoch_id, active_provisional_checkpoint_id_,
+                    rec.state_root, rec.local_anchor_commitment);
+                if (next_continuity.empty()) {
+                    if (err) *err = "Invalid cumulative checkpoint local digest";
+                    return false;
+                }
+            }
             if (!checkpoints_.commit_locally(
                     active_provisional_checkpoint_id_,
                     rec.tick_index,
@@ -80,6 +231,12 @@ bool DualClockRuntime::step_fast_clock(uint64_t ticks, std::string* err) {
                     rec.local_anchor_commitment)) {
                 if (err) *err = "Failed to transition provisional checkpoint to LOCALLY_COMMITTED";
                 return false;
+            }
+            if (!config_.continuity_scope.empty()) {
+                continuity_root_ = std::move(next_continuity);
+                ++continuity_count_;
+                continuity_last_tick_ = rec.tick_index;
+                continuity_last_epoch_ = rec.epoch_id;
             }
             active_provisional_checkpoint_id_ = checkpoints_.begin_provisional(
                 rec.tick_index, rec.epoch_id
@@ -99,7 +256,7 @@ ZmqIngestResult DualClockRuntime::ingest_zmq_hint(const ZmqBlockHint& hint, bool
         external_connected_ = false;
         return res;
     }
-    if (auto_reconcile && res.needs_rpc_reconciliation && observer_) {
+    if (config_.continuity_scope.empty() && auto_reconcile && res.needs_rpc_reconciliation && observer_) {
         (void)reconcile_with_external_clock(nullptr);
     }
     return res;
@@ -131,7 +288,8 @@ ValidationStatus DualClockRuntime::ingest_direct_observation(
     if (status == ValidationStatus::VALIDATED && journal_.best_tip().has_value()) {
         external_connected_ = true;
         const auto tip = journal_.best_tip().value();
-        checkpoints_.reconcile_against_active_chain(tip.height, journal_.active_chain(), fast_tick);
+        if (config_.continuity_scope.empty())
+            checkpoints_.reconcile_against_active_chain(tip.height, journal_.active_chain(), fast_tick);
         if (!journal_.is_quarantined()) {
             attach_locally_committed_to_tip(tip);
         }
@@ -140,7 +298,9 @@ ValidationStatus DualClockRuntime::ingest_direct_observation(
 }
 
 void DualClockRuntime::attach_locally_committed_to_tip(const ExternalBlockObservation& tip) {
-    if (!tip.connected || journal_.is_quarantined()) {
+    // Coalesced mode never makes per-checkpoint external checks or legacy
+    // settlement transitions. It selects exactly one cumulative draft.
+    if (!config_.continuity_scope.empty() || !tip.connected || journal_.is_quarantined()) {
         return;
     }
     for (const auto& cp : checkpoints_.checkpoints()) {
@@ -180,6 +340,10 @@ bool DualClockRuntime::confirm_anchor_settlement(
     const AnchorSettlementEvidence& evidence,
     std::string* err
 ) {
+    if (!config_.continuity_scope.empty()) {
+        if (err) *err = "Legacy individual settlement disabled in cumulative continuity mode";
+        return false;
+    }
     if (journal_.is_quarantined()) {
         if (err) *err = "Journal is quarantined";
         return false;
@@ -271,7 +435,8 @@ bool DualClockRuntime::reconcile_with_external_clock(std::string* err) {
         existing_tip->block_hash == normalize_hex_64(best_hash)) {
         external_connected_ = true;
         journal_.mark_reconciled();
-        checkpoints_.reconcile_against_active_chain(tip_height, journal_.active_chain(), fast_tick);
+        if (config_.continuity_scope.empty())
+            checkpoints_.reconcile_against_active_chain(tip_height, journal_.active_chain(), fast_tick);
         if (!journal_.is_quarantined()) {
             attach_locally_committed_to_tip(*existing_tip);
         }
@@ -349,7 +514,8 @@ bool DualClockRuntime::reconcile_with_external_clock(std::string* err) {
     }
 
     external_connected_ = true;
-    checkpoints_.reconcile_against_active_chain(tip_height, journal_.active_chain(), fast_tick);
+    if (config_.continuity_scope.empty())
+        checkpoints_.reconcile_against_active_chain(tip_height, journal_.active_chain(), fast_tick);
     if (!journal_.is_quarantined() && journal_.best_tip().has_value()) {
         attach_locally_committed_to_tip(journal_.best_tip().value());
     }
@@ -357,6 +523,7 @@ bool DualClockRuntime::reconcile_with_external_clock(std::string* err) {
 }
 
 size_t DualClockRuntime::reconcile_orphaned_checkpoints(const std::string& reason) {
+    if (!config_.continuity_scope.empty()) return 0;
     size_t count = 0;
     const uint64_t fast_tick = orchestrator_.get_tick_index();
     for (const auto& cp : checkpoints_.checkpoints()) {
@@ -425,10 +592,117 @@ DualClockSnapshotSummary DualClockRuntime::summary() const {
     return s;
 }
 
-bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* err) const {
+void DualClockRuntime::select_continuity_tip() {
+    if (config_.continuity_scope.empty()) return;
+    if (continuity_selected_) {
+        continuity_selection_status_ = "retained_selection";
+        return;
+    }
+    const auto tip = journal_.best_tip();
+    if (!external_connected_ || journal_.is_quarantined() || !tip || !tip->connected ||
+        !strict_digest(tip->block_hash)) {
+        continuity_selection_status_ = "hold_unavailable";
+        return;
+    }
+    if (!continuity_count_) {
+        continuity_selection_status_ = "hold_no_checkpoint";
+        return;
+    }
+    ContinuitySelection selected;
+    selected.checkpoint_count = continuity_count_;
+    selected.root = continuity_root_;
+    selected.external_tip_height = tip->height;
+    selected.external_tip_hash = tip->block_hash;
+    selected.selection_id = continuity_selection_id(config_.continuity_scope, selected.root,
+                             selected.checkpoint_count, selected.external_tip_height, selected.external_tip_hash);
+    continuity_selected_ = selected;
+    continuity_selection_status_ = "selected";
+}
+
+std::string DualClockRuntime::continuity_summary_json() const {
+    if (config_.continuity_scope.empty()) return "null";
+    Json::Value j(Json::objectValue);
+    j["version"] = "AILEE_RUNTIME_CONTINUITY_V1";
+    j["scope"] = config_.continuity_scope;
+    j["root"] = continuity_root_;
+    j["checkpoint_count"] = static_cast<Json::UInt64>(continuity_count_);
+    j["last_tick"] = static_cast<Json::UInt64>(continuity_last_tick_);
+    j["last_epoch"] = static_cast<Json::UInt64>(continuity_last_epoch_);
+    j["selection_status"] = continuity_selection_status_;
+    j["selected"] = Json::Value(Json::nullValue);
+    if (continuity_selected_) {
+        const auto& s = *continuity_selected_;
+        auto& o = j["selected"];
+        o["root"] = s.root; o["checkpoint_count"] = static_cast<Json::UInt64>(s.checkpoint_count);
+        o["external_tip_height"] = static_cast<Json::UInt64>(s.external_tip_height);
+        o["external_tip_hash"] = s.external_tip_hash; o["selection_id"] = s.selection_id;
+    }
+    j["pending_after_selection"] = static_cast<Json::UInt64>(
+        continuity_count_ - (continuity_selected_ ? continuity_selected_->checkpoint_count : 0));
+    j["selection_persisted"] = continuity_selected_ &&
+        continuity_selected_->selection_id == continuity_persisted_selection_id_;
+    j["per_checkpoint_anchor_scan_enabled"] = false;
+    j["settlement_verified"] = false; j["transaction_created"] = false;
+    j["broadcast_authorized"] = false; j["execution_authorized"] = false;
+    j["independent_administration_proven"] = false;
+    Json::StreamWriterBuilder writer;
+    return Json::writeString(writer, j);
+}
+
+bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* err,
+                                    std::string* continuity_snapshot_pin) const {
     std::error_code ec;
     std::filesystem::create_directories(state_dir, ec);
+    const bool cumulative = !config_.continuity_scope.empty();
+    SnapshotLease lease;
+    std::filesystem::path canonical_dir;
+    if (cumulative) {
+        if (ec || !snapshot_directory(state_dir,canonical_dir) ||
+            (!continuity_snapshot_directory_.empty() && continuity_snapshot_directory_!=canonical_dir.string()) ||
+            !lease.acquire(canonical_dir)) {
+            if (err) *err = "Cumulative snapshot directory unavailable or busy";
+            return false;
+        }
+        const auto meta_path=canonical_dir/"runtime_meta.json";
+        std::string current_meta;
+        const bool has_meta=std::filesystem::exists(meta_path,ec);
+        if (ec) { if(err) *err="Cannot inspect cumulative metadata"; return false; }
+        if (has_meta) {
+            if (continuity_last_snapshot_pin_.empty() || !read_exact_file(meta_path,current_meta,65536) ||
+                sha256_hex(current_meta)!=continuity_last_snapshot_pin_) {
+                if (err) *err="Cumulative snapshot CAS refused stale or unretained owner";
+                return false;
+            }
+            // Refuse a changed component before overwriting any file, even
+            // when the metadata itself is unchanged.
+            Json::Value retained, current_inventory;
+            Json::CharReaderBuilder br;
+            br["rejectDupKeys"]=true; br["failIfExtra"]=true;
+            std::istringstream retained_stream(current_meta);
+            std::string parse_error;
+            if (!Json::parseFromStream(br,retained_stream,&retained,&parse_error) ||
+                !snapshot_inventory(canonical_dir,current_inventory) ||
+                retained["continuity_inventory"]!=current_inventory) {
+                if (err) *err="Cumulative snapshot CAS refused changed component inventory";
+                return false;
+            }
+        } else {
+            if (!continuity_last_snapshot_pin_.empty() || !continuity_snapshot_directory_.empty() ||
+                !config_.continuity_restore_pin.empty()) {
+                if (err) *err="Previously retained cumulative snapshot missing";
+                return false;
+            }
+            for (std::filesystem::directory_iterator it(canonical_dir,ec),end; !ec && it!=end; it.increment(ec)) {
+                if (it->path().filename()!=kContinuityLock) {
+                    if (err) *err="Incomplete cumulative snapshot cannot be reset";
+                    return false;
+                }
+            }
+            if (ec) { if(err) *err="Cannot inspect cumulative directory"; return false; }
+        }
+    }
 
+    const auto target_dir=cumulative ? canonical_dir : std::filesystem::path(state_dir);
     ailee::heartbeat::HeartbeatCheckpoint hb;
     hb.tick_index = orchestrator_.get_tick_index();
     hb.epoch_id = epoch_scheduler_.get_current_epoch();
@@ -439,13 +713,13 @@ bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* 
     hb.compensators = oscillator_.get_compensators();
     hb.controller_snapshot = phase_controller_.snapshot();
 
-    if (!hb.save_to_file((std::filesystem::path(state_dir) / "heartbeat.ckpt").string(), err)) {
+    if (!hb.save_to_file((target_dir / "heartbeat.ckpt").string(), err)) {
         return false;
     }
-    if (!journal_.save_to_file((std::filesystem::path(state_dir) / "journal.json").string(), err)) {
+    if (!journal_.save_to_file((target_dir / "journal.json").string(), err)) {
         return false;
     }
-    if (!checkpoints_.save_to_file((std::filesystem::path(state_dir) / "checkpoints.json").string(), err)) {
+    if (!checkpoints_.save_to_file((target_dir / "checkpoints.json").string(), err)) {
         return false;
     }
 
@@ -457,17 +731,33 @@ bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* 
     meta["active_provisional_checkpoint_id"] = active_provisional_checkpoint_id_;
     meta["external_connected"] = external_connected_;
     meta["rpc_seq"] = static_cast<Json::UInt64>(rpc_seq_);
+    if (!config_.continuity_scope.empty()) {
+        Json::Value persisted;
+        Json::CharReaderBuilder reader;
+        std::istringstream summary(continuity_summary_json());
+        std::string parse_err;
+        if (!Json::parseFromStream(reader, summary, &persisted, &parse_err) ||
+            !snapshot_inventory(target_dir, meta["continuity_inventory"])) {
+            if (err) *err = "Failed to bind cumulative snapshot components";
+            return false;
+        }
+        Json::Value c(Json::objectValue);
+        for (const char* name : {"scope","root","checkpoint_count","last_tick","last_epoch","selected"})
+            c[name] = persisted[name];
+        meta["continuity"] = c;
+    }
 
-    const std::string meta_path = (std::filesystem::path(state_dir) / "runtime_meta.json").string();
+    const std::string meta_path = (target_dir / "runtime_meta.json").string();
     const std::string tmp = meta_path + ".tmp";
+    Json::StreamWriterBuilder writer;
+    const std::string meta_bytes = Json::writeString(writer, meta) + "\n";
     {
         std::ofstream out(tmp, std::ios::trunc);
         if (!out.is_open()) {
             if (err) *err = "Failed to write runtime_meta.json.tmp";
             return false;
         }
-        Json::StreamWriterBuilder writer;
-        out << Json::writeString(writer, meta) << "\n";
+        out << meta_bytes;
         out.flush();
         if (!out.good()) {
             if (err) *err = "Failed flushing runtime_meta.json.tmp";
@@ -479,11 +769,28 @@ bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* 
         if (err) *err = "Atomic rename failed for runtime_meta.json";
         return false;
     }
+    if (cumulative) {
+        continuity_snapshot_directory_=canonical_dir.string();
+        continuity_last_snapshot_pin_=sha256_hex(meta_bytes);
+        continuity_persisted_selection_id_=continuity_selected_ ? continuity_selected_->selection_id : "";
+        if (continuity_snapshot_pin) *continuity_snapshot_pin=continuity_last_snapshot_pin_;
+    }
     return true;
 }
 
 bool DualClockRuntime::load_snapshot(const std::string& state_dir, std::string* err) {
-    const std::string meta_path = (std::filesystem::path(state_dir) / "runtime_meta.json").string();
+    const bool cumulative = !config_.continuity_scope.empty();
+    SnapshotLease lease;
+    std::filesystem::path canonical_dir;
+    if (cumulative &&
+        (orchestrator_.get_tick_index()!=0 || continuity_count_ || continuity_selected_ ||
+         !continuity_snapshot_directory_.empty() || !snapshot_directory(state_dir,canonical_dir) ||
+         !lease.acquire(canonical_dir))) {
+        if (err) *err="Cumulative restore requires a fresh owner and exclusive snapshot access";
+        return false;
+    }
+    const auto target_dir=cumulative ? canonical_dir : std::filesystem::path(state_dir);
+    const std::string meta_path = (target_dir / "runtime_meta.json").string();
     std::ifstream in(meta_path);
     if (!in.is_open()) {
         if (err) *err = "Failed to open runtime_meta.json";
@@ -493,7 +800,22 @@ bool DualClockRuntime::load_snapshot(const std::string& state_dir, std::string* 
     Json::Value meta;
     Json::CharReaderBuilder builder;
     std::string errs;
-    if (!Json::parseFromStream(builder, in, &meta, &errs)) {
+    if (!config_.continuity_scope.empty()) {
+        std::string bytes;
+        if (config_.continuity_restore_pin.empty() ||
+            !read_exact_file(meta_path, bytes, 65536) ||
+            sha256_hex(bytes) != config_.continuity_restore_pin) {
+            if (err) *err = "Independently retained cumulative snapshot pin required";
+            return false;
+        }
+        builder["rejectDupKeys"] = true;
+        builder["failIfExtra"] = true;
+        std::istringstream pinned(bytes);
+        if (!Json::parseFromStream(builder, pinned, &meta, &errs)) {
+            if (err) *err = "Invalid pinned cumulative metadata";
+            return false;
+        }
+    } else if (!Json::parseFromStream(builder, in, &meta, &errs)) {
         if (err) *err = "Failed parsing runtime_meta.json: " + errs;
         return false;
     }
@@ -508,22 +830,99 @@ bool DualClockRuntime::load_snapshot(const std::string& state_dir, std::string* 
         return false;
     }
 
+    Json::Value inventory;
+    if (cumulative != meta.isMember("continuity") || cumulative != meta.isMember("continuity_inventory")) {
+        if (err) *err = "Cannot upgrade/downgrade a retained continuity snapshot implicitly";
+        return false;
+    }
+    if (cumulative && (!snapshot_inventory(target_dir, inventory) || inventory != meta["continuity_inventory"])) {
+        if (err) *err = "Cumulative snapshot inventory mismatch";
+        return false;
+    }
+
     ailee::heartbeat::HeartbeatCheckpoint hb;
     if (!ailee::heartbeat::HeartbeatCheckpoint::load_from_file(
-            (std::filesystem::path(state_dir) / "heartbeat.ckpt").string(), hb, err)) {
+            (target_dir / "heartbeat.ckpt").string(), hb, err)) {
         return false;
     }
 
     ObservationJournal loaded_journal;
     if (!ObservationJournal::load_from_file(
-            (std::filesystem::path(state_dir) / "journal.json").string(), loaded_journal, err)) {
+            (target_dir / "journal.json").string(), loaded_journal, err)) {
         return false;
     }
 
     CheckpointStateMachine loaded_cp;
     if (!CheckpointStateMachine::load_from_file(
-            (std::filesystem::path(state_dir) / "checkpoints.json").string(), loaded_cp, err)) {
+            (target_dir / "checkpoints.json").string(), loaded_cp, err)) {
         return false;
+    }
+
+    std::string loaded_root;
+    uint64_t loaded_count=0, loaded_tick=0, loaded_epoch=0;
+    std::optional<ContinuitySelection> loaded_selection;
+    if (cumulative) {
+        auto refuse = [&]() {
+            if (err) *err = "Cumulative snapshot history, scope or selection mismatch";
+            return false;
+        };
+        const auto& c = meta["continuity"];
+        if (!c.isObject() || c.size()!=6 || c["scope"]!=config_.continuity_scope ||
+            !c["root"].isString() || !strict_digest(c["root"].asString()) ||
+            !c["checkpoint_count"].isUInt64() || !c["last_tick"].isUInt64() ||
+            !c["last_epoch"].isUInt64() || !c.isMember("selected") ||
+            !meta["required_confirmations"].isUInt64() ||
+            meta["required_confirmations"].asUInt64()!=config_.required_confirmations ||
+            loaded_cp.required_confirmations()!=config_.required_confirmations) return refuse();
+        loaded_root=continuity_genesis(config_.continuity_scope,config_.mode);
+        const auto& cps=loaded_cp.checkpoints();
+        if (cps.empty() || c["checkpoint_count"].asUInt64()!=cps.size()-1 ||
+            hb.completed_epochs!=cps.size()-1 || !loaded_cp.rollbacks().empty()) return refuse();
+        const auto& sel=c["selected"];
+        uint64_t selected_count=0;
+        if (!sel.isNull()) {
+            if (!sel.isObject() || sel.size()!=5 || !sel["root"].isString() ||
+                !strict_digest(sel["root"].asString()) || !sel["checkpoint_count"].isUInt64() ||
+                !sel["external_tip_height"].isUInt64() || !sel["external_tip_hash"].isString() ||
+                !strict_digest(sel["external_tip_hash"].asString()) || !sel["selection_id"].isString()) return refuse();
+            selected_count=sel["checkpoint_count"].asUInt64();
+            if (!selected_count || selected_count>=cps.size()) return refuse();
+        }
+        for (size_t i=0;i+1<cps.size();++i) {
+            const auto& cp=cps[i];
+            if (cp.state!=CheckpointState::LOCALLY_COMMITTED || cp.on_chain_settled || cp.anchor_inclusion_verified ||
+                cp.required_confirmations!=config_.required_confirmations || cp.fast_tick_index<=loaded_tick ||
+                cp.local_epoch_id<=loaded_epoch || !cp.observed_block_hash.empty() || !cp.settlement_txid.empty()) return refuse();
+            ++loaded_count; loaded_tick=cp.fast_tick_index; loaded_epoch=cp.local_epoch_id;
+            loaded_root=continuity_next(config_.continuity_scope,loaded_root,loaded_count,loaded_tick,loaded_epoch,
+                                        cp.checkpoint_id,cp.local_state_root,cp.local_anchor_commitment);
+            if (loaded_root.empty()) return refuse();
+            if (loaded_count==selected_count) {
+                ContinuitySelection saved{selected_count,sel["root"].asString(),sel["external_tip_height"].asUInt64(),
+                                          sel["external_tip_hash"].asString(),sel["selection_id"].asString()};
+                bool witnessed=false;
+                for (const auto& entry:loaded_journal.entries()) {
+                    if (entry.block.height==saved.external_tip_height && entry.block.block_hash==saved.external_tip_hash &&
+                        entry.block.connected) { witnessed=true; break; }
+                }
+                if (saved.root!=loaded_root || !witnessed || saved.selection_id!=continuity_selection_id(
+                     config_.continuity_scope,saved.root,saved.checkpoint_count,saved.external_tip_height,saved.external_tip_hash))
+                    return refuse();
+                loaded_selection=saved;
+            }
+        }
+        const auto& active=cps.back();
+        if (active.state!=CheckpointState::PROVISIONAL || active.on_chain_settled || active.anchor_inclusion_verified ||
+            active.required_confirmations!=config_.required_confirmations ||
+            active.checkpoint_id!=meta["active_provisional_checkpoint_id"].asString() ||
+            active.fast_tick_index!=loaded_tick || active.local_epoch_id!=loaded_epoch ||
+            hb.tick_index<loaded_tick || loaded_count!=c["checkpoint_count"].asUInt64() ||
+            loaded_root!=c["root"].asString() || loaded_tick!=c["last_tick"].asUInt64() || loaded_epoch!=c["last_epoch"].asUInt64() ||
+            (selected_count>0 && !loaded_selection) ||
+            (loaded_count>0 && hb.last_local_anchor_commitment!=cps[cps.size()-2].local_anchor_commitment))
+            return refuse();
+        Json::Value after;
+        if (!snapshot_inventory(target_dir,after) || after!=inventory) return refuse();
     }
 
     wave_state_ = hb.wave_state;
@@ -538,8 +937,17 @@ bool DualClockRuntime::load_snapshot(const std::string& state_dir, std::string* 
     journal_ = std::move(loaded_journal);
     checkpoints_ = std::move(loaded_cp);
     active_provisional_checkpoint_id_ = meta["active_provisional_checkpoint_id"].asString();
-    external_connected_ = meta["external_connected"].asBool();
+    external_connected_ = cumulative ? false : meta["external_connected"].asBool();
     rpc_seq_ = meta["rpc_seq"].asUInt64();
+    if (cumulative) {
+        continuity_root_=std::move(loaded_root);continuity_count_=loaded_count;
+        continuity_last_tick_=loaded_tick;continuity_last_epoch_=loaded_epoch;
+        continuity_selected_=std::move(loaded_selection);
+        continuity_selection_status_=continuity_selected_ ? "retained_selection" : "unselected";
+        continuity_snapshot_directory_=canonical_dir.string();
+        continuity_last_snapshot_pin_=config_.continuity_restore_pin;
+        continuity_persisted_selection_id_=continuity_selected_ ? continuity_selected_->selection_id : "";
+    }
     return true;
 }
 

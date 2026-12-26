@@ -1,6 +1,7 @@
 #include "ailee/dual_clock/DualClockRuntime.hpp"
 #include "ailee/dual_clock/BitcoinRpcObserver.hpp"
 #include <filesystem>
+#include <algorithm>
 #include <iomanip>
 #include <iostream>
 #include <json/json.h>
@@ -90,6 +91,10 @@ int main(int argc, char* argv[]) {
     std::string zmq_endpoint;
     std::string state_dir;
     std::string replay_file;
+    std::string continuity_scope;
+    std::string continuity_pin;
+    bool select_continuity = false;
+    bool simulate_external_outage = false;
     uint64_t fast_ticks = 60;
     uint64_t required_confs = 2;
     bool opt_in_mainnet = false;
@@ -111,6 +116,10 @@ int main(int argc, char* argv[]) {
         else if (arg == "--zmq-endpoint") zmq_endpoint = next("--zmq-endpoint");
         else if (arg == "--state-dir") state_dir = next("--state-dir");
         else if (arg == "--replay") replay_file = next("--replay");
+        else if (arg == "--continuity-scope") continuity_scope = next("--continuity-scope");
+        else if (arg == "--continuity-state-pin") continuity_pin = next("--continuity-state-pin");
+        else if (arg == "--select-continuity-tip") select_continuity = true;
+        else if (arg == "--simulate-external-outage") simulate_external_outage = true;
         else if (arg == "--fast-ticks") fast_ticks = std::stoull(next("--fast-ticks"));
         else if (arg == "--required-confs") required_confs = std::stoull(next("--required-confs"));
         else if (arg == "--zmq-wait-ms") zmq_wait_ms = std::stoi(next("--zmq-wait-ms"));
@@ -128,14 +137,38 @@ int main(int argc, char* argv[]) {
         return 2;
     }
 
+    auto strict_pin = [](const std::string& s) {
+        return s.size()==64 && s!=std::string(64,'0') && std::all_of(s.begin(),s.end(),[](unsigned char c) {
+            return (c>='0' && c<='9') || (c>='a' && c<='f');
+        });
+    };
+    if ((!continuity_scope.empty() && (!strict_pin(continuity_scope) || required_confs==0)) ||
+        (!continuity_pin.empty() && !strict_pin(continuity_pin)) ||
+        (continuity_scope.empty() && (!continuity_pin.empty() || select_continuity || simulate_external_outage)) ||
+        (simulate_external_outage && mode!=OperatingMode::SIMULATED) ||
+        (!continuity_pin.empty() && (state_dir.empty() ||
+            !std::filesystem::exists(state_dir + "/runtime_meta.json")))) {
+        std::cerr << "Invalid cumulative continuity options or restore pin\n";
+        return 2;
+    }
+    if (!continuity_scope.empty() && !state_dir.empty() && std::filesystem::exists(state_dir)) {
+        if (!std::filesystem::is_directory(state_dir) || std::filesystem::is_symlink(state_dir) ||
+            (!std::filesystem::exists(state_dir + "/runtime_meta.json") && !std::filesystem::is_empty(state_dir))) {
+            std::cerr << "Unsafe or incomplete cumulative state directory\n";
+            return 2;
+        }
+    }
     DualClockConfig cfg;
     cfg.mode = mode;
     cfg.required_confirmations = required_confs;
+    cfg.continuity_scope = continuity_scope;
+    cfg.continuity_restore_pin = continuity_pin;
 
     std::shared_ptr<IExternalChainObserver> observer;
     if (mode == OperatingMode::SIMULATED) {
         auto sim = std::make_shared<SimulatedChainObserver>();
         sim->mine_next_block();
+        if (simulate_external_outage) sim->set_available(false);
         observer = sim;
     } else {
         BitcoinRpcEndpointConfig rpc_cfg;
@@ -187,8 +220,10 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (select_continuity) runtime.select_continuity_tip();
+    std::string saved_continuity_pin;
     if (!state_dir.empty()) {
-        if (!runtime.save_snapshot(state_dir, &err)) {
+        if (!runtime.save_snapshot(state_dir, &err, &saved_continuity_pin)) {
             std::cerr << "Failed saving snapshot: " << err << "\n";
             return 2;
         }
@@ -196,6 +231,10 @@ int main(int argc, char* argv[]) {
 
     Json::Value out = parse_json_or_null(runtime.summary().to_json_string());
     out["rpc_reconcile_error"] = err;
+    if (!continuity_scope.empty()) {
+        out["continuity"] = parse_json_or_null(runtime.continuity_summary_json());
+        if (!saved_continuity_pin.empty()) out["continuity_snapshot_pin"] = saved_continuity_pin;
+    }
 
     Json::Value cps(Json::arrayValue);
     for (const auto& cp : runtime.checkpoints().checkpoints()) {

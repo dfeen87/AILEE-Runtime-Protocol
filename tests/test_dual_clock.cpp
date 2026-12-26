@@ -415,3 +415,95 @@ TEST(DualClockTest, IndependentReplayAndRestartRecoveryProduceIdenticalState) {
     (void)b2;
     std::filesystem::remove_all(dir);
 }
+
+// V50G red-to-green: an old independently pinned owner must not overwrite
+// another owner's newer cumulative selection, even when both loaded a
+// previously valid snapshot.
+TEST(DualClockTest, CumulativeSnapshotCompareAndSwapRejectsStaleOwner) {
+    DualClockConfig cfg;
+    cfg.continuity_scope = std::string(64,'a');
+    auto sim = std::make_shared<SimulatedChainObserver>();
+    DualClockRuntime base(cfg, sim);
+    auto dir=temp_dc_dir("v50_cumulative_cas");
+    std::string err, pin, newer;
+    ASSERT_TRUE(base.step_fast_clock(60,&err));
+    ASSERT_TRUE(base.save_snapshot(dir.string(),&err,&pin));
+    ASSERT_TRUE(is_hex_64(pin));
+    auto restored=cfg;
+    restored.continuity_restore_pin=pin;
+    DualClockRuntime first(restored,std::make_shared<SimulatedChainObserver>());
+    DualClockRuntime stale(restored,std::make_shared<SimulatedChainObserver>());
+    ASSERT_TRUE(first.load_snapshot(dir.string(),&err));
+    ASSERT_TRUE(stale.load_snapshot(dir.string(),&err));
+    ASSERT_TRUE(first.step_fast_clock(50,&err));
+    ASSERT_TRUE(first.reconcile_with_external_clock(&err));
+    first.select_continuity_tip();
+    ASSERT_TRUE(first.save_snapshot(dir.string(),&err,&newer));
+    EXPECT_NE(pin,newer);
+    ASSERT_TRUE(stale.step_fast_clock(100,&err));
+    EXPECT_FALSE(stale.save_snapshot(dir.string(),&err,nullptr));
+    std::ifstream meta(dir/"runtime_meta.json",std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(meta)),{});
+    EXPECT_EQ(sha256_hex(bytes),newer);
+    // Even a fresh object with the scope cannot reset an existing selection.
+    DualClockRuntime unretained(cfg,std::make_shared<SimulatedChainObserver>());
+    EXPECT_FALSE(unretained.save_snapshot(dir.string(),&err,nullptr));
+    // Reloading an older snapshot into an already-advanced owner is not recovery.
+    EXPECT_FALSE(first.load_snapshot(dir.string(),&err));
+    std::filesystem::remove_all(dir);
+}
+
+TEST(DualClockTest, CumulativeFastPathNeverScansOrQueriesPerCheckpoint) {
+    class CountingObserver final : public SimulatedChainObserver {
+    public:
+        unsigned polls=0, checks=0;
+        bool get_chain_info(std::string& c,uint64_t& h,std::string& b,std::string* e=nullptr) override {
+            ++polls;return SimulatedChainObserver::get_chain_info(c,h,b,e);
+        }
+        bool verify_commitment_in_block(const std::string& h,const std::string& c,std::string& tx,std::string* e=nullptr) override {
+            ++checks;return SimulatedChainObserver::verify_commitment_in_block(h,c,tx,e);
+        }
+    };
+    auto obs=std::make_shared<CountingObserver>();
+    DualClockConfig cfg;cfg.continuity_scope=std::string(64,'b');
+    DualClockRuntime runtime(cfg,obs);
+    obs->set_available(false);
+    std::string err;
+    EXPECT_FALSE(runtime.reconcile_with_external_clock(&err));
+    ASSERT_TRUE(runtime.step_fast_clock(6000,&err));
+    EXPECT_EQ(obs->polls,1u);EXPECT_EQ(obs->checks,0u);
+    obs->set_available(true);auto block=obs->mine_next_block();
+    ASSERT_TRUE(runtime.reconcile_with_external_clock(&err));
+    runtime.select_continuity_tip();
+    EXPECT_EQ(obs->checks,0u);
+    const auto prior=obs->polls;
+    auto next=obs->mine_next_block();
+    (void)runtime.ingest_zmq_hint(ZmqBlockHint{next.block_hash,1,0},true);
+    EXPECT_EQ(obs->polls,prior);
+    ASSERT_TRUE(runtime.step_fast_clock(100,&err));
+    EXPECT_EQ(obs->polls,prior);EXPECT_EQ(obs->checks,0u);
+    const auto& cp=runtime.checkpoints().checkpoints().front();
+    AnchorSettlementEvidence fake{std::string(64,'a'),cp.local_anchor_commitment,block.block_hash,true};
+    EXPECT_FALSE(runtime.confirm_anchor_settlement(cp.checkpoint_id,fake,&err));
+    EXPECT_FALSE(cp.on_chain_settled);
+}
+
+TEST(DualClockTest, CumulativeWriterRefusesChangedComponentsEvenWithSameMetadataPin) {
+    DualClockConfig cfg;cfg.continuity_scope=std::string(64,'c');
+    auto sim=std::make_shared<SimulatedChainObserver>();
+    DualClockRuntime runtime(cfg,sim);
+    auto dir=temp_dc_dir("v50_cumulative_corrupt_save");
+    std::string err,pin;
+    ASSERT_TRUE(runtime.step_fast_clock(60,&err));
+    ASSERT_TRUE(runtime.save_snapshot(dir.string(),&err,&pin));
+    {
+        std::ofstream out(dir/"checkpoints.json",std::ios::binary|std::ios::app);
+        out << " ";
+    }
+    ASSERT_TRUE(runtime.step_fast_clock(50,&err));
+    EXPECT_FALSE(runtime.save_snapshot(dir.string(),&err,nullptr));
+    std::ifstream meta(dir/"runtime_meta.json",std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(meta)),{});
+    EXPECT_EQ(sha256_hex(bytes),pin);
+    std::filesystem::remove_all(dir);
+}
