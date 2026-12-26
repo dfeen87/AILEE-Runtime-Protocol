@@ -26,6 +26,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -644,8 +645,10 @@ def _verify_bundle_extension(
     bundle_raw: bytes,
     prior_cp_raw: bytes | None,
     prior_cp_digest: str | None,
+    timeout_s: float = 15.0,
 ) -> tuple[dict[str, Any], bytes]:
     require(type(bundle_raw) is bytes and 1 <= len(bundle_raw) <= contract.MAX_BUNDLE_BYTES, ERR_SCOPE, "invalid bundle size")
+    require(timeout_s > 0, "ERR_CUSTODY_RPC_TIMEOUT", "verifier deadline exhausted")
     with tempfile.TemporaryDirectory(prefix="ailee-cust-verify-") as tmp_name:
         tmp = Path(tmp_name)
         os.chmod(tmp, 0o700)
@@ -668,7 +671,7 @@ def _verify_bundle_extension(
             c.atomic_write_new_mode(prev_f, prior_cp_raw, 0o600)
             cmd.extend(["--previous", str(prev_f), "--previous-digest", prior_cp_digest])  # type: ignore[list-item]
         with c.executable_snapshot(verifier_bin, verifier_sha256, kind="verifier") as (prefix, _):
-            rc, stdout, stderr = c.run_scrubbed([*prefix, *cmd], cwd=tmp, env={"PATH": ""}, timeout_s=15)
+            rc, stdout, stderr = c.run_scrubbed([*prefix, *cmd], cwd=tmp, env={"PATH": ""}, timeout_s=min(15.0, timeout_s))
         if rc != 0:
             line = stderr.decode("utf-8", errors="replace").strip().splitlines()[:1]
             code = line[0].split(":", 1)[0].strip() if line else "ERR_VERIFIER_FAILED"
@@ -815,14 +818,70 @@ class ContinuityReference(Protocol):
     def replace(self, pid: str, old: bytes | None, new: bytes, **kwargs: Any) -> dict[str, Any] | None: ...
 
 
+class CustodianBackend(Protocol):
+    """Typed backend interface shared by LocalCustodianClient and RemoteCustodianClient."""
+
+    def fresh_read_extended(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        challenge: str,
+        from_seq: int,
+        from_record_digest: str,
+        max_steps: int = MAX_PROOF_STEP,
+    ) -> dict[str, Any]: ...
+
+    def lookup_request(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        request_id: str,
+        challenge: str,
+    ) -> dict[str, Any]: ...
+
+    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any]) -> str: ...
+
+    def get_slot_state(self, *, run_id: str, peer_id: str) -> tuple[bytes, bytes | None, int, str]: ...
+
+    def record_witness_signed(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        witness_envelope: bytes,
+        bundle_raw: bytes,
+        expected_seq: int,
+        expected_record_digest: str,
+        request_id: str,
+    ) -> dict[str, Any]: ...
+
+    def commit_state_transition(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        transition: str,
+        expected_seq: int,
+        expected_record_digest: str,
+        request_id: str,
+        old_state_raw: bytes | None,
+        new_state_raw: bytes,
+        package_sha256: str | None = None,
+        decision_sha256: str | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]: ...
+
+
 @dataclass(frozen=True)
 class RemoteCustodianSpec:
-    """Interface specification only for a future private-host mTLS 1.3 custodian.
+    """Backward-compatible 48D interface specification stub.
 
-    NOT implemented or qualified in Phase 48D. Requires TLS 1.3 mTLS, explicit
-    single-cert server/client CA SHA-256 pins, leaf SPKI pins both ways,
-    private IPv4 endpoint, caller-challenge fresh reads, receipt verification,
-    zero retries inside transport, and separate admin/host/restore custody.
+    Superseded in Phase 48E.1 by `RemoteCustodianConfig` and
+    `RemoteCustodianClient` in `pilots.network.custodian_transport`. Calling
+    `open_client()` without explicit transport credentials continues to fail
+    closed with `ERR_CUSTODY_UNIMPLEMENTED_TRANSPORT`.
     """
 
     endpoint: str
@@ -849,7 +908,7 @@ class RemoteCustodianSpec:
         self.validate_spec()
         raise OperatorError(
             ERR_UNIMPLEMENTED,
-            "cross-host custodian transport is spec-only and unimplemented in 48D (blocked for 48E)",
+            "unconfigured spec-only RemoteCustodianSpec; use RemoteCustodianConfig and RemoteCustodianClient",
         )
 
 
@@ -951,6 +1010,22 @@ class Custodian:
         )
         _check_hex64(cfg["verifier_sha256"], "verifier_sha256")
         return cfg, sha256_bytes(raw).hex()
+
+    def _check_rpc_guard(
+        self,
+        cfg: dict[str, Any],
+        cfg_sha: str,
+        rpc_guard: tuple[int, str] | None,
+    ) -> None:
+        if rpc_guard is None:
+            return
+        exp_gen, exp_sha = rpc_guard
+        require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
+        require(
+            cfg["generation"] == exp_gen and cfg_sha == exp_sha,
+            ERR_CAS,
+            "custodian config generation or digest changed",
+        )
 
     def _load_key(self, expected_pub_hex: str) -> Ed25519PrivateKey:
         key_path = self.directory / "custodian.key"
@@ -1361,6 +1436,7 @@ class Custodian:
         from_seq: int,
         from_record_digest: str,
         max_steps: int = MAX_PROOF_STEP,
+        _rpc_guard: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         """Return a challenge-bound /2 read with contiguous extension proof from anchor."""
         _check_hex64(run_id, "run_id")
@@ -1370,7 +1446,8 @@ class Custodian:
         require(contract.is_strict_int(from_seq, 1, MAX_CHAIN_SEQ), ERR_SCOPE, "invalid from_seq")
         require(contract.is_strict_int(max_steps, 0, MAX_PROOF_STEP), ERR_SCOPE, "invalid max_steps")
         with c.directory_lock(self.directory, shared=True):
-            cfg, _ = self._load_config()
+            cfg, cfg_sha = self._load_config()
+            self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
             with self._db_tx() as db:
@@ -1443,6 +1520,7 @@ class Custodian:
         peer_id: str,
         request_id: str,
         challenge: str,
+        _rpc_guard: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         """Challenge-bound authenticated lookup for an already committed request ID."""
         _check_hex64(run_id, "run_id")
@@ -1450,7 +1528,8 @@ class Custodian:
         _check_hex64(request_id, "request_id")
         _check_hex64(challenge, "challenge")
         with c.directory_lock(self.directory, shared=True):
-            cfg, _ = self._load_config()
+            cfg, cfg_sha = self._load_config()
+            self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
             with self._db_tx() as db:
@@ -1507,11 +1586,18 @@ class Custodian:
             **_epistemics(),
         }
 
-    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any]) -> str:
+    def check_enrollment(
+        self,
+        *,
+        run_id: str,
+        inventory: dict[str, Any],
+        _rpc_guard: tuple[int, str] | None = None,
+    ) -> str:
         _check_hex64(run_id, "run_id")
         with c.directory_lock(self.directory, shared=True):
-            cfg, _ = self._load_config()
+            cfg, cfg_sha = self._load_config()
             require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
+            self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
             pub_hex = cfg["custodian_pub_hex"]
             with self._db_tx() as db:
                 _check_schema(db)
@@ -1520,12 +1606,19 @@ class Custodian:
                 self._check_inventory_matches(enr, inventory, run_id)
                 return enr_digest
 
-    def get_slot_state(self, *, run_id: str, peer_id: str) -> tuple[bytes, bytes | None, int, str]:
+    def get_slot_state(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        _rpc_guard: tuple[int, str] | None = None,
+    ) -> tuple[bytes, bytes | None, int, str]:
         """Return (signed_envelope, state_blob, seq, record_digest) under shared lock."""
         _check_hex64(run_id, "run_id")
         c._check_node_id(peer_id, "peer_id")
         with c.directory_lock(self.directory, shared=True):
-            cfg, _ = self._load_config()
+            cfg, cfg_sha = self._load_config()
+            self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
             pub_hex = cfg["custodian_pub_hex"]
             with self._db_tx() as db:
                 _check_schema(db)
@@ -1544,6 +1637,8 @@ class Custodian:
         expected_seq: int,
         expected_record_digest: str,
         request_id: str,
+        _rpc_guard: tuple[int, str] | None = None,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         """Advance C's witness-signed head ONLY after native replay + prefix verification."""
         _check_hex64(run_id, "run_id")
@@ -1560,8 +1655,9 @@ class Custodian:
             bundle_sha256=sha256_bytes(bundle_raw).hex(),
         )
         with c.directory_lock(self.directory):
-            cfg, _ = self._load_config()
+            cfg, cfg_sha = self._load_config()
             require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
+            self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
             with self._db_tx() as db:
@@ -1590,6 +1686,7 @@ class Custodian:
                     require(witness_envelope == prior_env, ERR_CONTINUITY, "conflicting witness envelope at retained count")
                 # Native replay + prefix continuity check against C's retained signed checkpoint.
                 prior_digest = h.digest("checkpoint", prior_cp).hex() if prior_count > 0 else None
+                verify_timeout = 15.0 if _deadline is None else _deadline - time.monotonic()
                 report, verified_cp_raw = _verify_bundle_extension(
                     verifier_bin=cfg["verifier_bin"],
                     verifier_sha256=cfg["verifier_sha256"],
@@ -1599,6 +1696,7 @@ class Custodian:
                     bundle_raw=bundle_raw,
                     prior_cp_raw=prior_cp_raw if prior_count > 0 else None,
                     prior_cp_digest=prior_digest,
+                    timeout_s=verify_timeout,
                 )
                 require(
                     verified_cp_raw == encode_cbor(new_cp)
@@ -1646,6 +1744,7 @@ class Custodian:
         package_sha256: str | None = None,
         decision_sha256: str | None = None,
         reason: str | None = None,
+        _rpc_guard: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         """Atomically append one authenticated W state transition with CAS + idempotency."""
         _check_hex64(run_id, "run_id")
@@ -1677,8 +1776,9 @@ class Custodian:
         )
 
         with c.directory_lock(self.directory):
-            cfg, _ = self._load_config()
+            cfg, cfg_sha = self._load_config()
             require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
+            self._check_rpc_guard(cfg, cfg_sha, _rpc_guard)
             key = self._load_key(cfg["custodian_pub_hex"])
             pub_hex = cfg["custodian_pub_hex"]
             with self._db_tx() as db:
@@ -1949,27 +2049,141 @@ class Custodian:
         return receipt
 
 
-class LocalCustodianClient:
-    """W-side client wrapping an isolated local Custodian directory.
+class LocalCustodianBackend:
+    """Single-host backend delegating strictly to a local Custodian instance."""
 
-    Durably retains per-peer verified `(seq, record_digest)` heads and bounded
-    in-flight pending request preconditions inside a protected `state_dir`
-    (`client-state.json`, mode 0600, OS-locked across concurrent readers and
-    process restarts). Never resets to enrollment genesis on ordinary restart.
+    def __init__(self, custodian: Custodian) -> None:
+        self._custodian = custodian
 
-    Verifies every head advance via bounded `/2` contiguous extension proofs
-    from the exact retained `(seq, record_digest)` anchor, and recovers exact
-    idempotent receipts via challenge-authenticated `lookup_request` without
-    moving retained heads backward. Never reads `custodian.key`.
-    Always reports `independent_host=False`.
+    def fresh_read_extended(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        challenge: str,
+        from_seq: int,
+        from_record_digest: str,
+        max_steps: int = MAX_PROOF_STEP,
+    ) -> dict[str, Any]:
+        return self._custodian.fresh_read_extended(
+            run_id=run_id,
+            peer_id=peer_id,
+            challenge=challenge,
+            from_seq=from_seq,
+            from_record_digest=from_record_digest,
+            max_steps=max_steps,
+        )
+
+    def lookup_request(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        request_id: str,
+        challenge: str,
+    ) -> dict[str, Any]:
+        return self._custodian.lookup_request(
+            run_id=run_id,
+            peer_id=peer_id,
+            request_id=request_id,
+            challenge=challenge,
+        )
+
+    def check_enrollment(self, *, run_id: str, inventory: dict[str, Any]) -> str:
+        return self._custodian.check_enrollment(run_id=run_id, inventory=inventory)
+
+    def get_slot_state(self, *, run_id: str, peer_id: str) -> tuple[bytes, bytes | None, int, str]:
+        return self._custodian.get_slot_state(run_id=run_id, peer_id=peer_id)
+
+    def record_witness_signed(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        witness_envelope: bytes,
+        bundle_raw: bytes,
+        expected_seq: int,
+        expected_record_digest: str,
+        request_id: str,
+    ) -> dict[str, Any]:
+        return self._custodian.record_witness_signed(
+            run_id=run_id,
+            peer_id=peer_id,
+            witness_envelope=witness_envelope,
+            bundle_raw=bundle_raw,
+            expected_seq=expected_seq,
+            expected_record_digest=expected_record_digest,
+            request_id=request_id,
+        )
+
+    def commit_state_transition(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        transition: str,
+        expected_seq: int,
+        expected_record_digest: str,
+        request_id: str,
+        old_state_raw: bytes | None,
+        new_state_raw: bytes,
+        package_sha256: str | None = None,
+        decision_sha256: str | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        return self._custodian.commit_state_transition(
+            run_id=run_id,
+            peer_id=peer_id,
+            transition=transition,
+            expected_seq=expected_seq,
+            expected_record_digest=expected_record_digest,
+            request_id=request_id,
+            old_state_raw=old_state_raw,
+            new_state_raw=new_state_raw,
+            package_sha256=package_sha256,
+            decision_sha256=decision_sha256,
+            reason=reason,
+        )
+
+
+def _check_slot_snapshot(
+    *,
+    expected_seq: int,
+    expected_digest: str,
+    rec: dict[str, Any],
+    signed_envelope: bytes,
+    state_blob: bytes | None,
+    cur_seq: int,
+    cur_digest: str,
+) -> None:
+    """Reject any mixed snapshot between raw slot state and authenticated record."""
+    require(cur_seq == expected_seq and cur_digest == expected_digest, ERR_CAS, "custodian head moved during slot read")
+    exp_state_sha = rec["new_state_sha256"]
+    if state_blob is None:
+        require(exp_state_sha == ZERO32, ERR_SPLIT, "custodian returned empty state blob for populated record")
+    else:
+        require(
+            exp_state_sha != ZERO32 and sha256_bytes(state_blob).hex() == exp_state_sha,
+            ERR_SPLIT, "custodian state blob disagrees with authenticated record",
+        )
+    require(
+        type(signed_envelope) is bytes
+        and sha256_bytes(signed_envelope).hex() == rec["new_witness_head"]["envelope_sha256"],
+        ERR_RECEIPT, "witness envelope disagrees with signed custodian receipt",
+    )
+
+
+class _CustodianClientCore:
+    """Shared 48D verification core for local and remote custodian backends.
+
+    Sole owner of durable client pin state (`client-state.json`), OS directory
+    locking, pending CAS preconditions, `/2` extension proof traversal,
+    idempotent lookup recovery, and receipt/raw-state verification.
     """
-
-    is_disposable = False
-    mode = "local_custodian_single_host"
 
     def __init__(
         self,
-        custodian_dir: Path,
+        backend: CustodianBackend,
         pin: CustodianPin,
         *,
         state_dir: Path,
@@ -1977,12 +2191,10 @@ class LocalCustodianClient:
     ) -> None:
         require(isinstance(pin, CustodianPin), ERR_SCOPE, "valid CustodianPin required")
         require(type(create_state) is bool, ERR_SCOPE, "create_state must be boolean")
-        c._check_disjoint_paths([custodian_dir, state_dir], "custodian and client state")
-        self.root = custodian_dir
+        self._backend = backend
         self.state_dir = state_dir
         self.pin = pin
         self._pin_sha256 = sha256_bytes(_canon(pin.to_dict())).hex()
-        self._custodian = Custodian(custodian_dir)
         self._state_path = state_dir / "client-state.json"
         if create_state:
             c.require_non_root()
@@ -2070,7 +2282,7 @@ class LocalCustodianClient:
         for _ in range((MAX_CHAIN_SEQ // MAX_PROOF_STEP) + 2):
             step_cap = MAX_PROOF_STEP if target_seq is None else min(MAX_PROOF_STEP, max(0, target_seq - cur_seq))
             challenge = secrets.token_hex(32)
-            resp = self._custodian.fresh_read_extended(
+            resp = self._backend.fresh_read_extended(
                 run_id=self.pin.run_id,
                 peer_id=peer_id,
                 challenge=challenge,
@@ -2167,7 +2379,7 @@ class LocalCustodianClient:
 
     def _lookup_verified_locked(self, peer_id: str, request_id: str) -> dict[str, Any] | None:
         challenge = secrets.token_hex(32)
-        resp = self._custodian.lookup_request(
+        resp = self._backend.lookup_request(
             run_id=self.pin.run_id, peer_id=peer_id, request_id=request_id, challenge=challenge
         )
         return verify_lookup_response(
@@ -2186,7 +2398,7 @@ class LocalCustodianClient:
             sha256_bytes(c.encode_canonical_json(inventory)).hex() == self.pin.approval_sha256,
             ERR_SCOPE, "inventory disagrees with custodian pin",
         )
-        enr_digest = self._custodian.check_enrollment(run_id=run_id, inventory=inventory)
+        enr_digest = self._backend.check_enrollment(run_id=run_id, inventory=inventory)
         require(enr_digest == self.pin.enrollment_digest, ERR_SCOPE, "enrollment_digest mismatch")
         with c.directory_lock(self.state_dir):
             doc = self._load_client_state_locked()
@@ -2205,13 +2417,17 @@ class LocalCustodianClient:
         pid = c._check_node_id(peer["peer_id"], "peer_id")
         with c.directory_lock(self.state_dir):
             doc = self._load_client_state_locked()
-            _, _, rec = self._refresh_locked(doc, pid)
-            raw, _, _, _ = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+            seq, r_digest, rec = self._refresh_locked(doc, pid)
+            raw, blob, cur_seq, cur_digest = self._backend.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+        _check_slot_snapshot(
+            expected_seq=seq, expected_digest=r_digest, rec=rec,
+            signed_envelope=raw, state_blob=blob, cur_seq=cur_seq, cur_digest=cur_digest,
+        )
         cp = _verify_witness_envelope(peer, raw)
         require(
-            sha256_bytes(raw).hex() == rec["new_witness_head"]["envelope_sha256"]
-            and cp["count"] == rec["new_witness_head"]["count"]
-            and cp["head"].hex() == rec["new_witness_head"]["head"],
+            cp["count"] == rec["new_witness_head"]["count"]
+            and cp["head"].hex() == rec["new_witness_head"]["head"]
+            and h.digest("checkpoint", cp).hex() == rec["new_witness_head"]["checkpoint_digest"],
             ERR_RECEIPT, "witness envelope disagrees with signed custodian receipt",
         )
         return raw, cp
@@ -2285,7 +2501,7 @@ class LocalCustodianClient:
                 }
                 self._save_client_state_locked(doc)
 
-            receipt = self._custodian.record_witness_signed(
+            receipt = self._backend.record_witness_signed(
                 run_id=self.pin.run_id,
                 peer_id=pid,
                 witness_envelope=witness_envelope,
@@ -2310,8 +2526,11 @@ class LocalCustodianClient:
         with c.directory_lock(self.state_dir):
             doc = self._load_client_state_locked()
             seq, r_digest, rec = self._refresh_locked(doc, pid)
-            _, blob, cur_seq, cur_digest = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
-        require(cur_seq == seq and cur_digest == r_digest, ERR_CAS, "custodian head moved during compare")
+            env, blob, cur_seq, cur_digest = self._backend.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+        _check_slot_snapshot(
+            expected_seq=seq, expected_digest=r_digest, rec=rec,
+            signed_envelope=env, state_blob=blob, cur_seq=cur_seq, cur_digest=cur_digest,
+        )
         require(blob is not None and blob == raw and sha256_bytes(raw).hex() == rec["new_state_sha256"],
                 ERR_SPLIT, "local state disagrees with authenticated custodian record")
 
@@ -2388,8 +2607,11 @@ class LocalCustodianClient:
                         ERR_CONFLICT, "pending request_id disagrees with state transition bytes")
             else:
                 exp_seq, exp_digest, rec = self._refresh_locked(doc, pid)
-                _, blob, cur_seq, cur_digest = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
-                require(cur_seq == exp_seq and cur_digest == exp_digest, ERR_CAS, "custodian head moved during replace")
+                env, blob, cur_seq, cur_digest = self._backend.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+                _check_slot_snapshot(
+                    expected_seq=exp_seq, expected_digest=exp_digest, rec=rec,
+                    signed_envelope=env, state_blob=blob, cur_seq=cur_seq, cur_digest=cur_digest,
+                )
                 if old is not None:
                     require(blob is not None and blob == old and old_sha == rec["new_state_sha256"],
                             ERR_SPLIT, "local state disagrees with authenticated custodian record")
@@ -2404,7 +2626,7 @@ class LocalCustodianClient:
                 }
                 self._save_client_state_locked(doc)
 
-            receipt = self._custodian.commit_state_transition(
+            receipt = self._backend.commit_state_transition(
                 run_id=self.pin.run_id,
                 peer_id=pid,
                 transition=transition,
@@ -2440,6 +2662,37 @@ class LocalCustodianClient:
             doc = self._load_client_state_locked()
             entry = doc["retained"][pid]
             return int(entry["seq"]), str(entry["record_digest"])
+
+
+class LocalCustodianClient(_CustodianClientCore):
+    """Single-host W-side client wrapping an isolated local Custodian directory.
+
+    Reuses `_CustodianClientCore` without network access. Never reads
+    `custodian.key`. Always reports `independent_host=False`.
+    """
+
+    is_disposable = False
+    mode = "local_custodian_single_host"
+
+    def __init__(
+        self,
+        custodian_dir: Path,
+        pin: CustodianPin,
+        *,
+        state_dir: Path,
+        create_state: bool = False,
+    ) -> None:
+        require(isinstance(pin, CustodianPin), ERR_SCOPE, "valid CustodianPin required")
+        require(type(create_state) is bool, ERR_SCOPE, "create_state must be boolean")
+        c._check_disjoint_paths([custodian_dir, state_dir], "custodian and client state")
+        self.root = custodian_dir
+        self._custodian = Custodian(custodian_dir)
+        super().__init__(
+            LocalCustodianBackend(self._custodian),
+            pin,
+            state_dir=state_dir,
+            create_state=create_state,
+        )
 
 
 def _cli(argv: list[str] | None = None) -> int:

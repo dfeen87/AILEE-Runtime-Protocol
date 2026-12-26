@@ -19,6 +19,7 @@ from . import _sync_io as io, components as c
 from ._disposable import DisposableReference, REF_ERROR, STATE_MAX
 from .components import OperatorError, require
 from .custodian import CustodianPin, ERR_REQUIRED, LocalCustodianClient
+from .custodian_transport import RemoteCustodianClient
 
 VERSION = "ailee-local-pull-state/1"
 MAX_ROUNDS = 128
@@ -38,7 +39,9 @@ def _public(status, *, run=None, peer_id=None, **values):
     if run is not None and not getattr(run.ref, "is_disposable", True):
         extra["custody_mode"] = run.ref.mode
         extra["custody_independence_proven"] = False
-        extra["cross_host_custody"] = "blocked_48e"
+        extra["cross_host_custody"] = (
+            "blocked_48e2" if type(run.ref) is RemoteCustodianClient else "blocked_48e"
+        )
         if peer_id is not None:
             seq, r_digest = run.ref.retained_head(peer_id)
             extra["custodian_seq"] = seq
@@ -54,10 +57,11 @@ def open_run(directory, *, run_id, expected_config_sha256, expected_generation,
              custodian_pin=None):
     """Require fresh affirmative authorization on every process open, including resume.
 
-    Refuses operation without either an explicit local 48D custodian + pin
-    (`LocalCustodianClient` + `CustodianPin`, `disposable_test=False`) or an
-    explicit disposable 48C test reference (`disposable_test=True`). Never
-    falls back from a missing/invalid custodian to the disposable adapter.
+    Refuses operation without either an explicit audited 48D/48E.1 custodian client
+    (`LocalCustodianClient` or `RemoteCustodianClient` + exact `CustodianPin`,
+    `disposable_test=False`) or an explicit disposable 48C test reference
+    (`disposable_test=True`). Never falls back from a missing/invalid custodian
+    to the disposable adapter.
     """
     c.require_non_root()
     require(authorize is True and type(create) is bool, "ERR_SYNC_AUTHORIZATION")
@@ -65,15 +69,20 @@ def open_run(directory, *, run_id, expected_config_sha256, expected_generation,
         require(type(reference) is DisposableReference and custodian_pin is None, REF_ERROR)
         c._check_disjoint_paths([directory, reference.root], "reference")
     else:
+        is_local = type(reference) is LocalCustodianClient
+        is_remote = type(reference) is RemoteCustodianClient
         require(
             disposable_test is False
-            and type(reference) is LocalCustodianClient
-            and isinstance(custodian_pin, CustodianPin)
+            and (is_local or is_remote)
+            and type(custodian_pin) is CustodianPin
             and reference.pin == custodian_pin,
             ERR_REQUIRED,
             "independent custody required; disposable fallback refused",
         )
-        c._check_disjoint_paths([directory, reference.root, reference.state_dir], "reference")
+        if is_local:
+            c._check_disjoint_paths([directory, reference.root, reference.state_dir], "reference")
+        else:
+            c._check_disjoint_paths([directory, reference.state_dir], "reference")
     c._check_hex64_nonzero(run_id, "run ID")
     with c.directory_lock(directory):
         cfg, digest = c.load_component_config(directory, expected_role="relying")

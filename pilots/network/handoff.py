@@ -297,24 +297,30 @@ def sign_handoff(
 ) -> dict[str, Any]:
     """Verify immutable bundle with pinned verifier, then sign with W's persistent witness.
 
-    When `custodian` (`LocalCustodianClient`) and `custodian_pin` (`CustodianPin`)
-    are supplied, check custodian continuity BEFORE committing `witness.db`, and
-    durably record the signed head in the custodian BEFORE releasing `witness.sig`
-    or `handoff-response.json`.
+    When `custodian` (`LocalCustodianClient` or `RemoteCustodianClient`) and
+    `custodian_pin` (`CustodianPin`) are supplied, check custodian continuity
+    BEFORE committing `witness.db`, and durably record the signed head in the
+    custodian BEFORE releasing `witness.sig` or `handoff-response.json`.
     """
     require_non_root()
     require((custodian is None) == (custodian_pin is None), "ERR_OP_CONFIG",
             "supply both custodian and custodian_pin together")
     if custodian is not None:
         from .custodian import CustodianPin, ERR_ROLLBACK, LocalCustodianClient
+        from .custodian_transport import RemoteCustodianClient
+        is_local = type(custodian) is LocalCustodianClient
+        is_remote = type(custodian) is RemoteCustodianClient
         require(
-            type(custodian) is LocalCustodianClient
-            and isinstance(custodian_pin, CustodianPin)
+            (is_local or is_remote)
+            and type(custodian_pin) is CustodianPin
             and custodian.pin == custodian_pin,
-            "ERR_CUSTODY_SCOPE", "valid LocalCustodianClient and matching CustodianPin required",
+            "ERR_CUSTODY_SCOPE", "valid audited custodian client and matching CustodianPin required",
         )
         from .components import _check_disjoint_paths
-        _check_disjoint_paths([witness_dir, custodian.root, custodian.state_dir], "witness and custodian")
+        if is_local:
+            _check_disjoint_paths([witness_dir, custodian.root, custodian.state_dir], "witness and custodian")
+        else:
+            _check_disjoint_paths([witness_dir, custodian.state_dir], "witness and custodian")
     validate_component(witness_dir, expected_role="witness")
     cfg, _ = load_component_config(witness_dir, expected_role="witness")
     require(cfg["enabled"] is True, "ERR_OP_DISABLED", "witness component is disabled by default; explicitly enable before signing")
