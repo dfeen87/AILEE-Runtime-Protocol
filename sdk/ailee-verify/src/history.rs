@@ -4,6 +4,8 @@
 mod anchor;
 mod checkpoint;
 pub use checkpoint::HistoryChecks;
+mod interchange;
+pub use interchange::{verify_history_interchange, InterchangeChecks};
 mod operator;
 mod wasm;
 mod experimental_wasm;
@@ -398,6 +400,16 @@ fn verify_prefix(
         "expected 32 lowercase hex digits for history ID",
     )?;
     let bundle = read_cbor(path, MAX_BYTES)?;
+    verify_prefix_value(bundle, expected_id, qualification, check, trust)
+}
+
+fn verify_prefix_value(
+    bundle: Cbor,
+    expected_id: &str,
+    qualification: bool,
+    check: Check,
+    trust: Option<&operator::Trust>,
+) -> Result<VerifiedPrefix> {
     let artifact_field = if trust.is_some_and(|pins| pins.catalog) { "artifacts" } else { "artifact" };
     fields(&bundle, &["history_id", "policy", "policy_signature", artifact_field, "events", "head"])?;
     need(

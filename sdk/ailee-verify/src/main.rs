@@ -144,6 +144,19 @@ enum Commands {
         #[command(flatten)]
         checks: ailee_verify::history::HistoryChecks,
     },
+    /// Independently authenticate and replay a complete bounded v47 history interchange package offline.
+    VerifyHistoryInterchange {
+        #[arg(long)]
+        package: PathBuf,
+        #[arg(long)]
+        history_id: String,
+        #[arg(long)]
+        trust: PathBuf,
+        #[arg(long)]
+        trust_sha256: String,
+        #[command(flatten)]
+        checks: ailee_verify::history::InterchangeChecks,
+    },
     /// Verify deterministic FL round aggregation, DP bounds, proofs, and model hash transition offline
     VerifyFederatedRound {
         #[arg(long)]
@@ -497,6 +510,9 @@ fn main() {
         }
         Commands::VerifyOperatorHistory { bundle, history_id, trust, trust_sha256, checks } => {
             ailee_verify::history::verify_operator_history(&bundle, &history_id, &trust, &trust_sha256, &checks)
+        }
+        Commands::VerifyHistoryInterchange { package, history_id, trust, trust_sha256, checks } => {
+            ailee_verify::history::verify_history_interchange(&package, &history_id, &trust, &trust_sha256, &checks)
         }
         Commands::VerifyFederatedRound { bundle } => {
             read_cli_file(&bundle).and_then(|raw| {
