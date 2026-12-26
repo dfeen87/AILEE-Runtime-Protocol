@@ -132,3 +132,75 @@ def test_invalid_bridge_or_admin_evidence_cannot_construct(bridge,admin,binaries
     else: admin=replace(admin,a_proof=b"")
     with pytest.raises(cv.ViewRefused):
         build(bridge,admin,binaries)
+
+
+def test_repinning_modified_stage_does_not_bypass_authenticated_native_replay(bridge,admin,binaries):
+    stage=wire.decode_strict_cbor(bridge.a_stage,max_bytes=bc.MAX_STAGE)
+    other=wire.decode_strict_cbor(bridge.b_stage,max_bytes=bc.MAX_STAGE)
+    stage["chain"]=other["chain"]
+    mutated=wire.encode_strict_cbor(stage,max_bytes=bc.MAX_STAGE,max_array_items=0,max_map_entries=6)
+    pair=wire.decode_strict_cbor(bridge.pair_manifest,max_bytes=bc.MAX_MANIFEST)
+    pair["a"]["stage_sha256"]=cv.sha(mutated)
+    encoded_pair=bc.encode(pair)
+    replacement=replace(bridge,a_stage=mutated,pair_manifest=encoded_pair)
+    independently_reselected=hashlib.sha256(b"ailee-bridge-pair-1/manifest\0"+encoded_pair).hexdigest()
+    with pytest.raises(cv.ViewRefused,match="ERR_UPSTREAM_BRIDGE_REPLAY"):
+        build(replacement,admin,binaries,pair_digest=independently_reselected)
+
+
+def test_repinning_false_pair_metadata_does_not_replace_reconstructed_pair(bridge,admin,binaries):
+    pair=wire.decode_strict_cbor(bridge.pair_manifest,max_bytes=bc.MAX_MANIFEST)
+    pair["a"]["witness_key"]="ef"*32
+    encoded_pair=bc.encode(pair)
+    newly_selected=hashlib.sha256(b"ailee-bridge-pair-1/manifest\0"+encoded_pair).hexdigest()
+    with pytest.raises(cv.ViewRefused,match="ERR_UPSTREAM_PAIR_REPLAY"):
+        build(replace(bridge,pair_manifest=encoded_pair),admin,binaries,pair_digest=newly_selected)
+
+
+def test_oversized_material_refused_before_any_native_verification(bridge,admin,binaries):
+    with pytest.raises(cv.ViewRefused,match="ERR_UPSTREAM_SIZE"):
+        build(replace(bridge,trust_a=b"x"*(wire.MAX_TRUST_BYTES+1)),admin,binaries)
+
+
+def test_native_binary_pin_is_not_replaceable(bridge,admin,binaries):
+    with pytest.raises(cv.ViewRefused):
+        build(bridge,admin,replace(binaries,verifier_sha256="11"*32))
+
+
+def test_cli_build_and_verify_reconstruct_same_commitment(tmp_path,bridge,admin,binaries):
+    import subprocess
+    import sys
+    folder=tmp_path/"admin";folder.mkdir()
+    for name,raw in zip(("enrollment.json","window.json","a.json","b.json","a-proof.json","b-proof.json"),
+                      (admin.enrollment,admin.window,admin.a_observation,admin.b_observation,admin.a_proof,admin.b_proof)):
+        (folder/name).write_bytes(raw)
+    common=["--bridge-dir",str(FIXTURE),"--admin-dir",str(folder),
+            "--clock",binaries.clock,"--clock-sha256",binaries.clock_sha256,
+            "--verifier",binaries.verifier,"--verifier-sha256",binaries.verifier_sha256]
+    for k,v in kwargs(admin).items(): common.extend(("--"+k.replace("_","-"),str(v)))
+    prefix=[sys.executable,"-B","-m","pilots.mainnet.upstream"]
+    env=dict(os.environ);env["PYTHONDONTWRITEBYTECODE"]="1"
+    built=subprocess.run(prefix+["build"]+common,env=env,capture_output=True,check=True)
+    out=json.loads(built.stdout)
+    artifact=tmp_path/"intent.json";artifact.write_bytes(cv.canonical(out["intent"]))
+    checked=subprocess.run(prefix+["verify"]+common+["--intent",str(artifact),"--commitment",out["commitment"]],
+                           env=env,capture_output=True,check=True)
+    assert checked.stdout==built.stdout and not built.stderr and not checked.stderr
+    artifact.write_bytes(b"{}")
+    refused=subprocess.run(prefix+["verify"]+common+["--intent",str(artifact),"--commitment",out["commitment"]],
+                           env=env,capture_output=True)
+    assert refused.returncode!=0 and not refused.stdout
+    assert json.loads(refused.stderr)["broadcast_authorized"] is False
+
+
+def test_frozen_public_qualification_intent_reverifies(bridge,binaries):
+    root=FIXTURE.parent/"upstream-v50d"
+    raw=(root/"intent.json").read_bytes()
+    assert cv.sha(raw)=="09ab45247162108b149561da6572325a6f8cc9bda742e36c55adf39b8f6ee2a8"
+    pins_raw=(root/"pins.json").read_bytes()
+    assert cv.sha(pins_raw)=="983f76b074759803245cfb3daed744285ca6b20e46076323b4346b4d243fec99"
+    pins=json.loads(pins_raw)
+    expected=pins.pop("commitment")
+    assert expected=="056c2b41da48b0ed6092cd2e0cdeb2152b1e119811ede6f9a52989693dc4a8e7"
+    report=upstream.verify_intent(raw,expected,bridge,upstream.read_admin(root),binaries,**pins)
+    assert report["op_return_script_hex"]=="6a20"+expected and not report["broadcast_authorized"]
