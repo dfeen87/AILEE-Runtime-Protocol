@@ -172,3 +172,55 @@ def test_unknown_fields_and_duplicate_keys_rejected():
     b=enrollment_body(); b["declared_independence"]=True
     with pytest.raises(cv.ViewRefused):
         call(evidence(b))
+
+
+def test_observed_view_must_be_inside_enrollment_validity():
+    b=enrollment_body()
+    b["valid_from"]=NOW
+    with pytest.raises(cv.ViewRefused):
+        call(evidence(b))
+
+
+def test_validly_signed_operator_profile_is_still_not_independent_host_proof():
+    b=enrollment_body()
+    b["profile"]="operator_enrolled"
+    result=call(evidence(b))
+    assert result["qualification_only"] is False
+    assert result["real_independent_administration_verified"] is False
+    assert result["physical_host_control_verified"] is False
+    assert result["live_tls_identity_verified"] is False
+
+
+def test_registrar_signatures_must_both_match_exact_enrollment():
+    parts=evidence()
+    raw=json.loads(parts[0])
+    raw["a_registrar_signature"]=raw["b_registrar_signature"]
+    parts[0]=cv.canonical(raw)
+    # Rebind all dependent PoPs to the altered enrollment: the registrar
+    # endorsement itself, not just an old proof digest, must reject.
+    pin=cv.sha(parts[0])
+    for i,p in ((4,"a"),(5,"b")):
+        pb=json.loads(parts[i])["body"]
+        pb["enrollment_sha256"]=pin
+        parts[i]=cv.canonical(proof(pb,p))
+    with pytest.raises(cv.ViewRefused,match="ERR_ADMIN_SIGNATURE"):
+        call(parts)
+
+
+def test_administration_cli_success_and_missing_pin_or_corruption(tmp_path):
+    import subprocess
+    import sys
+    parts=evidence()
+    names=("enrollment","header-window","a-observation","b-observation","a-proof","b-proof")
+    args=[sys.executable,"-B","-m","pilots.mainnet.administration"]
+    for name,raw in zip(names,parts):
+        path=tmp_path/(name+".json"); path.write_bytes(raw); args.extend(("--"+name,str(path)))
+    args.extend(("--enrollment-sha256",cv.sha(parts[0]),"--a-sha256",cv.sha(parts[2]),
+                 "--b-sha256",cv.sha(parts[3]),"--request-nonce",NONCE,"--now",str(NOW),
+                 "--max-age","60","--minimum-tip-height",str(HEIGHT),"--minimum-generation","1"))
+    good=subprocess.run(args,env={},capture_output=True,check=True)
+    assert not good.stderr and json.loads(good.stdout)["admin_key_control_verified"]
+    (tmp_path/"b-proof.json").write_bytes(b"{}")
+    bad=subprocess.run(args,env={},capture_output=True)
+    assert bad.returncode!=0 and not bad.stdout
+    assert json.loads(bad.stderr)["execution_authorized"] is False
