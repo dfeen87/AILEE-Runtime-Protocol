@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from pilots.execution_history import operator, producer
-from pilots.execution_history.profile import MAX_BYTES, PilotError, require
-from pilots.runtime_execution import catalog_operator, journal
+from ailee_interop.cbor import WireParseError
+
+from pilots.execution_history import operator, producer, profile
+from pilots.execution_history.profile import MAX_BYTES, PilotError, canonical, require
+from pilots.runtime_execution import auth_profile, catalog_operator, journal
 
 
 def _absolute(value: str) -> Path:
@@ -37,9 +39,29 @@ class ExecutionService:
     def execute(self, grant: bytes) -> bytes:
         require(type(grant) is bytes and 0 < len(grant) <= MAX_BYTES, "INVALID_GRANT")
         _check_state(self.state)
-        if self.catalog:
-            return journal.dispatch(self.state, grant, self.executor)
-        return producer.dispatch(self.state, self.executor.scope.history_id, grant, self.executor)
+        # Classify errors at the trust boundary, not by a code shared by
+        # caller data and durable journal validation.
+        try:
+            decoded = canonical(grant)
+            scope = self.executor.scope
+            checker = auth_profile.check_grant if self.catalog else profile.check_grant
+            checker(decoded, scope.history_id, scope)
+        except WireParseError as exc:
+            raise PilotError("INVALID_CBOR") from exc
+        except PilotError as exc:
+            if str(exc) in ("INVALID_CBOR", "INVALID_REQUEST", "INVALID_SIGNATURE",
+                            "INVALID_INPUT", "INVALID_ID", "HISTORY_MISMATCH",
+                            "UNAUTHORIZED_MODULE"):
+                raise
+            raise PilotError("INVALID_GRANT") from exc
+        try:
+            if self.catalog:
+                return journal.dispatch(self.state, grant, self.executor)
+            return producer.dispatch(self.state, self.executor.scope.history_id, grant, self.executor)
+        except PilotError as exc:
+            if str(exc) in ("IDEMPOTENCY_CONFLICT", "UNRESOLVED_HOLD", "HISTORY_FULL"):
+                raise
+            raise PilotError("EXECUTION_UNAVAILABLE") from exc
 
 
 def from_config(config: Mapping[str, str]) -> ExecutionService:

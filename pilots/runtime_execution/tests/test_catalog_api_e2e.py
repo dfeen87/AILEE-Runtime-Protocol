@@ -141,3 +141,29 @@ def test_catalog_concurrent_same_grant(op, tmp_path, module):
     with producer._transaction(op.state) as db:
         _, committed, pending = journal._load(db, op.scope.history_id, op.scope)
     assert pending is None and h.encode_cbor(committed) == bundles[0]
+
+@pytest.mark.parametrize("bad_state", [bytes.fromhex("a1"), bytes.fromhex("80"), "bad-signature"])
+def test_catalog_malformed_grants_and_corrupt_state_are_distinct(op, tmp_path, bad_state):
+    malformed = (
+        bytes.fromhex("a0"),  # valid CBOR, wrong grant shape
+        bytes.fromhex("a1"),
+        bytes.fromhex("a2617801617802"),
+        bytes.fromhex("a161781800"),
+        bytes.fromhex("a000"),
+        bytes.fromhex("a16178") + bytes.fromhex("81") * 17 + bytes.fromhex("00"),
+    )
+    with server(op, tmp_path, "malformed-catalog") as (_, port):
+        for raw in malformed:
+            assert post(port, raw)[0] == 403
+        with producer._transaction(op.state) as db:
+            _, history, pending = journal._load(db, op.scope.history_id, op.scope)
+        assert history["events"] == [] and pending is None
+        status, result = post(port, issue(op, "11" * 16))
+        assert status == 200 and len(h.canonical(result)["events"]) == 1
+        with producer._transaction(op.state) as db:
+            if bad_state == "bad-signature":
+                obj = h.canonical(producer._snapshot(db))
+                obj["signature"] = bytes(64)
+                bad_state = h.encode_cbor(obj)
+            db.execute("UPDATE journal SET snapshot=? WHERE id=1", (bad_state,))
+        assert post(port, issue(op, "22" * 16))[0] == 503

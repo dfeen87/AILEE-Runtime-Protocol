@@ -172,3 +172,34 @@ def test_signed_false_output_is_refused(op, tmp_path, target):
         assert status == 200
         assert post(servers[1-target][1], signed) == (200, false_bundle)
         verify(op, tmp_path, false_bundle, "false.cbor", error="ERR_REPLAY_OUTPUT_MISMATCH")
+
+def test_malformed_grants_are_rejected_without_reservation(op, tmp_path):
+    malformed = (
+        bytes.fromhex("a0"),  # valid CBOR, wrong grant shape
+        bytes.fromhex("a1"),  # truncated map
+        bytes.fromhex("a2617801617802"),  # duplicate key
+        bytes.fromhex("a161781800"),  # non-minimal integer
+        bytes.fromhex("a000"),  # trailing bytes
+        bytes.fromhex("a16178") + bytes.fromhex("81") * 17 + bytes.fromhex("00"),
+    )
+    with server(op, tmp_path, "malformed") as (_, port):
+        for raw in malformed:
+            assert post(port, raw)[0] == 403
+        with producer._transaction(op.state) as db:
+            _, history, pending = producer._load(db, op.scope.history_id, op.scope)
+        assert history["events"] == [] and pending is None
+        status, result = post(port, issue(op, "11" * 16))
+        assert status == 200 and len(profile.canonical(result)["events"]) == 1
+
+
+@pytest.mark.parametrize("bad_state", [bytes.fromhex("a1"), bytes.fromhex("80"), "bad-signature"])
+def test_single_corrupt_state_is_unavailable(op, tmp_path, bad_state):
+    with server(op, tmp_path, "corrupt-single") as (_, port):
+        assert post(port, issue(op, "11" * 16))[0] == 200
+        with producer._transaction(op.state) as db:
+            if bad_state == "bad-signature":
+                obj = profile.canonical(producer._snapshot(db))
+                obj["signature"] = bytes(64)
+                bad_state = profile.encode_cbor(obj)
+            db.execute("UPDATE journal SET snapshot=? WHERE id=1", (bad_state,))
+        assert post(port, issue(op, "22" * 16))[0] == 503
