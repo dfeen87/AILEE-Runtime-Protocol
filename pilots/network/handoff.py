@@ -314,7 +314,7 @@ def sign_handoff(
             "ERR_CUSTODY_SCOPE", "valid LocalCustodianClient and matching CustodianPin required",
         )
         from .components import _check_disjoint_paths
-        _check_disjoint_paths([witness_dir, custodian.root], "witness and custodian")
+        _check_disjoint_paths([witness_dir, custodian.root, custodian.state_dir], "witness and custodian")
     validate_component(witness_dir, expected_role="witness")
     cfg, _ = load_component_config(witness_dir, expected_role="witness")
     require(cfg["enabled"] is True, "ERR_OP_DISABLED", "witness component is disabled by default; explicitly enable before signing")

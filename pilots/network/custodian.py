@@ -45,6 +45,9 @@ PROTOCOL_VERSION = "ailee-continuity-custodian/1"
 RECORD_VERSION = "ailee-continuity-record/1"
 RECEIPT_VERSION = "ailee-continuity-receipt/1"
 READ_RESPONSE_VERSION = "ailee-continuity-read/1"
+EXTENDED_READ_VERSION = "ailee-continuity-read/2"
+LOOKUP_VERSION = "ailee-continuity-lookup/1"
+CLIENT_STATE_VERSION = "ailee-custodian-client-state/1"
 CUSTODIAN_PIN_VERSION = "ailee-custodian-pin/1"
 
 _META_DOMAIN = b"ailee-continuity-1/meta\x00"
@@ -52,6 +55,8 @@ _ENROLL_DOMAIN = b"ailee-continuity-1/enrollment\x00"
 _RECORD_DOMAIN = b"ailee-continuity-1/record\x00"
 _RECEIPT_DOMAIN = b"ailee-continuity-1/receipt\x00"
 _READ_DOMAIN = b"ailee-continuity-1/read\x00"
+_READ_V2_DOMAIN = b"ailee-continuity-1/read-v2\x00"
+_LOOKUP_DOMAIN = b"ailee-continuity-1/lookup\x00"
 _REQUEST_DOMAIN = b"ailee-continuity-1/request\x00"
 _INTENT_DOMAIN = b"ailee-continuity-1/intent\x00"
 _REASON_DOMAIN = b"ailee-continuity-1/reason\x00"
@@ -60,6 +65,11 @@ ZERO32 = "0" * 64
 MAX_RECORD_BYTES = 16_384
 MAX_RECEIPT_BYTES = 20_480
 MAX_READ_BYTES = 32_768
+MAX_PROOF_STEP = 64
+MAX_EXTENDED_READ_BYTES = MAX_PROOF_STEP * MAX_RECEIPT_BYTES + 32_768
+MAX_LOOKUP_BYTES = MAX_RECEIPT_BYTES + 8_192
+MAX_CLIENT_STATE_BYTES = 128 * 1024
+MAX_PENDING_REQUESTS_PER_PEER = 64
 MAX_ENROLLMENT_BYTES = 32_768
 MAX_STATE_BYTES = 256 * 1024
 MAX_DB_BYTES = 16 * 1024 * 1024
@@ -104,6 +114,31 @@ _READ_FIELDS = frozenset({
     "run_id", "peer_id", "enrollment_digest",
     "head_seq", "head_record_digest", "head_receipt", "signature",
 })
+_READ_V2_FIELDS = frozenset({
+    "version", "challenge", "custodian_id", "custodian_pub_hex",
+    "run_id", "peer_id", "enrollment_digest",
+    "from_seq", "from_record_digest",
+    "head_seq", "head_record_digest", "head_receipt",
+    "extension_receipts", "signature",
+})
+_LOOKUP_FIELDS = frozenset({
+    "version", "challenge", "custodian_id", "custodian_pub_hex",
+    "run_id", "peer_id", "enrollment_digest",
+    "request_id", "found", "receipt", "signature",
+})
+_CLIENT_STATE_FIELDS = frozenset({
+    "version", "pin_sha256", "custodian_id", "custodian_pub_hex",
+    "run_id", "enrollment_digest", "retained", "pending",
+})
+_SYNC_STATE_BASE_FIELDS = frozenset({
+    "version", "peer", "run_id", "approval", "config_sha256", "config_generation",
+    "generation", "enabled", "revision", "round", "selected", "cursor", "phase",
+    "intent", "attempts", "remaining", "exhausted", "hold", "accepted",
+    "signed", "signed_count", "signed_digest", "retained", "audit", "controls",
+    "eligible_ns", "deadline_ns",
+})
+_SYNC_STATE_WITH_ERRORS_FIELDS = _SYNC_STATE_BASE_FIELDS | {"errors"}
+_TRANSIENT_HOLDS = frozenset(("ERR_TRANSPORT_UNAVAILABLE", "ERR_TRANSPORT_RATE_LIMITED"))
 _PIN_FIELDS = frozenset({
     "version", "custodian_id", "custodian_pub_hex", "run_id",
     "enrollment_digest", "approval_sha256", "config_sha256", "config_generation",
@@ -145,10 +180,13 @@ ERR_CONFLICT = "ERR_CUSTODY_CONFLICT"
 ERR_CHAIN = "ERR_CUSTODY_CHAIN"
 ERR_CONTINUITY = "ERR_CUSTODY_CONTINUITY"
 ERR_STALE = "ERR_CUSTODY_STALE_READ"
+ERR_PROOF = "ERR_CUSTODY_PROOF_REQUIRED"
 ERR_RECEIPT = "ERR_CUSTODY_RECEIPT_INVALID"
 ERR_QUOTA = "ERR_CUSTODY_QUOTA"
 ERR_SPLIT = "ERR_CUSTODY_SPLIT_WRITE"
 ERR_ROLLBACK = "ERR_CUSTODY_ROLLBACK"
+ERR_CLIENT_MISSING = "ERR_CUSTODY_CLIENT_STATE_MISSING"
+ERR_CLIENT_CORRUPT = "ERR_CUSTODY_CLIENT_STATE_CORRUPT"
 ERR_UNIMPLEMENTED = "ERR_CUSTODY_UNIMPLEMENTED_TRANSPORT"
 ERR_REQUIRED = "ERR_SYNC_CUSTODY_REQUIRED"
 
@@ -342,8 +380,14 @@ def verify_fresh_read(
     min_seq: int = 0,
     retained_seq: int | None = None,
     retained_record_digest: str | None = None,
+    allow_unproven_advance: bool = False,
 ) -> dict[str, Any]:
-    """Verify a challenge-bound fresh read. A signed old response never proves freshness."""
+    """Verify a challenge-bound /1 fresh read.
+
+    A signed /1 response alone does NOT prove ancestry from a retained digest.
+    When `head_seq > retained_seq`, fails closed with ERR_CUSTODY_PROOF_REQUIRED
+    unless a caller explicitly opts out (never done by LocalCustodianClient).
+    """
     require(type(response) is dict and response.keys() == _READ_FIELDS, ERR_RECEIPT, "invalid read response fields")
     require(len(_canon(response)) <= MAX_READ_BYTES, ERR_RECEIPT, "read response exceeds size bound")
     require(response["version"] == READ_RESPONSE_VERSION, ERR_RECEIPT, "unsupported read version")
@@ -373,7 +417,199 @@ def verify_fresh_read(
             raise OperatorError(ERR_STALE, "custodian head behind retained reference pin")
         if seq == retained_seq and retained_record_digest is not None:
             require(response["head_record_digest"] == retained_record_digest, ERR_CHAIN, "conflicting receipt at retained seq")
+        if seq > retained_seq and not allow_unproven_advance:
+            raise OperatorError(ERR_PROOF, "higher-sequence /1 read lacks contiguous extension proof")
     return record
+
+
+def _check_step_monotonic(prior_rec: dict[str, Any], next_rec: dict[str, Any]) -> None:
+    require(next_rec["seq"] == prior_rec["seq"] + 1, ERR_CHAIN, "non-contiguous extension seq")
+    require(next_rec["predecessor_digest"] == _record_digest(prior_rec), ERR_CHAIN, "broken predecessor_digest link")
+    require(
+        next_rec["custodian_id"] == prior_rec["custodian_id"]
+        and next_rec["custodian_pub_hex"] == prior_rec["custodian_pub_hex"]
+        and next_rec["run_id"] == prior_rec["run_id"]
+        and next_rec["peer_id"] == prior_rec["peer_id"]
+        and next_rec["enrollment_digest"] == prior_rec["enrollment_digest"]
+        and next_rec["history_id"] == prior_rec["history_id"]
+        and next_rec["trust_sha256"] == prior_rec["trust_sha256"]
+        and next_rec["policy_digest"] == prior_rec["policy_digest"]
+        and next_rec["config_sha256"] == prior_rec["config_sha256"]
+        and next_rec["config_generation"] == prior_rec["config_generation"],
+        ERR_CHAIN, "extension record scope changed",
+    )
+    require(
+        next_rec["peer_generation"] >= prior_rec["peer_generation"]
+        and next_rec["round"] >= prior_rec["round"]
+        and next_rec["attempts_consumed"] >= prior_rec["attempts_consumed"]
+        and next_rec["new_witness_head"]["count"] >= prior_rec["new_witness_head"]["count"]
+        and next_rec["new_accepted_head"]["version"] >= prior_rec["new_accepted_head"]["version"]
+        and next_rec["new_accepted_head"]["count"] >= prior_rec["new_accepted_head"]["count"]
+        and next_rec["prior_witness_head"] == prior_rec["new_witness_head"]
+        and next_rec["prior_accepted_head"] == prior_rec["new_accepted_head"]
+        and next_rec["prior_state_sha256"] == prior_rec["new_state_sha256"],
+        ERR_CHAIN, "extension record continuity regression",
+    )
+
+
+def verify_extended_read(
+    response: Any,
+    *,
+    expected_pub_hex: str,
+    expected_run_id: str,
+    expected_peer_id: str,
+    expected_enrollment_digest: str,
+    expected_challenge: str,
+    from_seq: int,
+    from_record_digest: str,
+    max_steps: int = MAX_PROOF_STEP,
+) -> dict[str, Any]:
+    """Verify a challenge-bound /2 read carrying a contiguous extension proof.
+
+    Proves every single link from `(from_seq, from_record_digest)` through
+    `(head_seq, head_record_digest)`. Rejects missing, gapped, reordered,
+    duplicated, substituted, wrong-scope, wrong-key, stale, and oversized proofs.
+    """
+    require(type(response) is dict and response.keys() == _READ_V2_FIELDS, ERR_RECEIPT, "invalid /2 read fields")
+    require(len(_canon(response)) <= MAX_EXTENDED_READ_BYTES, ERR_RECEIPT, "/2 read exceeds byte bound")
+    require(response["version"] == EXTENDED_READ_VERSION, ERR_RECEIPT, "unsupported /2 read version")
+    require(contract.is_strict_int(from_seq, 1, MAX_CHAIN_SEQ), ERR_SCOPE, "invalid from_seq")
+    _check_hex64(from_record_digest, "from_record_digest")
+    _check_hex64(expected_challenge, "expected_challenge")
+    require(contract.is_strict_int(max_steps, 0, MAX_PROOF_STEP), ERR_SCOPE, "invalid max_steps")
+    require(response["challenge"] == expected_challenge, ERR_STALE, "/2 read challenge mismatch")
+    require(response["custodian_pub_hex"] == expected_pub_hex, ERR_AUTH, "/2 read custodian key mismatch")
+    require(response["run_id"] == expected_run_id, ERR_SCOPE, "/2 read run_id mismatch")
+    require(response["peer_id"] == expected_peer_id, ERR_SCOPE, "/2 read peer_id mismatch")
+    require(response["enrollment_digest"] == expected_enrollment_digest, ERR_SCOPE, "/2 read enrollment_digest mismatch")
+    require(response["from_seq"] == from_seq and response["from_record_digest"] == from_record_digest,
+            ERR_CHAIN, "/2 read anchor mismatch")
+    body = {k: v for k, v in response.items() if k != "signature"}
+    _verify_ed(expected_pub_hex, _READ_V2_DOMAIN, body, response["signature"])
+
+    head_seq = response["head_seq"]
+    head_digest = response["head_record_digest"]
+    require(contract.is_strict_int(head_seq, 1, MAX_CHAIN_SEQ), ERR_RECEIPT, "invalid head_seq")
+    _check_hex64(head_digest, "head_record_digest")
+    if head_seq < from_seq:
+        raise OperatorError(ERR_STALE, "custodian head behind retained anchor")
+    ext = response["extension_receipts"]
+    require(type(ext) is list and len(ext) <= max_steps, ERR_RECEIPT, "extension proof missing or oversized")
+    head_rec = verify_receipt(response["head_receipt"], expected_pub_hex=expected_pub_hex)
+    require(
+        head_rec["run_id"] == expected_run_id
+        and head_rec["peer_id"] == expected_peer_id
+        and head_rec["enrollment_digest"] == expected_enrollment_digest
+        and head_rec["custodian_id"] == response["custodian_id"]
+        and head_rec["seq"] == head_seq
+        and response["head_receipt"]["record_digest"] == head_digest,
+        ERR_RECEIPT, "/2 read disagrees with head receipt",
+    )
+    if head_seq == from_seq:
+        require(head_digest == from_record_digest, ERR_CHAIN, "conflicting receipt at retained seq")
+        require(len(ext) == 0, ERR_CHAIN, "unexpected extension receipts at equal seq")
+        return head_rec
+
+    expected_len = head_seq - from_seq
+    require(len(ext) == expected_len, ERR_CHAIN, "extension proof length disagrees with seq span")
+    prev_digest = from_record_digest
+    prev_rec: dict[str, Any] | None = None
+    for idx, step_receipt in enumerate(ext, 1):
+        step_rec = verify_receipt(step_receipt, expected_pub_hex=expected_pub_hex)
+        require(
+            step_rec["run_id"] == expected_run_id
+            and step_rec["peer_id"] == expected_peer_id
+            and step_rec["enrollment_digest"] == expected_enrollment_digest
+            and step_rec["custodian_id"] == response["custodian_id"]
+            and step_rec["seq"] == from_seq + idx
+            and step_rec["predecessor_digest"] == prev_digest,
+            ERR_CHAIN, "extension proof broken, gapped, reordered, or substituted",
+        )
+        if prev_rec is not None:
+            _check_step_monotonic(prev_rec, step_rec)
+        prev_digest = step_receipt["record_digest"]
+        prev_rec = step_rec
+    require(
+        ext[-1] == response["head_receipt"] and prev_digest == head_digest,
+        ERR_CHAIN, "extension proof tip disagrees with head receipt",
+    )
+    return head_rec
+
+
+def verify_lookup_response(
+    response: Any,
+    *,
+    expected_pub_hex: str,
+    expected_run_id: str,
+    expected_peer_id: str,
+    expected_enrollment_digest: str,
+    expected_request_id: str,
+    expected_challenge: str,
+) -> dict[str, Any] | None:
+    """Verify a challenge-bound lookup response for an idempotent request ID."""
+    require(type(response) is dict and response.keys() == _LOOKUP_FIELDS, ERR_RECEIPT, "invalid lookup fields")
+    require(len(_canon(response)) <= MAX_LOOKUP_BYTES, ERR_RECEIPT, "lookup response exceeds size bound")
+    require(response["version"] == LOOKUP_VERSION, ERR_RECEIPT, "unsupported lookup version")
+    _check_hex64(expected_challenge, "expected_challenge")
+    _check_hex64(expected_request_id, "expected_request_id")
+    require(response["challenge"] == expected_challenge, ERR_STALE, "lookup challenge mismatch")
+    require(response["custodian_pub_hex"] == expected_pub_hex, ERR_AUTH, "lookup key mismatch")
+    require(response["run_id"] == expected_run_id, ERR_SCOPE, "lookup run_id mismatch")
+    require(response["peer_id"] == expected_peer_id, ERR_SCOPE, "lookup peer_id mismatch")
+    require(response["enrollment_digest"] == expected_enrollment_digest, ERR_SCOPE, "lookup enrollment_digest mismatch")
+    require(response["request_id"] == expected_request_id, ERR_SCOPE, "lookup request_id mismatch")
+    require(type(response["found"]) is bool, ERR_RECEIPT, "lookup found must be boolean")
+    body = {k: v for k, v in response.items() if k != "signature"}
+    _verify_ed(expected_pub_hex, _LOOKUP_DOMAIN, body, response["signature"])
+    if not response["found"]:
+        require(response["receipt"] is None, ERR_RECEIPT, "not-found lookup must omit receipt")
+        return None
+    receipt = response["receipt"]
+    rec = verify_receipt(receipt, expected_pub_hex=expected_pub_hex)
+    require(
+        rec["custodian_id"] == response["custodian_id"]
+        and rec["run_id"] == expected_run_id
+        and rec["peer_id"] == expected_peer_id
+        and rec["enrollment_digest"] == expected_enrollment_digest
+        and rec["request_id"] == expected_request_id,
+        ERR_RECEIPT, "lookup receipt binding mismatch",
+    )
+    return receipt
+
+
+def _witness_request_digest(
+    *, expected_seq: int, expected_record_digest: str, witness_sha256: str, bundle_sha256: str
+) -> str:
+    return _dom_sha(_REQUEST_DOMAIN, {
+        "transition": "witness_signed",
+        "expected_seq": expected_seq,
+        "expected_record_digest": expected_record_digest,
+        "witness_sha256": witness_sha256,
+        "bundle_sha256": bundle_sha256,
+    })
+
+
+def _state_request_digest(
+    *,
+    transition: str,
+    expected_seq: int,
+    expected_record_digest: str,
+    old_state_sha256: str,
+    new_state_sha256: str,
+    package_sha256: str | None,
+    decision_sha256: str | None,
+    reason_sha256: str | None,
+) -> str:
+    return _dom_sha(_REQUEST_DOMAIN, {
+        "transition": transition,
+        "expected_seq": expected_seq,
+        "expected_record_digest": expected_record_digest,
+        "old_state_sha256": old_state_sha256,
+        "new_state_sha256": new_state_sha256,
+        "package_sha256": package_sha256,
+        "decision_sha256": decision_sha256,
+        "reason_sha256": reason_sha256,
+    })
 
 
 def _verify_witness_envelope(peer: dict[str, Any], raw: bytes) -> dict[str, Any]:
@@ -1116,6 +1352,133 @@ class Custodian:
         }
         return {**body, "signature": _sign_ed(key, _READ_DOMAIN, body)}
 
+    def fresh_read_extended(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        challenge: str,
+        from_seq: int,
+        from_record_digest: str,
+        max_steps: int = MAX_PROOF_STEP,
+    ) -> dict[str, Any]:
+        """Return a challenge-bound /2 read with contiguous extension proof from anchor."""
+        _check_hex64(run_id, "run_id")
+        c._check_node_id(peer_id, "peer_id")
+        _check_hex64(challenge, "challenge")
+        _check_hex64(from_record_digest, "from_record_digest")
+        require(contract.is_strict_int(from_seq, 1, MAX_CHAIN_SEQ), ERR_SCOPE, "invalid from_seq")
+        require(contract.is_strict_int(max_steps, 0, MAX_PROOF_STEP), ERR_SCOPE, "invalid max_steps")
+        with c.directory_lock(self.directory, shared=True):
+            cfg, _ = self._load_config()
+            key = self._load_key(cfg["custodian_pub_hex"])
+            pub_hex = cfg["custodian_pub_hex"]
+            with self._db_tx() as db:
+                _check_schema(db)
+                _load_meta(db, pub_hex)
+                enr_digest, _ = _load_enrollment(db, pub_hex, run_id)
+                chain_seq, chain_digest, _ = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest)
+                slot = self._get_head_locked(db, run_id, peer_id)
+                require(slot[0] == chain_seq and slot[1] == chain_digest, ERR_CHAIN, "slot_heads disagrees with journal")
+                if chain_seq < from_seq:
+                    # Return signed lower head honestly so client can classify ERR_CUSTODY_STALE_READ.
+                    target_seq = chain_seq
+                    ext_receipts: list[dict[str, Any]] = []
+                    head_row = db.execute(
+                        "SELECT record_digest, receipt_json FROM journal_records WHERE run_id=? AND peer_id=? AND seq=?",
+                        (run_id, peer_id, target_seq),
+                    ).fetchone()
+                    require(head_row is not None, ERR_CORRUPT, "head receipt missing")
+                    head_digest = str(head_row[0])
+                    head_receipt = c.parse_strict_json(head_row[1], max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT)
+                else:
+                    anchor_row = db.execute(
+                        "SELECT record_digest FROM journal_records WHERE run_id=? AND peer_id=? AND seq=?",
+                        (run_id, peer_id, from_seq),
+                    ).fetchone()
+                    require(anchor_row is not None and str(anchor_row[0]) == from_record_digest,
+                            ERR_CHAIN, "custodian history diverged from retained anchor")
+                    target_seq = min(chain_seq, from_seq + max_steps)
+                    rows = db.execute(
+                        "SELECT seq, record_digest, receipt_json FROM journal_records "
+                        "WHERE run_id=? AND peer_id=? AND seq>? AND seq<=? ORDER BY seq ASC",
+                        (run_id, peer_id, from_seq, target_seq),
+                    ).fetchall()
+                    ext_receipts = [
+                        c.parse_strict_json(r[2], max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT) for r in rows
+                    ]
+                    if target_seq == from_seq:
+                        head_digest = from_record_digest
+                        h_row = db.execute(
+                            "SELECT receipt_json FROM journal_records WHERE run_id=? AND peer_id=? AND seq=?",
+                            (run_id, peer_id, from_seq),
+                        ).fetchone()
+                        require(h_row is not None, ERR_CORRUPT, "anchor receipt missing")
+                        head_receipt = c.parse_strict_json(h_row[0], max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT)
+                    else:
+                        head_digest = str(rows[-1][1])
+                        head_receipt = ext_receipts[-1]
+        body = {
+            "version": EXTENDED_READ_VERSION,
+            "challenge": challenge,
+            "custodian_id": cfg["custodian_id"],
+            "custodian_pub_hex": pub_hex,
+            "run_id": run_id,
+            "peer_id": peer_id,
+            "enrollment_digest": enr_digest,
+            "from_seq": from_seq,
+            "from_record_digest": from_record_digest,
+            "head_seq": target_seq,
+            "head_record_digest": head_digest,
+            "head_receipt": head_receipt,
+            "extension_receipts": ext_receipts,
+        }
+        require(len(_canon(body)) + 256 <= MAX_EXTENDED_READ_BYTES, ERR_QUOTA, "/2 read exceeds size bound")
+        return {**body, "signature": _sign_ed(key, _READ_V2_DOMAIN, body)}
+
+    def lookup_request(
+        self,
+        *,
+        run_id: str,
+        peer_id: str,
+        request_id: str,
+        challenge: str,
+    ) -> dict[str, Any]:
+        """Challenge-bound authenticated lookup for an already committed request ID."""
+        _check_hex64(run_id, "run_id")
+        c._check_node_id(peer_id, "peer_id")
+        _check_hex64(request_id, "request_id")
+        _check_hex64(challenge, "challenge")
+        with c.directory_lock(self.directory, shared=True):
+            cfg, _ = self._load_config()
+            key = self._load_key(cfg["custodian_pub_hex"])
+            pub_hex = cfg["custodian_pub_hex"]
+            with self._db_tx() as db:
+                _check_schema(db)
+                _load_meta(db, pub_hex)
+                enr_digest, _ = _load_enrollment(db, pub_hex, run_id)
+                chain_seq, chain_digest, _ = _verify_chain_locked(db, pub_hex, run_id, peer_id, enr_digest)
+                slot = self._get_head_locked(db, run_id, peer_id)
+                require(slot[0] == chain_seq and slot[1] == chain_digest, ERR_CHAIN, "slot_heads disagrees with journal")
+                row = db.execute(
+                    "SELECT receipt_json FROM journal_records WHERE run_id=? AND peer_id=? AND request_id=?",
+                    (run_id, peer_id, request_id),
+                ).fetchone()
+                receipt = c.parse_strict_json(row[0], max_bytes=MAX_RECEIPT_BYTES, code=ERR_CORRUPT) if row else None
+        body = {
+            "version": LOOKUP_VERSION,
+            "challenge": challenge,
+            "custodian_id": cfg["custodian_id"],
+            "custodian_pub_hex": pub_hex,
+            "run_id": run_id,
+            "peer_id": peer_id,
+            "enrollment_digest": enr_digest,
+            "request_id": request_id,
+            "found": receipt is not None,
+            "receipt": receipt,
+        }
+        return {**body, "signature": _sign_ed(key, _LOOKUP_DOMAIN, body)}
+
     def verify_chain(self, *, run_id: str, peer_id: str) -> dict[str, Any]:
         _check_hex64(run_id, "run_id")
         c._check_node_id(peer_id, "peer_id")
@@ -1190,13 +1553,12 @@ class Custodian:
         require(contract.is_strict_int(expected_seq, 1, MAX_CHAIN_SEQ - 1), ERR_CAS, "invalid expected_seq")
         require(type(bundle_raw) is bytes and 1 <= len(bundle_raw) <= contract.MAX_BUNDLE_BYTES, ERR_SCOPE, "invalid bundle_raw")
 
-        req_digest = _dom_sha(_REQUEST_DOMAIN, {
-            "transition": "witness_signed",
-            "expected_seq": expected_seq,
-            "expected_record_digest": expected_record_digest,
-            "witness_sha256": sha256_bytes(witness_envelope).hex(),
-            "bundle_sha256": sha256_bytes(bundle_raw).hex(),
-        })
+        req_digest = _witness_request_digest(
+            expected_seq=expected_seq,
+            expected_record_digest=expected_record_digest,
+            witness_sha256=sha256_bytes(witness_envelope).hex(),
+            bundle_sha256=sha256_bytes(bundle_raw).hex(),
+        )
         with c.directory_lock(self.directory):
             cfg, _ = self._load_config()
             require(cfg["enabled"] is True, ERR_DISABLED, "custodian is disabled")
@@ -1303,16 +1665,16 @@ class Custodian:
             _check_hex64(package_sha256, "package_sha256")
         if decision_sha256 is not None:
             _check_hex64(decision_sha256, "decision_sha256")
-        req_digest = _dom_sha(_REQUEST_DOMAIN, {
-            "transition": transition,
-            "expected_seq": expected_seq,
-            "expected_record_digest": expected_record_digest,
-            "old_state_sha256": old_sha,
-            "new_state_sha256": new_sha,
-            "package_sha256": package_sha256,
-            "decision_sha256": decision_sha256,
-            "reason_sha256": r_sha,
-        })
+        req_digest = _state_request_digest(
+            transition=transition,
+            expected_seq=expected_seq,
+            expected_record_digest=expected_record_digest,
+            old_state_sha256=old_sha,
+            new_state_sha256=new_sha,
+            package_sha256=package_sha256,
+            decision_sha256=decision_sha256,
+            reason_sha256=r_sha,
+        )
 
         with c.directory_lock(self.directory):
             cfg, _ = self._load_config()
@@ -1340,6 +1702,16 @@ class Custodian:
                 inv = enr["inventory"]
                 peer = next(p for p in inv["topology"]["peers"] if p["peer_id"] == peer_id)
                 state = c.parse_strict_json(new_state_raw, max_bytes=MAX_STATE_BYTES, code=ERR_SCOPE)
+                # Closed 48C state schema + exact enrollment binding.
+                require(
+                    state.keys() in (_SYNC_STATE_BASE_FIELDS, _SYNC_STATE_WITH_ERRORS_FIELDS),
+                    ERR_SCOPE, "invalid sync state schema fields",
+                )
+                require(
+                    state.get("version") == "ailee-local-pull-state/1"
+                    and state.get("approval") == enr["approval_sha256"],
+                    ERR_SCOPE, "state version or approval digest mismatch",
+                )
                 require(
                     state.get("run_id") == run_id
                     and state.get("peer") == peer_id
@@ -1347,23 +1719,81 @@ class Custodian:
                     and state.get("config_generation") == inv["generation"],
                     ERR_SCOPE, "state binding disagrees with enrollment",
                 )
+                prior_state = (
+                    c.parse_strict_json(bytes(slot[5]), max_bytes=MAX_STATE_BYTES, code=ERR_CORRUPT)
+                    if slot[5] is not None else None
+                )
+                expected_rev = 1 if prior_state is None else prior_state["revision"] + 1
+                require(
+                    contract.is_strict_int(state.get("revision"), expected_rev, expected_rev),
+                    ERR_CONTINUITY, "state revision must increment by exactly 1",
+                )
+                require(state.get("phase") in ("idle", "poll", "commit", "recover"), ERR_SCOPE, "invalid state phase")
+                require(
+                    type(state.get("controls")) is list
+                    and state.get("generation") == peer["generation"] + len(state["controls"])
+                    and type(state.get("audit")) is list
+                    and type(state.get("retained")) is list and len(state["retained"]) <= 17
+                    and (state.get("cursor") == "" or _is_hex64(state.get("cursor")))
+                    and (state.get("selected") is None or _is_hex64(state.get("selected"))),
+                    ERR_SCOPE, "invalid sync state metadata",
+                )
+                max_att = min(lim["max_attempts_per_round"], 1 + inv["topology"]["max_retries"])
+                new_rem = state.get("remaining")
+                require(
+                    type(new_rem) is dict
+                    and (not state["round"] or (
+                        new_rem.keys() == {"index", "package"}
+                        and all(contract.is_strict_int(v, 0, max_att) for v in new_rem.values())
+                    )),
+                    ERR_CONTINUITY, "invalid remaining attempt budget",
+                )
                 new_round = state.get("round")
                 new_attempts = state.get("attempts")
                 new_gen = state.get("generation")
                 new_enabled = state.get("enabled")
                 new_exhausted = state.get("exhausted")
+                prior_round = int(slot[10])
+                prior_attempts = int(slot[11])
+                prior_gen = int(slot[2])
+                prior_enabled = bool(slot[3])
                 require(
-                    contract.is_strict_int(new_round, int(slot[10]), lim["max_rounds"])
-                    and contract.is_strict_int(new_attempts, int(slot[11]), lim["max_attempts_per_round"] * new_round)
-                    and contract.is_strict_int(new_gen, int(slot[2]), c.MAX_GENERATION)
+                    contract.is_strict_int(new_round, prior_round, min(lim["max_rounds"], prior_round + 1))
+                    and contract.is_strict_int(new_attempts, prior_attempts, lim["max_attempts_per_round"] * new_round)
+                    and contract.is_strict_int(new_gen, prior_gen, c.MAX_GENERATION)
                     and type(new_enabled) is bool
                     and contract.is_strict_int(new_exhausted, 0, 3),
                     ERR_CONTINUITY, "monotonic budget or generation violation",
                 )
+                if prior_state is None:
+                    require(
+                        transition == "state_sync"
+                        and new_round == 0 and new_attempts == 0
+                        and state["phase"] == "idle" and state["intent"] is None
+                        and new_gen == peer["generation"] and new_enabled == peer["enabled"]
+                        and state["controls"] == [] and state["audit"] == []
+                        and state["retained"] == [] and state["hold"] is None and new_exhausted == 0,
+                        ERR_CONTINUITY, "invalid initial sync state",
+                    )
+                require(
+                    len(state["audit"]) == new_round - int(state["phase"] != "idle"),
+                    ERR_CONTINUITY, "audit count disagrees with round and phase",
+                )
+                if prior_state is not None and new_round == prior_round and new_round > 0 and prior_state.get("remaining"):
+                    require(
+                        all(new_rem[k] <= prior_state["remaining"][k] for k in ("index", "package")),
+                        ERR_CONTINUITY, "remaining attempt budget cannot be refunded within a round",
+                    )
 
                 new_acc = _validate_accepted_head(_accepted_from_row(state["accepted"]))
                 prior_acc = last_rec["new_accepted_head"]
                 prior_wit = last_rec["new_witness_head"]
+                require(
+                    state.get("signed") == bytes(slot[6]).hex()
+                    and state.get("signed_count") == prior_wit["count"]
+                    and state.get("signed_digest") == prior_wit["checkpoint_digest"],
+                    ERR_CONTINUITY, "state signed head disagrees with custodian witness head",
+                )
                 require(new_acc["policy"] == prior_acc["policy"], ERR_SCOPE, "policy pin cannot change")
                 require(
                     new_acc["version"] >= prior_acc["version"]
@@ -1382,36 +1812,92 @@ class Custodian:
                 )
 
                 pending_digest = intent_digest(state.get("intent"))
+                prior_intent_digest = slot[9]
                 if transition == "disable":
-                    require(bool(slot[3]) is True and new_enabled is False and new_gen == int(slot[2]) + 1 and r_sha is not None,
-                            ERR_CONTINUITY, "invalid disable transition")
-                elif transition == "reenable":
-                    prior_state = c.parse_strict_json(bytes(slot[5]), max_bytes=MAX_STATE_BYTES, code=ERR_CORRUPT) if slot[5] is not None else {}
-                    transient_suspended = prior_state.get("hold") in ("ERR_TRANSPORT_UNAVAILABLE", "ERR_TRANSPORT_RATE_LIMITED")
                     require(
-                        (bool(slot[3]) is False or transient_suspended)
-                        and new_enabled is True and new_gen == int(slot[2]) + 1
-                        and slot[9] is None and pending_digest is None
-                        and state.get("hold") is None
+                        prior_enabled is True and new_enabled is False and new_gen == prior_gen + 1
+                        and r_sha is not None
+                        and new_acc == prior_acc and pending_digest == prior_intent_digest
+                        and new_round == prior_round and new_attempts == prior_attempts,
+                        ERR_CONTINUITY, "invalid disable transition",
+                    )
+                elif transition == "reenable":
+                    transient_suspended = prior_state is not None and prior_state.get("hold") in _TRANSIENT_HOLDS
+                    require(
+                        (prior_enabled is False or transient_suspended)
+                        and new_enabled is True and new_gen == prior_gen + 1
+                        and prior_intent_digest is None and pending_digest is None
+                        and state.get("hold") is None and new_exhausted == 0
+                        and new_acc == prior_acc and new_round == prior_round and new_attempts == prior_attempts
                         and new_round < lim["max_rounds"] and r_sha is not None,
                         ERR_CONTINUITY, "invalid reenable transition",
                     )
                 else:
-                    require(new_gen == int(slot[2]) and new_enabled == bool(slot[3]),
+                    require(new_gen == prior_gen and new_enabled == prior_enabled,
                             ERR_CONTINUITY, f"transition {transition} cannot alter generation or enablement")
                     if transition == "intent":
                         require(
-                            state.get("phase") == "commit" and pending_digest is not None
+                            new_enabled is True and new_acc == prior_acc
+                            and prior_state is not None and prior_state.get("phase") == "poll"
+                            and new_round == prior_round and new_attempts == prior_attempts
+                            and prior_intent_digest is None
+                            and state.get("phase") == "commit" and pending_digest is not None
                             and package_sha256 == state["intent"]["digest"]
                             and decision_sha256 == state["intent"]["target"]["decision"],
                             ERR_CONTINUITY, "invalid intent transition",
                         )
+                        target_acc = _validate_accepted_head(_accepted_from_row(state["intent"]["target"]))
+                        require(
+                            target_acc["count"] <= prior_wit["count"]
+                            and (target_acc["count"] != prior_wit["count"] or target_acc["head"] == prior_wit["head"]),
+                            ERR_CONTINUITY, "intent target exceeds custodian signed witness head",
+                        )
                     elif transition == "commit_complete":
-                        require(state.get("phase") == "idle" and pending_digest is None,
-                                ERR_CONTINUITY, "commit_complete must clear pending intent and return idle")
+                        require(
+                            prior_intent_digest is not None and prior_state is not None
+                            and new_round == prior_round and new_attempts == prior_attempts
+                            and state.get("phase") == "idle" and pending_digest is None
+                            and package_sha256 == prior_state["intent"]["digest"]
+                            and decision_sha256 == prior_state["intent"]["target"]["decision"]
+                            and new_acc == _accepted_from_row(prior_state["intent"]["target"]),
+                            ERR_CONTINUITY, "commit_complete disagrees with reserved intent",
+                        )
                     elif transition == "reserve_attempt":
-                        require(new_enabled is True and new_attempts >= int(slot[11]),
-                                ERR_CONTINUITY, "invalid reserve_attempt transition")
+                        require(
+                            new_enabled is True and new_acc == prior_acc
+                            and state.get("phase") == "poll"
+                            and new_round == prior_round
+                            and new_attempts == prior_attempts + 1
+                            and pending_digest == prior_intent_digest
+                            and prior_state is not None
+                            and prior_state.get("phase") == "poll"
+                            and sum(new_rem.values()) == sum(prior_state["remaining"].values()) - 1,
+                            ERR_CONTINUITY, "invalid reserve_attempt transition",
+                        )
+                    elif transition == "state_sync":
+                        require(
+                            new_acc == prior_acc and new_attempts == prior_attempts,
+                            ERR_CONTINUITY, "state_sync cannot advance accepted head or alter attempts",
+                        )
+                        if prior_state is not None:
+                            if new_round == prior_round + 1:
+                                require(
+                                    prior_state.get("phase") == "idle"
+                                    and state.get("phase") in ("poll", "recover"),
+                                    ERR_CONTINUITY, "invalid round admission in state_sync",
+                                )
+                            else:
+                                require(
+                                    prior_state.get("phase") != "idle" and state.get("phase") == "idle",
+                                    ERR_CONTINUITY, "same-round state_sync must finish to idle",
+                                )
+                        if prior_intent_digest is not None and pending_digest != prior_intent_digest:
+                            require(
+                                pending_digest is None
+                                and state.get("phase") == "idle"
+                                and state.get("hold") == "ERR_INTERCHANGE_CONFLICT",
+                                ERR_CONTINUITY, "state_sync cannot clear unresolved intent",
+                            )
 
                 # Enforce 16 MiB database quota before writing.
                 db_size = (self.directory / "custodian.db").stat().st_size
@@ -1466,39 +1952,233 @@ class Custodian:
 class LocalCustodianClient:
     """W-side client wrapping an isolated local Custodian directory.
 
-    Verifies every fresh read with a random caller challenge and every receipt
-    cryptographically against W's independently enrolled `CustodianPin`.
-    Never reads `custodian.key`. Always reports `independent_host=False`.
+    Durably retains per-peer verified `(seq, record_digest)` heads and bounded
+    in-flight pending request preconditions inside a protected `state_dir`
+    (`client-state.json`, mode 0600, OS-locked across concurrent readers and
+    process restarts). Never resets to enrollment genesis on ordinary restart.
+
+    Verifies every head advance via bounded `/2` contiguous extension proofs
+    from the exact retained `(seq, record_digest)` anchor, and recovers exact
+    idempotent receipts via challenge-authenticated `lookup_request` without
+    moving retained heads backward. Never reads `custodian.key`.
+    Always reports `independent_host=False`.
     """
 
     is_disposable = False
     mode = "local_custodian_single_host"
 
-    def __init__(self, custodian_dir: Path, pin: CustodianPin) -> None:
+    def __init__(
+        self,
+        custodian_dir: Path,
+        pin: CustodianPin,
+        *,
+        state_dir: Path,
+        create_state: bool = False,
+    ) -> None:
         require(isinstance(pin, CustodianPin), ERR_SCOPE, "valid CustodianPin required")
+        require(type(create_state) is bool, ERR_SCOPE, "create_state must be boolean")
+        c._check_disjoint_paths([custodian_dir, state_dir], "custodian and client state")
         self.root = custodian_dir
+        self.state_dir = state_dir
         self.pin = pin
+        self._pin_sha256 = sha256_bytes(_canon(pin.to_dict())).hex()
         self._custodian = Custodian(custodian_dir)
-        self._retained: dict[str, tuple[int, str]] = {
-            pid: (1, pin.initial_receipts[pid]["record_digest"]) for pid in pin.peer_ids
-        }
+        self._state_path = state_dir / "client-state.json"
+        if create_state:
+            c.require_non_root()
+            require(not state_dir.exists() and not state_dir.is_symlink(), "ERR_OP_EXISTS", "client state_dir exists")
+            state_dir.mkdir(mode=0o700)
+            init_doc = {
+                "version": CLIENT_STATE_VERSION,
+                "pin_sha256": self._pin_sha256,
+                "custodian_id": pin.custodian_id,
+                "custodian_pub_hex": pin.custodian_pub_hex,
+                "run_id": pin.run_id,
+                "enrollment_digest": pin.enrollment_digest,
+                "retained": {
+                    pid: {"seq": 1, "record_digest": pin.initial_receipts[pid]["record_digest"]}
+                    for pid in pin.peer_ids
+                },
+                "pending": {pid: {} for pid in pin.peer_ids},
+            }
+            c.atomic_write_new_mode(self._state_path, c.encode_canonical_json(init_doc), 0o600)
+            c.sync_directory(state_dir.parent)
+        else:
+            with c.directory_lock(self.state_dir):
+                self._load_client_state_locked()
 
-    def _refresh_verified(self, peer_id: str) -> dict[str, Any]:
+    def _load_client_state_locked(self) -> dict[str, Any]:
+        c.require_non_root()
+        try:
+            c.check_private_dir(self.state_dir, code=ERR_CLIENT_CORRUPT)
+        except OperatorError as exc:
+            if exc.code == "ERR_OP_STATE_MISSING":
+                raise OperatorError(ERR_CLIENT_MISSING, "client state_dir missing") from exc
+            raise OperatorError(ERR_CLIENT_CORRUPT, exc.detail) from exc
+        if not self._state_path.exists() and not self._state_path.is_symlink():
+            raise OperatorError(ERR_CLIENT_MISSING, "client-state.json missing")
+        raw, _ = c.read_checked_file(self._state_path, MAX_CLIENT_STATE_BYTES, secret=True, code=ERR_CLIENT_CORRUPT)
+        doc = c.parse_strict_json(raw, max_bytes=MAX_CLIENT_STATE_BYTES, code=ERR_CLIENT_CORRUPT)
+        require(doc.keys() == _CLIENT_STATE_FIELDS, ERR_CLIENT_CORRUPT, "invalid client state fields")
+        require(
+            doc["version"] == CLIENT_STATE_VERSION
+            and doc["pin_sha256"] == self._pin_sha256
+            and doc["custodian_id"] == self.pin.custodian_id
+            and doc["custodian_pub_hex"] == self.pin.custodian_pub_hex
+            and doc["run_id"] == self.pin.run_id
+            and doc["enrollment_digest"] == self.pin.enrollment_digest,
+            ERR_CLIENT_CORRUPT, "client state pin binding mismatch",
+        )
+        ret = doc["retained"]
+        pend = doc["pending"]
+        require(
+            type(ret) is dict and set(ret.keys()) == set(self.pin.peer_ids)
+            and type(pend) is dict and set(pend.keys()) == set(self.pin.peer_ids),
+            ERR_CLIENT_CORRUPT, "client state peer sets mismatch",
+        )
+        for pid in self.pin.peer_ids:
+            entry = ret[pid]
+            require(
+                type(entry) is dict and entry.keys() == {"seq", "record_digest"}
+                and contract.is_strict_int(entry["seq"], 1, MAX_CHAIN_SEQ)
+                and _is_hex64_nz(entry["record_digest"]),
+                ERR_CLIENT_CORRUPT, "invalid retained anchor entry",
+            )
+            pmap = pend[pid]
+            require(type(pmap) is dict and len(pmap) <= MAX_PENDING_REQUESTS_PER_PEER, ERR_CLIENT_CORRUPT, "invalid pending map")
+            for rid, pval in pmap.items():
+                require(
+                    _is_hex64_nz(rid) and type(pval) is dict
+                    and pval.keys() == {"transition", "expected_seq", "expected_record_digest", "request_digest"}
+                    and pval["transition"] in _TRANSITIONS
+                    and contract.is_strict_int(pval["expected_seq"], 1, MAX_CHAIN_SEQ - 1)
+                    and _is_hex64_nz(pval["expected_record_digest"])
+                    and _is_hex64_nz(pval["request_digest"]),
+                    ERR_CLIENT_CORRUPT, "invalid pending request record",
+                )
+        return doc
+
+    def _save_client_state_locked(self, doc: dict[str, Any]) -> None:
+        raw = c.encode_canonical_json(doc)
+        require(len(raw) <= MAX_CLIENT_STATE_BYTES, ERR_QUOTA, "client state exceeded bound")
+        c.atomic_replace_private(self._state_path, raw)
+
+    def _walk_extension_locked(self, peer_id: str, from_seq: int, from_digest: str, *, target_seq: int | None = None) -> tuple[int, str, dict[str, Any]]:
+        """Walk bounded contiguous /2 extension proof pages from exact anchor."""
+        cur_seq, cur_digest = from_seq, from_digest
+        last_rec: dict[str, Any] | None = None
+        for _ in range((MAX_CHAIN_SEQ // MAX_PROOF_STEP) + 2):
+            step_cap = MAX_PROOF_STEP if target_seq is None else min(MAX_PROOF_STEP, max(0, target_seq - cur_seq))
+            challenge = secrets.token_hex(32)
+            resp = self._custodian.fresh_read_extended(
+                run_id=self.pin.run_id,
+                peer_id=peer_id,
+                challenge=challenge,
+                from_seq=cur_seq,
+                from_record_digest=cur_digest,
+                max_steps=step_cap,
+            )
+            last_rec = verify_extended_read(
+                resp,
+                expected_pub_hex=self.pin.custodian_pub_hex,
+                expected_run_id=self.pin.run_id,
+                expected_peer_id=peer_id,
+                expected_enrollment_digest=self.pin.enrollment_digest,
+                expected_challenge=challenge,
+                from_seq=cur_seq,
+                from_record_digest=cur_digest,
+                max_steps=step_cap,
+            )
+            new_seq = int(resp["head_seq"])
+            new_digest = str(resp["head_record_digest"])
+            if new_seq == cur_seq:
+                return cur_seq, cur_digest, last_rec
+            cur_seq, cur_digest = new_seq, new_digest
+            if target_seq is not None and cur_seq == target_seq:
+                return cur_seq, cur_digest, last_rec
+            if len(resp["extension_receipts"]) < step_cap:
+                return cur_seq, cur_digest, last_rec
+        raise OperatorError(ERR_CHAIN, "extension proof exceeded maximum chain span")
+
+    def _refresh_locked(self, doc: dict[str, Any], peer_id: str) -> tuple[int, str, dict[str, Any]]:
+        anchor = doc["retained"][peer_id]
+        new_seq, new_digest, rec = self._walk_extension_locked(peer_id, anchor["seq"], anchor["record_digest"])
+        if new_seq > anchor["seq"]:
+            doc["retained"][peer_id] = {"seq": new_seq, "record_digest": new_digest}
+            self._save_client_state_locked(doc)
+        return new_seq, new_digest, rec
+
+    def _verify_and_integrate_receipt_locked(
+        self,
+        doc: dict[str, Any],
+        peer_id: str,
+        receipt: dict[str, Any],
+        *,
+        expected_transition: str,
+        expected_request_id: str,
+        expected_request_digest_fn: Any,
+        expected_cas: tuple[int, str] | None = None,
+    ) -> dict[str, Any]:
+        rec = verify_receipt(receipt, expected_pub_hex=self.pin.custodian_pub_hex)
+        rec_digest = str(receipt["record_digest"])
+        require(
+            rec["custodian_id"] == self.pin.custodian_id
+            and rec["run_id"] == self.pin.run_id
+            and rec["peer_id"] == peer_id
+            and rec["enrollment_digest"] == self.pin.enrollment_digest
+            and rec["history_id"] == self.pin.history_ids[peer_id]
+            and rec["trust_sha256"] == self.pin.trust_sha256s[peer_id]
+            and rec["policy_digest"] == self.pin.policy_digests[peer_id]
+            and rec["config_sha256"] == self.pin.config_sha256
+            and rec["config_generation"] == self.pin.config_generation
+            and rec["transition"] == expected_transition
+            and rec["request_id"] == expected_request_id,
+            ERR_RECEIPT, "receipt scope, transition, or request_id mismatch",
+        )
+        prior_seq = rec["seq"] - 1
+        prior_digest = rec["predecessor_digest"]
+        if expected_cas is not None:
+            require((prior_seq, prior_digest) == expected_cas, ERR_CONFLICT, "receipt CAS precondition mismatch")
+        want_req_digest = expected_request_digest_fn(prior_seq, prior_digest)
+        require(rec["request_digest"] == want_req_digest, ERR_CONFLICT, "request_id reused with conflicting operation bytes")
+
+        anchor = doc["retained"][peer_id]
+        ret_seq, ret_digest = anchor["seq"], anchor["record_digest"]
+        if rec["seq"] > ret_seq:
+            # Verify contiguous extension from retained anchor through this receipt.
+            if rec["seq"] == ret_seq + 1:
+                require(prior_digest == ret_digest, ERR_CHAIN, "new receipt does not extend retained anchor")
+            else:
+                tip_seq, tip_digest, _ = self._walk_extension_locked(
+                    peer_id, ret_seq, ret_digest, target_seq=rec["seq"]
+                )
+                require(tip_seq == rec["seq"] and tip_digest == rec_digest, ERR_CHAIN, "receipt not on retained extension")
+            doc["retained"][peer_id] = {"seq": rec["seq"], "record_digest": rec_digest}
+        elif rec["seq"] == ret_seq:
+            require(rec_digest == ret_digest, ERR_CHAIN, "conflicting receipt at retained seq")
+        else:
+            # Older valid idempotent receipt: prove it lies on retained ancestry,
+            # and NEVER move the retained head backward.
+            tip_seq, tip_digest, _ = self._walk_extension_locked(
+                peer_id, rec["seq"], rec_digest, target_seq=ret_seq
+            )
+            require(tip_seq == ret_seq and tip_digest == ret_digest, ERR_CHAIN, "older receipt is not an ancestor of retained head")
+        return rec
+
+    def _lookup_verified_locked(self, peer_id: str, request_id: str) -> dict[str, Any] | None:
         challenge = secrets.token_hex(32)
-        resp = self._custodian.fresh_read(run_id=self.pin.run_id, peer_id=peer_id, challenge=challenge)
-        ret_seq, ret_digest = self._retained[peer_id]
-        record = verify_fresh_read(
+        resp = self._custodian.lookup_request(
+            run_id=self.pin.run_id, peer_id=peer_id, request_id=request_id, challenge=challenge
+        )
+        return verify_lookup_response(
             resp,
             expected_pub_hex=self.pin.custodian_pub_hex,
             expected_run_id=self.pin.run_id,
             expected_peer_id=peer_id,
             expected_enrollment_digest=self.pin.enrollment_digest,
+            expected_request_id=request_id,
             expected_challenge=challenge,
-            retained_seq=ret_seq,
-            retained_record_digest=ret_digest,
         )
-        self._retained[peer_id] = (resp["head_seq"], resp["head_record_digest"])
-        return record
 
     def check(self, inventory: dict[str, Any], run_id: str) -> None:
         require(run_id == self.pin.run_id, ERR_SCOPE, "run_id disagrees with custodian pin")
@@ -1508,18 +2188,25 @@ class LocalCustodianClient:
         )
         enr_digest = self._custodian.check_enrollment(run_id=run_id, inventory=inventory)
         require(enr_digest == self.pin.enrollment_digest, ERR_SCOPE, "enrollment_digest mismatch")
-        for pid in self.pin.peer_ids:
-            self._refresh_verified(pid)
+        with c.directory_lock(self.state_dir):
+            doc = self._load_client_state_locked()
+            for pid in self.pin.peer_ids:
+                self._refresh_locked(doc, pid)
 
     def fresh_read(self, peer_id: str, *, min_seq: int = 0) -> dict[str, Any]:
-        rec = self._refresh_verified(peer_id)
-        require(rec["seq"] >= min_seq, ERR_STALE, "custodian head behind required seq")
-        return rec
+        c._check_node_id(peer_id, "peer_id")
+        with c.directory_lock(self.state_dir):
+            doc = self._load_client_state_locked()
+            seq, _, rec = self._refresh_locked(doc, peer_id)
+            require(seq >= min_seq, ERR_STALE, "custodian head behind required seq")
+            return rec
 
     def signed(self, peer: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
         pid = c._check_node_id(peer["peer_id"], "peer_id")
-        rec = self._refresh_verified(pid)
-        raw, _, _, _ = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+        with c.directory_lock(self.state_dir):
+            doc = self._load_client_state_locked()
+            _, _, rec = self._refresh_locked(doc, pid)
+            raw, _, _, _ = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
         cp = _verify_witness_envelope(peer, raw)
         require(
             sha256_bytes(raw).hex() == rec["new_witness_head"]["envelope_sha256"]
@@ -1529,36 +2216,102 @@ class LocalCustodianClient:
         )
         return raw, cp
 
-    def record_signed(self, peer: dict[str, Any], witness_envelope: bytes, *, bundle_raw: bytes, request_id: str | None = None) -> dict[str, Any]:
+    def record_signed(
+        self,
+        peer: dict[str, Any],
+        witness_envelope: bytes,
+        *,
+        bundle_raw: bytes,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
         pid = c._check_node_id(peer["peer_id"], "peer_id")
-        rec = self._refresh_verified(pid)
-        req_id = request_id or _dom_sha(_REQUEST_DOMAIN, {
-            "run_id": self.pin.run_id, "peer_id": pid, "transition": "witness_signed",
-            "seq": rec["seq"], "witness_sha256": sha256_bytes(witness_envelope).hex(),
-        })
-        receipt = self._custodian.record_witness_signed(
-            run_id=self.pin.run_id,
-            peer_id=pid,
-            witness_envelope=witness_envelope,
-            bundle_raw=bundle_raw,
-            expected_seq=rec["seq"],
-            expected_record_digest=self._retained[pid][1],
-            request_id=req_id,
-        )
-        new_rec = verify_receipt(receipt, expected_pub_hex=self.pin.custodian_pub_hex)
-        require(
-            new_rec["run_id"] == self.pin.run_id and new_rec["peer_id"] == pid
-            and new_rec["enrollment_digest"] == self.pin.enrollment_digest
-            and new_rec["seq"] >= rec["seq"],
-            ERR_RECEIPT, "returned witness receipt failed binding checks",
-        )
-        self._retained[pid] = (new_rec["seq"], receipt["record_digest"])
-        return receipt
+        wit_sha = sha256_bytes(witness_envelope).hex()
+        bun_sha = sha256_bytes(bundle_raw).hex()
+        expected_cp = _verify_witness_envelope(peer, witness_envelope)
+        expected_w_head = _witness_head(witness_envelope, expected_cp)
+
+        def req_digest_for(exp_seq: int, exp_digest: str) -> str:
+            return _witness_request_digest(
+                expected_seq=exp_seq, expected_record_digest=exp_digest,
+                witness_sha256=wit_sha, bundle_sha256=bun_sha,
+            )
+
+        with c.directory_lock(self.state_dir):
+            doc = self._load_client_state_locked()
+            if request_id is not None:
+                _check_hex64(request_id, "request_id")
+                found = self._lookup_verified_locked(pid, request_id)
+                if found is not None:
+                    pend_entry = doc["pending"][pid].get(request_id)
+                    exp_cas = (
+                        (pend_entry["expected_seq"], pend_entry["expected_record_digest"])
+                        if pend_entry is not None else None
+                    )
+                    old_ret = dict(doc["retained"][pid])
+                    rec = self._verify_and_integrate_receipt_locked(
+                        doc, pid, found,
+                        expected_transition="witness_signed",
+                        expected_request_id=request_id,
+                        expected_request_digest_fn=req_digest_for,
+                        expected_cas=exp_cas,
+                    )
+                    require(rec["new_witness_head"] == expected_w_head, ERR_RECEIPT, "witness head mismatch")
+                    popped = doc["pending"][pid].pop(request_id, None)
+                    if popped is not None or doc["retained"][pid] != old_ret:
+                        self._save_client_state_locked(doc)
+                    return found
+
+            pend_entry = doc["pending"][pid].get(request_id) if request_id is not None else None
+            if pend_entry is not None:
+                exp_seq = pend_entry["expected_seq"]
+                exp_digest = pend_entry["expected_record_digest"]
+                require(pend_entry["transition"] == "witness_signed"
+                        and pend_entry["request_digest"] == req_digest_for(exp_seq, exp_digest),
+                        ERR_CONFLICT, "pending request_id disagrees with operation bytes")
+                req_id = request_id
+            else:
+                exp_seq, exp_digest, _ = self._refresh_locked(doc, pid)
+                req_id = request_id or _dom_sha(_REQUEST_DOMAIN, {
+                    "run_id": self.pin.run_id, "peer_id": pid, "transition": "witness_signed",
+                    "seq": exp_seq, "witness_sha256": wit_sha, "bundle_sha256": bun_sha,
+                })
+                # Persist exact pending CAS precondition before sending write.
+                require(len(doc["pending"][pid]) < MAX_PENDING_REQUESTS_PER_PEER, ERR_QUOTA, "pending request cap reached")
+                doc["pending"][pid][req_id] = {
+                    "transition": "witness_signed",
+                    "expected_seq": exp_seq,
+                    "expected_record_digest": exp_digest,
+                    "request_digest": req_digest_for(exp_seq, exp_digest),
+                }
+                self._save_client_state_locked(doc)
+
+            receipt = self._custodian.record_witness_signed(
+                run_id=self.pin.run_id,
+                peer_id=pid,
+                witness_envelope=witness_envelope,
+                bundle_raw=bundle_raw,
+                expected_seq=exp_seq,
+                expected_record_digest=exp_digest,
+                request_id=req_id,
+            )
+            rec = self._verify_and_integrate_receipt_locked(
+                doc, pid, receipt,
+                expected_transition="witness_signed",
+                expected_request_id=req_id,
+                expected_request_digest_fn=req_digest_for,
+                expected_cas=(exp_seq, exp_digest),
+            )
+            require(rec["new_witness_head"] == expected_w_head, ERR_RECEIPT, "witness head mismatch")
+            doc["pending"][pid].pop(req_id, None)
+            self._save_client_state_locked(doc)
+            return receipt
 
     def compare(self, pid: str, raw: bytes) -> None:
-        rec = self._refresh_verified(pid)
-        _, blob, seq, r_digest = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
-        require(seq == rec["seq"] and r_digest == self._retained[pid][1], ERR_CAS, "custodian head moved during compare")
+        with c.directory_lock(self.state_dir):
+            doc = self._load_client_state_locked()
+            seq, r_digest, rec = self._refresh_locked(doc, pid)
+            _, blob, cur_seq, cur_digest = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+        require(cur_seq == seq and cur_digest == r_digest, ERR_CAS, "custodian head moved during compare")
         require(blob is not None and blob == raw and sha256_bytes(raw).hex() == rec["new_state_sha256"],
                 ERR_SPLIT, "local state disagrees with authenticated custodian record")
 
@@ -1574,41 +2327,119 @@ class LocalCustodianClient:
         decision_sha256: str | None = None,
         reason: str | None = None,
     ) -> dict[str, Any]:
-        rec = self._refresh_verified(pid)
-        if old is not None:
-            self.compare(pid, old)
-        else:
-            _, blob, _, _ = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
-            require(blob is None and rec["new_state_sha256"] == ZERO32, ERR_SPLIT, "custodian already initialized")
+        old_sha = sha256_bytes(old).hex() if old is not None else ZERO32
+        new_sha = sha256_bytes(new).hex()
+        r_sha = reason_digest(reason) if reason is not None else None
         parsed = c.parse_strict_json(new, max_bytes=MAX_STATE_BYTES, code=ERR_SCOPE)
+        rev = parsed.get("revision", 0) if type(parsed) is dict else None
+        require(contract.is_strict_int(rev, 0, (1 << 63) - 1), ERR_SCOPE, "invalid state revision")
         req_id = request_id or make_request_id(
-            self.pin.run_id, pid, transition, int(parsed.get("revision", 0)), sha256_bytes(new).hex()
+            self.pin.run_id, pid, transition, rev, new_sha
         )
-        receipt = self._custodian.commit_state_transition(
-            run_id=self.pin.run_id,
-            peer_id=pid,
-            transition=transition,
-            expected_seq=rec["seq"],
-            expected_record_digest=self._retained[pid][1],
-            request_id=req_id,
-            old_state_raw=old,
-            new_state_raw=new,
-            package_sha256=package_sha256,
-            decision_sha256=decision_sha256,
-            reason=reason,
-        )
-        new_rec = verify_receipt(receipt, expected_pub_hex=self.pin.custodian_pub_hex)
-        require(
-            new_rec["run_id"] == self.pin.run_id and new_rec["peer_id"] == pid
-            and new_rec["enrollment_digest"] == self.pin.enrollment_digest
-            and new_rec["new_state_sha256"] == sha256_bytes(new).hex(),
-            ERR_RECEIPT, "returned receipt failed state binding checks",
-        )
-        self._retained[pid] = (new_rec["seq"], receipt["record_digest"])
-        return receipt
+        _check_hex64(req_id, "request_id")
+
+        def req_digest_for(exp_seq: int, exp_digest: str) -> str:
+            return _state_request_digest(
+                transition=transition,
+                expected_seq=exp_seq,
+                expected_record_digest=exp_digest,
+                old_state_sha256=old_sha,
+                new_state_sha256=new_sha,
+                package_sha256=package_sha256,
+                decision_sha256=decision_sha256,
+                reason_sha256=r_sha,
+            )
+
+        with c.directory_lock(self.state_dir):
+            doc = self._load_client_state_locked()
+            found = self._lookup_verified_locked(pid, req_id)
+            if found is not None:
+                pend_entry = doc["pending"][pid].get(req_id)
+                exp_cas = (
+                    (pend_entry["expected_seq"], pend_entry["expected_record_digest"])
+                    if pend_entry is not None else None
+                )
+                old_ret = dict(doc["retained"][pid])
+                rec = self._verify_and_integrate_receipt_locked(
+                    doc, pid, found,
+                    expected_transition=transition,
+                    expected_request_id=req_id,
+                    expected_request_digest_fn=req_digest_for,
+                    expected_cas=exp_cas,
+                )
+                require(
+                    rec["prior_state_sha256"] == old_sha and rec["new_state_sha256"] == new_sha
+                    and rec["package_sha256"] == package_sha256
+                    and rec["decision_sha256"] == decision_sha256
+                    and rec["reason_sha256"] == r_sha,
+                    ERR_RECEIPT, "recovered receipt payload mismatch",
+                )
+                popped = doc["pending"][pid].pop(req_id, None)
+                if popped is not None or doc["retained"][pid] != old_ret:
+                    self._save_client_state_locked(doc)
+                return found
+
+            pend_entry = doc["pending"][pid].get(req_id)
+            if pend_entry is not None:
+                exp_seq = pend_entry["expected_seq"]
+                exp_digest = pend_entry["expected_record_digest"]
+                require(pend_entry["transition"] == transition
+                        and pend_entry["request_digest"] == req_digest_for(exp_seq, exp_digest),
+                        ERR_CONFLICT, "pending request_id disagrees with state transition bytes")
+            else:
+                exp_seq, exp_digest, rec = self._refresh_locked(doc, pid)
+                _, blob, cur_seq, cur_digest = self._custodian.get_slot_state(run_id=self.pin.run_id, peer_id=pid)
+                require(cur_seq == exp_seq and cur_digest == exp_digest, ERR_CAS, "custodian head moved during replace")
+                if old is not None:
+                    require(blob is not None and blob == old and old_sha == rec["new_state_sha256"],
+                            ERR_SPLIT, "local state disagrees with authenticated custodian record")
+                else:
+                    require(blob is None and rec["new_state_sha256"] == ZERO32, ERR_SPLIT, "custodian already initialized")
+                require(len(doc["pending"][pid]) < MAX_PENDING_REQUESTS_PER_PEER, ERR_QUOTA, "pending request cap reached")
+                doc["pending"][pid][req_id] = {
+                    "transition": transition,
+                    "expected_seq": exp_seq,
+                    "expected_record_digest": exp_digest,
+                    "request_digest": req_digest_for(exp_seq, exp_digest),
+                }
+                self._save_client_state_locked(doc)
+
+            receipt = self._custodian.commit_state_transition(
+                run_id=self.pin.run_id,
+                peer_id=pid,
+                transition=transition,
+                expected_seq=exp_seq,
+                expected_record_digest=exp_digest,
+                request_id=req_id,
+                old_state_raw=old,
+                new_state_raw=new,
+                package_sha256=package_sha256,
+                decision_sha256=decision_sha256,
+                reason=reason,
+            )
+            rec = self._verify_and_integrate_receipt_locked(
+                doc, pid, receipt,
+                expected_transition=transition,
+                expected_request_id=req_id,
+                expected_request_digest_fn=req_digest_for,
+                expected_cas=(exp_seq, exp_digest),
+            )
+            require(
+                rec["prior_state_sha256"] == old_sha and rec["new_state_sha256"] == new_sha
+                and rec["package_sha256"] == package_sha256
+                and rec["decision_sha256"] == decision_sha256
+                and rec["reason_sha256"] == r_sha,
+                ERR_RECEIPT, "returned receipt failed state binding checks",
+            )
+            doc["pending"][pid].pop(req_id, None)
+            self._save_client_state_locked(doc)
+            return receipt
 
     def retained_head(self, pid: str) -> tuple[int, str]:
-        return self._retained[pid]
+        with c.directory_lock(self.state_dir, shared=True):
+            doc = self._load_client_state_locked()
+            entry = doc["retained"][pid]
+            return int(entry["seq"]), str(entry["record_digest"])
 
 
 def _cli(argv: list[str] | None = None) -> int:

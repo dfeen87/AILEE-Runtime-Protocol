@@ -63,6 +63,7 @@ def open_run(directory, *, run_id, expected_config_sha256, expected_generation,
     require(authorize is True and type(create) is bool, "ERR_SYNC_AUTHORIZATION")
     if disposable_test is True:
         require(type(reference) is DisposableReference and custodian_pin is None, REF_ERROR)
+        c._check_disjoint_paths([directory, reference.root], "reference")
     else:
         require(
             disposable_test is False
@@ -72,7 +73,7 @@ def open_run(directory, *, run_id, expected_config_sha256, expected_generation,
             ERR_REQUIRED,
             "independent custody required; disposable fallback refused",
         )
-    c._check_disjoint_paths([directory, reference.root], "reference")
+        c._check_disjoint_paths([directory, reference.root, reference.state_dir], "reference")
     c._check_hex64_nonzero(run_id, "run ID")
     with c.directory_lock(directory):
         cfg, digest = c.load_component_config(directory, expected_role="relying")
@@ -146,7 +147,7 @@ class _Run:
                                           reason=reason, round=state["round"]))
             state.update(enabled=True, generation=expected_generation + 1, exhausted=0, hold=None)
             if state["phase"] == "poll":
-                worker.finish(state, "discarded")
+                worker.finish(state, "discarded", transition="reenable", reason=reason)
             else:
                 worker.save(state, transition="reenable", reason=reason)
             worker.generation = state["generation"]
@@ -451,7 +452,7 @@ class _Peer:
             state.update(accepted=target, intent=None)
             return self.finish(state, receipt["delivery"], receipt=receipt, recovered=recovery)
 
-    def finish(self, state, status, *, error=None, receipt=None, recovered=False):
+    def finish(self, state, status, *, error=None, receipt=None, recovered=False, transition=None, reason=None):
         if error in TRANSIENT:
             state["exhausted"] += 1
             if state["exhausted"] >= 3:
@@ -471,7 +472,7 @@ class _Peer:
                       package_sha256=receipt["package_sha256"],
                       decision_sha256=receipt["decision_sha256"])
         else:
-            self.save(state, transition="state_sync")
+            self.save(state, transition=transition or "state_sync", reason=reason)
         self.due = time.monotonic_ns() + self.run.interval
         if receipt and time.monotonic_ns() >= state["deadline_ns"]:
             return _public("blocked", run=self.run, peer_id=self.pid, error=DEADLINE)
