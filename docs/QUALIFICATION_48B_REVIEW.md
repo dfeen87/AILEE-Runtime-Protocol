@@ -85,3 +85,11 @@ The final local gate passed 68 network tests plus the three separate
 bootstrap controls (71 total), including the eleven original failures.
 The staged whitespace check passed. No unresolved serious local finding
 from this review remained at the gate.
+
+A follow-up at `e512ccb734b464e4be1b9c0ca7cc6307ec5991df` exercised
+control loss after ownership transfer. Both a removed supervision marker
+and a renamed component directory left a disposable child alive beyond
+the one-second test bound. The child now checks the original directory
+identity and ownership, the leased run directory and the exact marker
+alongside the config and PID record. Both new failures passed after the
+fix, along with all five related bootstrap and lifecycle controls.

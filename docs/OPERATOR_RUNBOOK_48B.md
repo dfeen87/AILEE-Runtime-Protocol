@@ -99,7 +99,7 @@ during independent-node execution.
    | `pilots/network/__init__.py` | `753ef413af6017ab4370bd886939e37919285cce07004c269d1a5247c1741c3e` |
    | `pilots/network/__main__.py` | `ca991426109f2b1880ccc8b168919d022222c33f97bba302cde8c9c32b0e607e` |
    | `pilots/network/_sdk.py` | `efa31624aa2ed023e590b0f3ee7991f3245d75d601eaa4b7fe384e1c2aa7c720` |
-   | `pilots/network/_serve.py` | `cc8a214e14f49b854436ed2f335f2e9deed1850abf3b04c3aae553c938987735` |
+   | `pilots/network/_serve.py` | `854913709439bab03eba48b74d453c931ef53bbe2808de32c62856e3f3bfb988` |
    | `pilots/network/components.py` | `94da275d1049f43d61dfe36430d0fa7e2f44bcdb0c0ef2308a0312e966aac4d7` |
    | `pilots/network/handoff.py` | `2050092b4aeea9a23ce9f05acae947f77fce73a12c6cdd4299eeb8a9479890d8` |
    | `pilots/network/lifecycle.py` | `2ebf2a8ae263d1238a4e44fc8b51b92ad4ebe8083728ff676f493a0a79eb2463` |
@@ -241,8 +241,8 @@ Run each command under its designated non-root account. Every component starts
    provisioning. Never fabricate the marker. Keep any old outbox evidence.
    Start waits for exact readiness, durable PID record and transfer of the
    lifetime lease to the listener. Before transfer, parent loss closes the
-   control pipe. After transfer the child monitors the exact PID record and
-   config. Stop checks the lease, startup time, nonce, full command digest,
+   control pipe. After transfer the child monitors the component and run
+   directories, supervision marker, exact PID record and config. Stop checks the lease, startup time, nonce, full command digest,
    endpoint, generation and pins. It removes the record and waits for the
    lease to drain. It never signals a process looked up from a PID file.
    Missing or ambiguous identity with an active lease means unknown.

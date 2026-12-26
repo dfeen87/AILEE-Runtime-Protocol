@@ -21,14 +21,24 @@ def digest(path):
         return hashlib.sha256(stream.read(8193)).hexdigest()
 
 
+def owned_directory(path, expected):
+    info = os.lstat(path)
+    return (stat.S_ISDIR(info.st_mode) and os.path.samestat(info, expected)
+            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700)
+
+
 def supervise(lease, config, nonce):
     # Before transfer, EOF (including parent death) cancels even a partial start.
     try:
+        directory = os.getcwd()
+        owner = os.stat(".")
+        marker = hashlib.sha256(b"ailee-local-lease/1\n").hexdigest()
         if not select.select([0], [], [], 12)[0]:
             return
         expected = os.read(0, 65).decode("ascii")
         first = True
-        while (len(expected) == 64 and os.path.samestat(os.fstat(lease), os.lstat("run"))
+        while (len(expected) == 64 and owned_directory(directory, owner)
+               and owned_directory("run", os.fstat(lease)) and digest("run/managed") == marker
                and digest("config.json") == config and digest("run/server.pid.json") == expected):
             if first:
                 print(json.dumps({"managed": nonce, "pid": os.getpid()}), flush=True)

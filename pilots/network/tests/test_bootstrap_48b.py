@@ -45,3 +45,36 @@ def test_control_eof_cancels_unpublished_start(tmp_path):
             finally:
                 if p.poll() is None:
                     p.kill()
+
+
+@pytest.mark.parametrize("change", ["marker", "directory"])
+def test_supervision_cancels_on_control_loss(tmp_path, change):
+    from hashlib import sha256
+
+    component = tmp_path / "component"
+    run = component / "run"
+    component.mkdir(mode=0o700)
+    run.mkdir(mode=0o700)
+    for path, body in [(component / "config.json", b"{}"), (run / "server.pid.json", b"{}"),
+                       (run / "managed", b"ailee-local-lease/1\n")]:
+        c.atomic_write_new_mode(path, body)
+    script = tmp_path / "live.py"
+    script.write_text("import time\ntime.sleep(10)\n")
+    guard = Path(lifecycle.__file__).with_name("_serve.py")
+    digest = sha256(b"{}").hexdigest()
+    with c.directory_lock(run) as lease:
+        with subprocess.Popen([sys.executable, "-I", "-S", "-B", str(guard), str(lease),
+                               digest, "nonce", str(tmp_path), str(tmp_path), str(script)],
+                              cwd=component, pass_fds=(lease,), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+            try:
+                p.stdin.write(digest.encode())
+                p.stdin.flush()
+                assert json.loads(p.stdout.readline()) == dict(managed="nonce", pid=p.pid)
+                if change == "marker":
+                    (run / "managed").unlink()
+                else:
+                    component.rename(tmp_path / "moved")
+                assert p.wait(timeout=1) == 0
+            finally:
+                if p.poll() is None:
+                    p.kill()
