@@ -1,0 +1,137 @@
+name: Dual-clock v49 qualification
+on:
+  pull_request:
+    paths:
+      - 'pilots/bridge/**'
+      - 'pilots/network/**'
+      - 'pilots/interchange/**'
+      - 'pilots/execution_history/**'
+      - 'pilots/runtime_execution/**'
+      - 'sdk/ailee-verify/**'
+      - 'sdk/ailee-interop/**'
+      - 'src/ailee/dual_clock/**'
+      - 'include/ailee/dual_clock/**'
+      - 'src/heartbeat/**'
+      - 'src/tools/ailee_dual_clock_cli.cpp'
+      - 'CMakeLists.txt'
+      - 'requirements.txt'
+      - 'pyproject.toml'
+      - 'scripts/install_regtest_bitcoin_core.sh'
+      - 'docs/DUAL_CLOCK_BRIDGE_V49.md'
+      - 'docs/BRIDGE_SETTLEMENT_V49.md'
+      - 'docs/BRIDGE_PAIR_V49.md'
+      - '.github/workflows/bridge-v49.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge-regtest:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # The live v48 lab is deliberately pinned to the released verifier 1.2.0.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5bb81fa997e53ce11ec969912b7a082b14fec6de
+          path: v48-verifier-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake g++ pkg-config libssl-dev libcurl4-openssl-dev libzmq3-dev \
+            libjsoncpp-dev libyaml-cpp-dev librocksdb-dev zlib1g-dev libbz2-dev \
+            liblz4-dev libsnappy-dev libsecp256k1-dev
+      - name: Require all 49A–F bridge and isolated Bitcoin Core tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          RUN_ROOT="$(mktemp -d)"
+          RUN_ROOT="$(cd "$RUN_ROOT" && pwd -P)"
+          trap 'rm -rf "$RUN_ROOT"' EXIT
+          NODE_SOURCE="$(command -v node)"
+          mkdir -m 0700 "$RUN_ROOT/node-bin"
+          install -m 0500 "$NODE_SOURCE" "$RUN_ROOT/node-bin/node"
+          cmp "$NODE_SOURCE" "$RUN_ROOT/node-bin/node"
+          export PATH="$RUN_ROOT/node-bin:$PATH"
+          python -m venv "$RUN_ROOT/venv"
+          export PATH="$RUN_ROOT/venv/bin:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 AILEE_INTEROP_REQUIRE_HISTORY_TESTS=1 AILEE_REQUIRE_REGTEST=1
+          unset PYTHONPATH
+          python -m pip install -r requirements.txt 'sdk/ailee-interop[dev]'
+          rustup toolchain install 1.93.1 --profile minimal
+          cargo +1.93.1 install --locked --path v48-verifier-source/sdk/ailee-verify --root "$RUN_ROOT/live"
+          cargo +1.93.1 install --locked --path sdk/ailee-verify --root "$RUN_ROOT/offline"
+          export AILEE_VERIFY_BIN="$RUN_ROOT/live/bin/ailee-verify"
+          export BRIDGE_VERIFY="$RUN_ROOT/offline/bin/ailee-verify"
+          test "$("$AILEE_VERIFY_BIN" --version)" = 'ailee-verify 1.2.0'
+          test "$("$BRIDGE_VERIFY" --version)" = 'ailee-verify 1.3.0'
+          export BRIDGE_VERIFY_SHA256="$(sha256sum "$BRIDGE_VERIFY" | cut -d ' ' -f 1)"
+          cmake -S . -B "$RUN_ROOT/build" -DCMAKE_BUILD_TYPE=Release -DAILEE_USE_RUST_PROVER=OFF
+          cmake --build "$RUN_ROOT/build" --target ailee_dual_clock --parallel 2
+          export BRIDGE_CLOCK="$RUN_ROOT/build/ailee_dual_clock"
+          export BRIDGE_CLOCK_SHA256="$(sha256sum "$BRIDGE_CLOCK" | cut -d ' ' -f 1)"
+          ./scripts/install_regtest_bitcoin_core.sh "$RUN_ROOT/core"
+          export PATH="$RUN_ROOT/core:$PATH"
+          export CORE_DAEMON_SHA256="$(sha256sum "$RUN_ROOT/core/bitcoind" | cut -d ' ' -f 1)"
+          export CORE_CLI_SHA256="$(sha256sum "$RUN_ROOT/core/bitcoin-cli" | cut -d ' ' -f 1)"
+          # Restore ONLY the committed public Bridge/1 vector. New real
+          # A/B operator labs create their own fresh disposable credentials.
+          export BRIDGE_SAMPLE="$RUN_ROOT/fixture"
+          export BRIDGE_APPROVAL=fdc6f03340abda1fe76aec5f3fe085d1aac789926bfdca3f584a316169e38848
+          python -B -m pilots.bridge.tests.materialize_public_fixture "$BRIDGE_SAMPLE"
+          python -B -m pytest -o addopts='' -q -p no:cacheprovider \
+            --basetemp="$RUN_ROOT/bridge" --junitxml="$RUN_ROOT/bridge-qualification.xml" pilots/bridge/tests
+          python - "$RUN_ROOT/bridge-qualification.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          tests = list(ET.parse(sys.argv[1]).getroot().iter('testcase'))
+          assert len(tests) >= 140, f'Incomplete bridge suite: {len(tests)}'
+          assert not any(child.tag in {'skipped', 'failure', 'error'} for test in tests for child in test)
+          names = Counter((test.get('classname', '').split('.')[-1], test.get('name')) for test in tests)
+          for case in [('test_bridge', 'test_real_cli_reexport_restart_and_missing_file'),
+                       ('test_inclusion', 'test_core_and_independent_cli'),
+                       ('test_settlement', 'test_reorganization_and_requalification'),
+                       ('test_pair_recovery', 'test_selective_recovery')]:
+              assert names[case] == 1, f'Missing or duplicate required case: {case}'
+              print(f'BRIDGE_GATE_PASS {case[0]}::{case[1]}')
+          print(f'All {len(tests)} bridge tests passed without skips')
+          PY
+          # Report the public verdict, not the disposable lab or its keys.
+          python - "$RUN_ROOT/bridge/test_selective_recovery0/trajectory.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_bytes())
+          assert data["before"] == data["after"] and len(data["after"]) == 27
+          views = data["observations"]
+          assert len(views) == 7
+          assert views[4]["views"]["a"]["status"] == "regtest_confirmation_qualified"
+          assert views[4]["views"]["b"]["status"] == "orphaned"
+          assert views[4]["anchor_order"] == "unresolved"
+          final = views[-1]
+          assert final["anchor_order"] == "a_before_b"
+          assert final["execution_order_verified"] is False and final["mainnet_anchored"] is False
+          assert all(v["tip_hash"] == final["views"]["a"]["tip_hash"] for v in final["views"].values())
+          print("BRIDGE_PAIR_QUALIFICATION_PASS", json.dumps({
+              "pair_digest": data["pair_digest"],
+              "tip_height": final["views"]["a"]["tip_height"],
+              "tip_hash": final["views"]["a"]["tip_hash"],
+              "anchor_order": final["anchor_order"],
+              "confirmations": {p: v["confirmations"] for p, v in final["views"].items()},
+              "immutable_evidence_count": len(data["after"]),
+              "selective_reorg_verified": True,
+              "network": "regtest",
+          }, sort_keys=True))
+          PY

@@ -6,6 +6,41 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 
 ## [Unreleased]
 
+## v49.0.0 — Bitcoin-Anchored Dual-Clock Execution Continuity
+
+### Added
+
+- Versioned, deterministic Bridge/1 evidence tying an independently selected
+  heartbeat epoch closure to an authenticated execution prefix, witnessed
+  checkpoint and retained/accepted custody chain.
+- Native offline verification of each bridge's exact underlying history,
+  authority, replay, witness and custody evidence using pinned verifier 1.3.0.
+- Separate, bounded regtest Bitcoin inclusion attachments, with actual
+  transaction Merkle proofs and contiguous headers under an independently
+  selected regtest tip and confirmation policy.
+- Append-only settlement observation journal with independent cursor fencing,
+  failure-closed recovery, differentiated absence/unavailability/orphaning,
+  requalification, and no mutation of the historical bridge or execution.
+- Separately versioned B single-add closure and immutable paired commitment,
+  independently verified under one regtest chain view. Comparison orders
+  anchor inclusion, never historical execution or exact time.
+- Real disposable two-operator qualification, including guarded mTLS routes
+  and custody, actual anchor, selective B reorganization, A's retained valid
+  inclusion, B re-mining, and unchanged execution/receipt evidence.
+- Dedicated read-only hosted v49 gate covering all 49A–F tests with
+  pinned Bitcoin Core 30.2 regtest and independent public evidence fixtures.
+
+### Qualification boundary
+
+This is a bounded single-host qualification pilot. No real funds or mainnet
+transaction submission, independently administered hosts, production
+availability, physical execution, execution chronology, global
+non-equivocation or Bitcoin finality is established. 48E.2 separate-host
+qualification is outstanding. SDK 1.1.0, the v48 live operator 1.2.0 pin,
+standalone verifier 1.3.0, dependency versions and frozen v1 artifacts
+are unchanged. Hosted release qualification precedes author-controlled
+merge, tag, publication and deployment.
+
 ## v48.0.0 — Verifiable History Network Pilot
 
 ### Added

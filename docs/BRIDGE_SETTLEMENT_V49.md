@@ -92,6 +92,21 @@ verify_regtest --attachment "$v/attachment.json" --tip "$v/tip.json" \
   --tip-sha256 aac1ca1c03957c079286a2b5dfdf5e0352252c59838fe4dc9836dd348706b779
 ```
 
+The historical Bridge/1 review stage and its four explicit **public-only**
+synthetic pin files are tracked under `pilots/bridge/tests/regtest_v1/bridge`.
+The materializer verifies an exact five-file hash inventory and creates a
+private, new destination with read-only files. It reconstructs the three public
+source sidecars from the exact stage and checks each digest for the before/after
+inventory; no signing lab or key files
+are included. CI uses this exact historical fixture, while fresh A/B and
+pair labs independently generate new evidence. For local reproduction:
+
+```sh
+python -B -m pilots.bridge.tests.materialize_public_fixture "$scratch/public-fixture"
+export BRIDGE_SAMPLE="$scratch/public-fixture"
+export BRIDGE_APPROVAL=fdc6f03340abda1fe76aec5f3fe085d1aac789926bfdca3f584a316169e38848
+```
+
 The frozen public vector uses the retained 49B review stage. A newly
 generated lab has different trust material and D. The frozen transaction
 `e49c8a159cad2c244757d2d9f960ab516ecb6f35b2b48b2028bd1565062512ea`
