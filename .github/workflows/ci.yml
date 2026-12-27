@@ -492,7 +492,8 @@ jobs:
           python3 scripts/verify_heartbeat_log.py --log "$input/heartbeat/heartbeat_log.txt" \
             --expected-ticks 500 --min-epochs 1 --out-report "$RUNNER_TEMP/replayed.json"
           cmp "$RUNNER_TEMP/replayed.json" "$input/heartbeat/heartbeat_verification.json"
-          cargo build --release --locked --manifest-path sdk/ailee-verify/Cargo.toml --target-dir "$RUNNER_TEMP/ignite-target"
+          rustup toolchain install 1.93.1 --profile minimal
+          cargo +1.93.1 build --release --locked --manifest-path sdk/ailee-verify/Cargo.toml --target-dir "$RUNNER_TEMP/ignite-target"
           bin="$RUNNER_TEMP/ignite-target/release/ailee-verify"
           stage="$RUNNER_TEMP/ignite-staging"
           mkdir -m 700 "$stage"
