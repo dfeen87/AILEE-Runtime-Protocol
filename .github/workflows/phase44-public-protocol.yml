@@ -164,6 +164,16 @@ jobs:
                [ "$(git ls-tree HEAD -- .github/workflows/phase43-external-adoption.yml)" = $'100644 blob 07e479fd8645b87f333a22320667aa954d42721f\t.github/workflows/phase43-external-adoption.yml' ]; then
               changed=$(printf '%s\n' "$changed" | awk -F '\t' '$1 != "M" || $2 != ".github/workflows/phase43-external-adoption.yml"')
             fi
+            # Reviewed Ignite compiler-only follow-up for .github/workflows/ci.yml.
+            if [ "$(git ls-tree "$BASE_REF" -- .github/workflows/ci.yml)" = $'100644 blob 466dec9ee382ec99d847ff73ee6991a05a4bd4fc\t.github/workflows/ci.yml' ] &&
+               [ "$(git ls-tree HEAD -- .github/workflows/ci.yml)" = $'100644 blob 94a14ff4b661796cad7d177785dfe85548f44504\t.github/workflows/ci.yml' ]; then
+              changed=$(printf '%s\n' "$changed" | awk -F '\t' '$1 != "M" || $2 != ".github/workflows/ci.yml"')
+            fi
+            # Reviewed Ignite compiler-only follow-up for .github/workflows/phase43-external-adoption.yml.
+            if [ "$(git ls-tree "$BASE_REF" -- .github/workflows/phase43-external-adoption.yml)" = $'100644 blob 07e479fd8645b87f333a22320667aa954d42721f\t.github/workflows/phase43-external-adoption.yml' ] &&
+               [ "$(git ls-tree HEAD -- .github/workflows/phase43-external-adoption.yml)" = $'100644 blob 368fc15946ee9c71a0ad88dc096cd0f04b08b493\t.github/workflows/phase43-external-adoption.yml' ]; then
+              changed=$(printf '%s\n' "$changed" | awk -F '\t' '$1 != "M" || $2 != ".github/workflows/phase43-external-adoption.yml"')
+            fi
             if echo "$changed" | grep -E '^[A-Z0-9]+[[:space:]]+(live-observer/|spec/v1/|conformance/v1/|vcp/|\.github/workflows/(phase4[0-3]|live-observer|v42|ci\.yml|formal-41e))'; then
               echo "ERROR: Immutable historical, spec/v1, conformance/v1, or prior workflow files modified!"
               exit 1
