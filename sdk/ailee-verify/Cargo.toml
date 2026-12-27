@@ -27,6 +27,7 @@ base64 = "0.22.1"
 clap = { version = "4.6.7", features = ["derive"] }
 ed25519-dalek = "3.0.0"
 fips204 = "0.5.2"
+getrandom = "=0.2.17"
 hex = "0.4.3"
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "hooks", "limits", "extra_check"] }
 secp256k1 = { version = "=0.31.1", default-features = false, features = ["std"] }

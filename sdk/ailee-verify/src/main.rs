@@ -25,6 +25,7 @@ mod web_io;
 mod web_anchor;
 mod web_package;
 mod web_graph;
+mod ignite;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -42,6 +43,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Stage a signed Ignite record and print its separate run pin.
+    ExportIgniteBeacon(ignite::Export),
+    /// Check one signed CI record against independently supplied job pins.
+    VerifyIgniteBeacon(ignite::Verify),
     /// Create a pinned comparison graph over independently replayed packages.
     ExportWebGraph(web_graph::Export),
     /// Check the pinned graph and replay every package offline.
@@ -606,6 +611,8 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::ExportIgniteBeacon(args) => ignite::export(args),
+        Commands::VerifyIgniteBeacon(args) => ignite::verify(args),
         Commands::ExportWebGraph(args) => web_graph::export(args),
         Commands::VerifyWebGraph(args) => {
             need(!args.explore, "ERR_QUERY_SOURCE", "interactive mode is not a query source")?;
