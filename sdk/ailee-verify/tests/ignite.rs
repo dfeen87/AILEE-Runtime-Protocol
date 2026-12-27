@@ -235,3 +235,44 @@ fn competing_publishers_have_one_winner_and_never_replace_existing_bytes() {
     refused(&mut verify(p));
     assert_eq!(fs::read(p.join(FILE)).unwrap(), b"{");
 }
+
+#[test]
+fn concurrent_distinct_runs_keep_separate_immutable_files() {
+    let shared = tempdir().unwrap();
+    let a = tempdir().unwrap();
+    let b = tempdir().unwrap();
+    prepare(a.path(), 98765, 40, None);
+    prepare(b.path(), 98766, 41, None);
+    let launch = |dir: &Path| {
+        cli(dir)
+            .args([
+                "export-ignite-beacon",
+                "--heartbeat",
+                "hb",
+                "--qualification",
+                "q",
+                "--fixture-context",
+                "context",
+                "--directory",
+            ])
+            .arg(shared.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let jobs = [launch(a.path()), launch(b.path())];
+    for (i, job) in jobs.into_iter().enumerate() {
+        let r = job.wait_with_output().unwrap();
+        assert!(r.status.success());
+        fs::write(shared.path().join("pin"), r.stdout).unwrap();
+        let file = format!("ignite-{}-1.json", 98765 + i);
+        let report = ok(cli(shared.path()).args([
+            "verify-ignite-beacon",
+            "--beacon",
+            &file,
+            "--pin",
+            "pin",
+        ]));
+        assert_eq!(report["record"]["context"]["run_number"], 40 + i);
+    }
+}

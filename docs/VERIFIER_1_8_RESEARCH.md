@@ -805,3 +805,13 @@ comparisons fail. Strict verification fails as a whole. Explicit partial
 diagnostics retain the unaffected evidence with exit 3. Read-only SQL and
 the offline explorer expose the same assessment. Comparisons transfer no
 publisher, operator, execution or Bitcoin claims between nodes.
+
+## 1.8H — Ignite Evidence Beacon
+
+The [final research profile](../sdk/ailee-verify/IGNITE_V1.md) connects
+two separately signed Ignite CI report records to a pinned 1.8G graph.
+The detached graph distinguishes a signed predecessor pointer from
+author-selected web associations. The trusted main-branch job stages
+one downloadable artifact and a separate recipient pin. This adds no
+public graph publication path. Hosted provenance, latest-head selection
+and independent administration remain outside local qualification.

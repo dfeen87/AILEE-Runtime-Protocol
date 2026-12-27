@@ -26,6 +26,7 @@ mod web_anchor;
 mod web_package;
 mod web_graph;
 mod ignite;
+mod ignite_graph;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -43,6 +44,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Connect two authenticated Ignite records to a replayed web graph.
+    ExportIgniteGraph(ignite_graph::Export),
+    /// Check the complete pinned connection offline.
+    VerifyIgniteGraph(ignite_graph::Verify),
     /// Stage a signed Ignite record and print its separate run pin.
     ExportIgniteBeacon(ignite::Export),
     /// Check one signed CI record against independently supplied job pins.
@@ -611,6 +616,8 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::ExportIgniteGraph(args) => ignite_graph::export(args),
+        Commands::VerifyIgniteGraph(args) => ignite_graph::verify(args),
         Commands::ExportIgniteBeacon(args) => ignite::export(args),
         Commands::VerifyIgniteBeacon(args) => ignite::verify(args),
         Commands::ExportWebGraph(args) => web_graph::export(args),
@@ -752,7 +759,7 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
     // Exclude conformance (can write output), wire (can return rejection reports),
     // and all unrelated commands. Only native verification or explicit web observations enter the projection.
     need(matches!(name.as_str(),
-        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" | "verify-web-package" | "verify-web-graph" |
+        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" | "verify-web-package" | "verify-web-graph" | "verify-ignite-graph" |
         "verify-custody-transitions" | "verify-custody-chain" |
         "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
         "verify-history-interchange" | "verify-operator-history" |

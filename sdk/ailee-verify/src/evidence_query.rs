@@ -131,6 +131,8 @@ fn auth(ctx: AuthContext<'_>) -> Authorization {
                         | "byte_histogram"
                         | "web_graph_nodes"
                         | "web_graph_links"
+                        | "ignite_beacons"
+                        | "ignite_links"
                 )
         }
         Function { function_name } => matches!(
@@ -295,6 +297,56 @@ fn project_graph(db: &Connection, report: &Value) -> Result<()> {
     Ok(())
 }
 
+fn project_ignite(db: &Connection, report: &Value) -> Result<()> {
+    project_graph(db, &report["web_graph_report"])?;
+    for node in report["ordered_beacons"]
+        .as_array()
+        .ok_or_else(|| VerifyError::new(ERR, "missing beacons"))?
+    {
+        let r = &node["record"];
+        let c = &r["context"];
+        db.execute(
+            "INSERT INTO ignite_beacons VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                sql_value(&node["record_sha256"]),
+                sql_value(&c["repository"]),
+                sql_value(&c["commit"]),
+                sql_value(&c["run_number"]),
+                sql_value(&c["run_id"]),
+                sql_value(&c["attempt"]),
+                sql_value(&c["predecessor_sha256"]),
+                sql_value(&node["synthetic"]),
+                sql_value(&node["pinned_publisher_signature_verified"]),
+                sql_value(&r["ticks"]),
+                sql_value(&r["epochs"]),
+                sql_value(&r["mutations_rejected"]),
+                sql_value(&r["regtest_passed"]),
+                sql_value(&r["heartbeat_sha256"]),
+                sql_value(&r["qualification_sha256"]),
+                sql_value(&node["test_truth_verified"])
+            ],
+        )
+        .map_err(db_err)?;
+    }
+    for e in report["links"]
+        .as_array()
+        .ok_or_else(|| VerifyError::new(ERR, "missing links"))?
+    {
+        db.execute(
+            "INSERT INTO ignite_links VALUES (?,?,?,?,?)",
+            params![
+                sql_value(&e["link_sha256"]),
+                sql_value(&e["relation"]),
+                sql_value(&e["source_record_sha256"]),
+                sql_value(&e["target_sha256"]),
+                sql_value(&e["web_node"])
+            ],
+        )
+        .map_err(db_err)?;
+    }
+    Ok(())
+}
+
 pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Result<Value> {
     validate_sql(sql)?;
     need(
@@ -336,6 +388,12 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
             chunk_root_sha256 TEXT, ascii_printable_bytes INTEGER, non_ascii_bytes INTEGER, line_feed_count INTEGER,
             utf8_valid INTEGER, result_sha256 TEXT, local_deterministic_output_matched INTEGER,
             original_remote_execution_verified INTEGER, bitcoin_anchor_verified INTEGER, operational_authority INTEGER);
+        CREATE TABLE ignite_beacons(record_sha256 TEXT PRIMARY KEY, repository TEXT, commit_sha TEXT,
+            run_number, run_id, attempt, predecessor_sha256 TEXT, synthetic INTEGER,
+            pinned_publisher_signature_verified INTEGER, ticks INTEGER, epochs INTEGER, mutations_rejected INTEGER,
+            regtest_passed INTEGER, heartbeat_sha256 TEXT, qualification_sha256 TEXT, test_truth_verified INTEGER);
+        CREATE TABLE ignite_links(link_sha256 TEXT PRIMARY KEY, relation TEXT, source_record_sha256 TEXT,
+            target_sha256 TEXT, web_node TEXT);
         CREATE TABLE web_graph_nodes(node_id TEXT PRIMARY KEY, expected_package_sha256 TEXT,
             package_sha256 TEXT, package_verified INTEGER, status TEXT, error_code TEXT, url TEXT,
             observation_assessment TEXT, observation_sha256 TEXT, body_sha256 TEXT, body_bytes INTEGER,
@@ -369,6 +427,7 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         source,
         "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots"
     );
+    let ignite = source == "verify-ignite-graph";
     let graph = source == "verify-web-graph";
     let package = source == "verify-web-package";
     let computation = matches!(source, "verify-web-computation" | "local-web-computation");
@@ -380,7 +439,9 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         Projection::Native
     };
     flatten(&db, &report, "", &mut 0, projection)?;
-    if graph {
+    if ignite {
+        project_ignite(&db, &report)?;
+    } else if graph {
         project_graph(&db, &report)?;
     }
     if package {
@@ -602,9 +663,9 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         output.push(out);
     }
     need(Instant::now() < deadline, ERR, "query time budget exceeded")?;
-    if graph {
+    if graph || ignite {
         Ok(json!({
-            "version":"ailee-web-graph-query/1", "source_verifier":source,
+            "version":if ignite {"ailee-ignite-graph-query/1"} else {"ailee-web-graph-query/1"}, "source_verifier":source,
             "graph_verified":report["graph_verified"],"graph_report":report,
             "query_result_is_derived_not_proof":true,"operational_authority":false,
             "columns":columns,"rows":output,"row_count":output.len(),

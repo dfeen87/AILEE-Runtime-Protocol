@@ -37,9 +37,11 @@ pub fn prepare(p: &Path, run: u64, number: u64, previous: Option<&str>) {
         include_bytes!("../fixtures/ignite-v1/heartbeat.json"),
     )
     .unwrap();
-    let q = include_str!("../fixtures/ignite-v1/qualification.json")
-        .replace("\"run_id\":\"98765\"", &format!("\"run_id\":\"{run}\""))
-        .replace("-run-98765-", &format!("-run-{run}-"));
+    let q = match run {
+        98765 => include_str!("../fixtures/ignite-v1/qualification.json"),
+        98766 => include_str!("../fixtures/ignite-v1/qualification-98766.json"),
+        _ => panic!("unknown fixture"),
+    };
     fs::write(p.join("q"), q).unwrap();
 }
 pub fn stage(p: &Path) -> Command {

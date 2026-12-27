@@ -52,7 +52,7 @@ pub struct Export {
 }
 
 #[derive(Args)]
-pub struct Verify {
+pub(crate) struct CheckedInputs {
     #[command(flatten)]
     sources: Sources,
     #[arg(long)]
@@ -60,6 +60,12 @@ pub struct Verify {
     /// Independent commitment to the exact graph including its membership.
     #[arg(long)]
     expected_graph_sha256: String,
+}
+
+#[derive(Args)]
+pub struct Verify {
+    #[command(flatten)]
+    inputs: CheckedInputs,
     /// Show unaffected evidence on member failure. Incomplete graphs exit 3.
     #[arg(long)]
     diagnose: bool,
@@ -306,6 +312,14 @@ fn verified_node(id: &str, p: &Verified) -> Result<Value> {
 }
 
 pub fn verify(args: Verify) -> Result<Assessment> {
+    evaluate(args.inputs, args.diagnose)
+}
+
+pub(crate) fn strict(args: CheckedInputs) -> Result<Assessment> {
+    evaluate(args, false)
+}
+
+fn evaluate(args: CheckedInputs, diagnose: bool) -> Result<Assessment> {
     let manifest = load(&args.graph, &args.expected_graph_sha256)?;
     let inputs = args.sources.inputs()?;
     // Structural failures never enter diagnostic mode.
@@ -324,7 +338,7 @@ pub fn verify(args: Verify) -> Result<Assessment> {
                 nodes.push(verified_node(&node.id, &package)?);
                 packages.insert(node.id.clone(), package);
             }
-            Err(e) if args.diagnose => {
+            Err(e) if diagnose => {
                 // Only the expected identity and refusal are retained. No
                 // observations or receipt claims escape from a failed package.
                 nodes.push(json!({

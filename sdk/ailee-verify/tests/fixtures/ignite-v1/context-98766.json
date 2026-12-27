@@ -1,0 +1,17 @@
+{
+  "repository": "fixture/ignite",
+  "repository_id": 0,
+  "owner_id": 0,
+  "workflow": ".github/workflows/ci.yml",
+  "git_ref": "refs/heads/main",
+  "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "event": "synthetic",
+  "run_id": 98766,
+  "run_number": 41,
+  "attempt": 1,
+  "build": "success",
+  "heartbeat": "success",
+  "promotion_check": "success",
+  "site_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "predecessor_sha256": "87ae5e39641685f557a8fce2066197e6809a4e3425f98a53cd26179ae80a2445"
+}
