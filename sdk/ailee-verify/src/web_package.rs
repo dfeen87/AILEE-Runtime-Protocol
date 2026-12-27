@@ -68,9 +68,20 @@ pub struct Export {
 pub struct Verify {
     #[arg(long)]
     package: PathBuf,
+    #[command(flatten)]
+    policy: Policy,
+    /// Open the offline explorer only after all checks succeed.
+    #[arg(long)]
+    pub explore: bool,
+}
+
+// Both standalone and graph recipients must make the same local choices.
+#[derive(Args, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Policy {
     /// Independently obtained manifest commitment (lowercase hex).
     #[arg(long)]
-    expected_package_sha256: String,
+    pub(crate) expected_package_sha256: String,
     /// Independently obtained SHA-256 of the exact response body.
     #[arg(long)]
     expected_sha256: String,
@@ -81,8 +92,10 @@ pub struct Verify {
     chunk_bytes: u32,
     /// Required exactly when an anchor is present.
     #[arg(long, value_enum, requires = "minimum_confirmations")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     anchor_target: Option<Target>,
     #[arg(long, requires = "anchor_target")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     minimum_confirmations: Option<u64>,
     /// Independently obtained validating-mainnet tip, in display order.
     #[arg(
@@ -90,13 +103,12 @@ pub struct Verify {
         requires = "anchor_target",
         conflicts_with = "expected_synthetic_tip"
     )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     trusted_mainnet_tip: Option<String>,
     /// Test only. One easy-target fixture header, never mainnet qualification.
     #[arg(long, requires = "anchor_target")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     expected_synthetic_tip: Option<String>,
-    /// Open the offline explorer only after all checks succeed.
-    #[arg(long)]
-    pub explore: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -294,6 +306,10 @@ fn unpack<'a>(raw: &'a [u8], expected: &str, target: Option<Target>) -> Result<M
 }
 
 pub fn verify(args: &Verify) -> Result<Verified> {
+    verify_path(&args.package, &args.policy)
+}
+
+pub(crate) fn verify_path(package: &Path, args: &Policy) -> Result<Verified> {
     need(
         args.workload == web_compute::WORKLOAD,
         ERR,
@@ -323,7 +339,7 @@ pub fn verify(args: &Verify) -> Result<Verified> {
             "anchored verification requires one independent tip and a valid confirmation policy",
         )),
     };
-    let bytes = read(&args.package, MAX_PACKAGE)?;
+    let bytes = read(package, MAX_PACKAGE)?;
     let members = unpack(&bytes, &args.expected_package_sha256, args.anchor_target)?;
     let (capture, receipt, anchor) = members.evaluate(
         args.chunk_bytes,

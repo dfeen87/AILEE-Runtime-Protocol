@@ -1,0 +1,23 @@
+{
+  "version": "ailee-web-graph-pins/1",
+  "nodes": [
+    {
+      "id": "mirror",
+      "policy": {
+        "expected_package_sha256": "0ce04a77cdc6a952bdee2362d0025ce0a87afbea0e0048293a7090d95444ff18",
+        "expected_sha256": "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796",
+        "workload": "ailee-web-byte-profile/1",
+        "chunk_bytes": 256
+      }
+    },
+    {
+      "id": "origin",
+      "policy": {
+        "expected_package_sha256": "2c9a7f76286fd918a377d0da98e812554f1199865260f1b72ad0b8ffa66a4d78",
+        "expected_sha256": "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796",
+        "workload": "ailee-web-byte-profile/1",
+        "chunk_bytes": 256
+      }
+    }
+  ]
+}

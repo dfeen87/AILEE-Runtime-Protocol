@@ -644,6 +644,7 @@ fn report(o: &Observation, live: bool, pin: Option<&str>) -> Result<Value> {
 
 /// In-memory evidence session: a single acquired response (or checked file),
 /// its exact body bytes and assessment, never mutable by SQL or UI actions.
+#[derive(Clone)]
 pub(crate) struct WebCapture {
     observation: Observation,
     body: Vec<u8>,

@@ -24,6 +24,7 @@ mod web_compute;
 mod web_io;
 mod web_anchor;
 mod web_package;
+mod web_graph;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -41,6 +42,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Create a pinned comparison graph over independently replayed packages.
+    ExportWebGraph(web_graph::Export),
+    /// Check the pinned graph and replay every package offline.
+    VerifyWebGraph(web_graph::Verify),
     /// Export checked exact snapshot, receipt and optional proof bytes to a new offline package.
     ExportWebPackage(web_package::Export),
     /// Verify a portable package offline using caller-selected pins and workload.
@@ -601,6 +606,11 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::ExportWebGraph(args) => web_graph::export(args),
+        Commands::VerifyWebGraph(args) => {
+            need(!args.explore, "ERR_QUERY_SOURCE", "interactive mode is not a query source")?;
+            Ok(web_graph::verify(args)?.report)
+        }
         Commands::ExportWebPackage(args) => web_package::export(args),
         Commands::VerifyWebPackage(args) => {
             need(!args.explore, "ERR_QUERY_SOURCE", "interactive mode is not a query source")?;
@@ -735,7 +745,7 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
     // Exclude conformance (can write output), wire (can return rejection reports),
     // and all unrelated commands. Only native verification or explicit web observations enter the projection.
     need(matches!(name.as_str(),
-        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" | "verify-web-package" |
+        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" | "verify-web-package" | "verify-web-graph" |
         "verify-custody-transitions" | "verify-custody-chain" |
         "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
         "verify-history-interchange" | "verify-operator-history" |
@@ -763,6 +773,21 @@ fn main() {
         e.exit()
     });
     let res = match cli.cmd {
+        Commands::VerifyWebGraph(args) if args.explore => {
+            let result = web_graph::verify(args).and_then(|graph| {
+                let complete = graph.report["graph_verified"] == true;
+                explorer::open_graph(graph, &mut std::io::stdin().lock(), &mut std::io::stdout().lock())?;
+                Ok(complete)
+            });
+            match result {
+                Ok(true) => return,
+                Ok(false) => std::process::exit(3),
+                Err(err) => {
+                    eprintln!("{}", explorer::terminal_text(&err.to_string()));
+                    std::process::exit(1);
+                }
+            }
+        }
         Commands::VerifyWebPackage(args) if args.explore => {
             let result = web_package::verify(&args).and_then(|package| explorer::open_package(
                 package, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
@@ -790,6 +815,10 @@ fn main() {
     match res {
         Ok(val) => {
             println!("{}", explorer::terminal_text(&serde_json::to_string_pretty(&val).unwrap()));
+            if matches!(val["version"].as_str(), Some("ailee-web-graph/1" | "ailee-web-graph-query/1"))
+                && val["graph_verified"] == false {
+                std::process::exit(3);
+            }
         }
         Err(err) => {
             eprintln!("{}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));

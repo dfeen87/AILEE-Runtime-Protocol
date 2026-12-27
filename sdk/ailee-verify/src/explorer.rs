@@ -137,6 +137,8 @@ fn export_new(path: &Path, value: &Value) -> Result<()> {
 
 #[derive(Default)]
 struct Session {
+    graph: Option<crate::web_graph::Assessment>,
+    graph_node: Option<String>,
     offline_only: bool,
     current: Option<WebCapture>,
     comparison: Option<Value>,
@@ -147,6 +149,7 @@ struct Session {
 
 impl Session {
     fn replace(&mut self, capture: WebCapture) {
+        self.graph_node = None;
         self.current = Some(capture);
         // Associations are exact to the active capture and never inherited.
         self.comparison = None;
@@ -155,6 +158,26 @@ impl Session {
         // Content-only cache intentionally survives source changes. A new
         // active assessment is created only for the matching current bytes.
     }
+    fn select_node(&mut self, id: &str) -> Result<()> {
+        // No fallback to the previous selection on an invalid node.
+        self.current = None;
+        self.comparison = None;
+        self.computation = None;
+        self.anchor = None;
+        self.graph_node = None;
+        let p = self
+            .graph
+            .as_ref()
+            .and_then(|g| g.packages.get(id))
+            .ok_or_else(|| err("unknown or rejected node; selection cleared"))?;
+        self.current = Some(p.capture.clone());
+        self.computation = Some((p.receipt.clone(), "replayed_at_graph_load"));
+        self.anchor = p.anchor.clone();
+        self.cache.admit(p.receipt.clone());
+        self.graph_node = Some(id.to_owned());
+        Ok(())
+    }
+
     fn clear_computation(&mut self) {
         self.computation = None;
         if self
@@ -396,7 +419,7 @@ fn action(
             need(
                 !state.offline_only,
                 ERR,
-                "network observation disabled in package explorer",
+                "network observation disabled in offline explorer",
             )?;
             let url = ask!("Public HTTPS URL (blank cancels): ", 2048);
             if url.is_empty() {
@@ -604,6 +627,32 @@ fn action(
                 &evidence_query::query("local-web-computation", report, Vec::new(), &sql)?,
             )?;
         }
+        "15" if state.graph.is_some() => show_graph(out, state)?,
+        "16" if state.graph.is_some() => {
+            let id = ask!("Verified node ID (blank cancels): ", 32);
+            if id.is_empty() {
+                return Ok(true);
+            }
+            state.select_node(&id)?;
+            show_summary(out, state.capture()?)?;
+            show_computation(out, &state.computation_report()?)?;
+            if let Some(anchor) = &state.anchor {
+                show_anchor(out, anchor)?;
+            }
+            show_edges(out, state, Some(&id))?;
+        }
+        "17" if state.graph.is_some() => {
+            write_line(out,"Graph tables: web_graph_nodes, web_graph_links. Results describe the immutable graph at load time.")?;
+            let sql = ask!("One read-only SQL statement (blank cancels): ", MAX_LINE);
+            if sql.is_empty() {
+                return Ok(true);
+            }
+            let report = graph_report(state)?;
+            emit(
+                out,
+                &evidence_query::query("verify-web-graph", report.clone(), Vec::new(), &sql)?,
+            )?;
+        }
         "0" | "q" | "quit" => return Ok(false),
         _ => write_line(out, "Choose one of the numbered actions.")?,
     }
@@ -632,6 +681,101 @@ pub fn run(
         )?;
         state.replace(web_observation::load_snapshot(path, pin)?);
     }
+    session(state, input, out)
+}
+
+fn graph_report(state: &Session) -> Result<&Value> {
+    state
+        .graph
+        .as_ref()
+        .map(|g| &g.report)
+        .ok_or_else(|| err("no graph loaded"))
+}
+
+fn show_edges(out: &mut impl Write, state: &Session, focus: Option<&str>) -> Result<()> {
+    let report = graph_report(state)?;
+    write_line(out, "COMPARISON LINKS (at graph load)")?;
+    for edge in report["links"]
+        .as_array()
+        .ok_or_else(|| err("missing links"))?
+    {
+        if focus.is_some_and(|id| edge["left_id"] != id && edge["right_id"] != id) {
+            continue;
+        }
+        write_line(
+            out,
+            &format!(
+                "{} <-> {} [{}] {}",
+                field(&edge["left_id"]),
+                field(&edge["right_id"]),
+                field(&edge["status"]),
+                field(&edge["link_sha256"])
+            ),
+        )?;
+        if edge["link_verified"] == true {
+            write_line(
+                out,
+                &format!(
+                    "  Equal URL {} | body {} | observation {} | receipt {}",
+                    field(&edge["same_url"]),
+                    field(&edge["same_body"]),
+                    field(&edge["same_observation"]),
+                    field(&edge["same_receipt"])
+                ),
+            )?;
+        }
+    }
+    Ok(())
+}
+fn show_graph(out: &mut impl Write, state: &Session) -> Result<()> {
+    let r = graph_report(state)?;
+    write_line(out, "OFFLINE WEB EVIDENCE GRAPH")?;
+    line(out, "Graph commitment", &r["graph_sha256"])?;
+    line(out, "Assessment", &r["assessment"])?;
+    for node in r["nodes"].as_array().ok_or_else(|| err("missing nodes"))? {
+        write_line(
+            out,
+            &format!(
+                "{} [{}] expected {}",
+                field(&node["id"]),
+                field(&node["status"]),
+                field(&node["expected_package_sha256"])
+            ),
+        )?;
+        if node["package_verified"] == true {
+            line(out, "  Recorded URL", &node["url"])?;
+            line(
+                out,
+                "  Independently replayed receipt",
+                &node["receipt_sha256"],
+            )?;
+            line(
+                out,
+                "  Separate inclusion assessment",
+                &node["anchor_assessment"],
+            )?;
+            if node["digest_binding_verified"] == true {
+                line(out, "  Bound target", &node["anchor_target"])?;
+                line(out, "  Exact bound digest", &node["anchor_digest"])?;
+            }
+        } else {
+            line(out, "  Refusal", &node["error_code"])?;
+        }
+    }
+    show_edges(out, state, None)?;
+    write_line(out,"Offline snapshots carry unverified capture claims. Links confer no Bitcoin inclusion, identity, execution history or authority.")
+}
+pub fn open_graph(
+    graph: crate::web_graph::Assessment,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    let state = Session {
+        graph: Some(graph),
+        offline_only: true,
+        ..Session::default()
+    };
+    show_graph(out, &state)?;
     session(state, input, out)
 }
 
@@ -669,16 +813,36 @@ fn session(mut state: Session, input: &mut impl BufRead, out: &mut impl Write) -
     if let Some(c) = &state.current {
         show_summary(out, c)?;
     }
-    let menu = if state.offline_only {
+    let mut menu = if state.offline_only {
         MENU.replace(
             "Observe a public HTTPS URL (one explicit GET)",
-            "Network observation disabled (offline package session)",
+            "Network observation disabled (offline session)",
         )
     } else {
         MENU.to_owned()
     };
+    if state.graph.is_some() {
+        menu = menu.replace(
+            "0. Exit",
+            concat!(
+                "15. Show immutable graph and comparison links\n",
+                "16. Select a verified node and view neighbors\n",
+                "17. Query graph with read-only SQL\n",
+                "0. Exit",
+            ),
+        );
+    }
     for _ in 0..MAX_ACTIONS {
         write_line(out, &menu)?;
+        if let Some(graph) = &state.graph {
+            line(out, "Graph at load", &graph.report["assessment"])?;
+            if let Some(id) = &state.graph_node {
+                write_line(
+                    out,
+                    &format!("Working capture from node {id} (actions do not modify graph)"),
+                )?;
+            }
+        }
         if let Some(c) = &state.current {
             let status = terminal_text(
                 c.report()["observation"]["url"]

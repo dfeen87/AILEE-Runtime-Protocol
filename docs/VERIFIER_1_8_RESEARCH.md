@@ -793,3 +793,15 @@ transport, evidence, session, query and measurement boundaries. The
 specifies the offline sender and recipient commands, exact byte framing,
 public fixture commitment, caller-selected pins and evidence limits.
 These additions leave release versions and frozen specifications unchanged.
+
+## 1.8G — Verifiable web evidence graph
+
+The [offline comparison graph](../sdk/ailee-verify/WEB_GRAPH_V1.md)
+binds named pairs of independently checked 1.8F packages. The graph root
+covers the whole set and each link digest depends only on its endpoints.
+The fixed two-URL example runs with the Rust CLI alone. A four-node
+regression replaces one valid package and checks that only incident
+comparisons fail. Strict verification fails as a whole. Explicit partial
+diagnostics retain the unaffected evidence with exit 3. Read-only SQL and
+the offline explorer expose the same assessment. Comparisons transfer no
+publisher, operator, execution or Bitcoin claims between nodes.

@@ -129,6 +129,8 @@ fn auth(ctx: AuthContext<'_>) -> Authorization {
                         | "computation_fields"
                         | "web_computations"
                         | "byte_histogram"
+                        | "web_graph_nodes"
+                        | "web_graph_links"
                 )
         }
         Function { function_name } => matches!(
@@ -227,6 +229,72 @@ fn project_web(db: &Connection, report: &Value, role: &str) -> Result<()> {
     Ok(())
 }
 
+// Graph reports are constructed in-process. Invalid members have only
+// expected identity and a refusal. Absent facts remain SQL NULL.
+fn project_graph(db: &Connection, report: &Value) -> Result<()> {
+    for node in report["nodes"]
+        .as_array()
+        .ok_or_else(|| VerifyError::new(ERR, "invalid graph nodes"))?
+    {
+        let v = |name: &str| sql_value(&node[name]);
+        db.execute(
+            "INSERT INTO web_graph_nodes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                v("id"),
+                v("expected_package_sha256"),
+                v("package_sha256"),
+                v("package_verified"),
+                v("status"),
+                v("error_code"),
+                v("url"),
+                v("observation_assessment"),
+                v("observation_sha256"),
+                v("body_sha256"),
+                v("body_bytes"),
+                v("independent_content_digest_matched"),
+                v("live_https_peer_authenticated"),
+                v("receipt_sha256"),
+                v("workload"),
+                v("chunk_bytes"),
+                v("receipt_replay_verified"),
+                v("anchor_target"),
+                v("anchor_digest"),
+                v("anchor_assessment"),
+                v("digest_binding_verified"),
+                v("mainnet_anchored"),
+                v("operational_authority")
+            ],
+        )
+        .map_err(db_err)?;
+    }
+    for edge in report["links"]
+        .as_array()
+        .ok_or_else(|| VerifyError::new(ERR, "invalid graph links"))?
+    {
+        let v = |name: &str| sql_value(&edge[name]);
+        db.execute(
+            "INSERT INTO web_graph_links VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                v("link_sha256"),
+                v("left_id"),
+                v("right_id"),
+                v("left_package_sha256"),
+                v("right_package_sha256"),
+                v("link_verified"),
+                v("status"),
+                v("same_url"),
+                v("same_body"),
+                v("same_observation"),
+                v("same_receipt"),
+                v("bitcoin_anchor_verified"),
+                v("operational_authority")
+            ],
+        )
+        .map_err(db_err)?;
+    }
+    Ok(())
+}
+
 pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Result<Value> {
     validate_sql(sql)?;
     need(
@@ -268,6 +336,17 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
             chunk_root_sha256 TEXT, ascii_printable_bytes INTEGER, non_ascii_bytes INTEGER, line_feed_count INTEGER,
             utf8_valid INTEGER, result_sha256 TEXT, local_deterministic_output_matched INTEGER,
             original_remote_execution_verified INTEGER, bitcoin_anchor_verified INTEGER, operational_authority INTEGER);
+        CREATE TABLE web_graph_nodes(node_id TEXT PRIMARY KEY, expected_package_sha256 TEXT,
+            package_sha256 TEXT, package_verified INTEGER, status TEXT, error_code TEXT, url TEXT,
+            observation_assessment TEXT, observation_sha256 TEXT, body_sha256 TEXT, body_bytes INTEGER,
+            independent_content_digest_matched INTEGER, live_https_peer_authenticated INTEGER,
+            receipt_sha256 TEXT, workload TEXT, chunk_bytes INTEGER,
+            receipt_replay_verified INTEGER, anchor_target TEXT, anchor_digest TEXT, anchor_assessment TEXT,
+            digest_binding_verified INTEGER, mainnet_anchored INTEGER, operational_authority INTEGER);
+        CREATE TABLE web_graph_links(link_sha256 TEXT PRIMARY KEY, left_id TEXT, right_id TEXT,
+            left_package_sha256 TEXT, right_package_sha256 TEXT, link_verified INTEGER, status TEXT,
+            same_url INTEGER, same_body INTEGER, same_observation INTEGER, same_receipt INTEGER,
+            bitcoin_anchor_verified INTEGER, operational_authority INTEGER);
         CREATE TABLE byte_histogram(byte_value INTEGER PRIMARY KEY, byte_count INTEGER NOT NULL);
         CREATE TABLE web_evidence(observation_role TEXT PRIMARY KEY, url TEXT, observed_at_unix_seconds, remote_ip TEXT,
             status_code INTEGER, media_type TEXT, body_bytes INTEGER, body_sha256 TEXT,
@@ -290,6 +369,7 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         source,
         "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots"
     );
+    let graph = source == "verify-web-graph";
     let package = source == "verify-web-package";
     let computation = matches!(source, "verify-web-computation" | "local-web-computation");
     let projection = if web {
@@ -300,6 +380,9 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         Projection::Native
     };
     flatten(&db, &report, "", &mut 0, projection)?;
+    if graph {
+        project_graph(&db, &report)?;
+    }
     if package {
         let observation = &report["computation_report"]["input_observation_report"];
         flatten(&db, observation, "", &mut 0, Projection::Observation)?;
@@ -519,7 +602,14 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         output.push(out);
     }
     need(Instant::now() < deadline, ERR, "query time budget exceeded")?;
-    if package {
+    if graph {
+        Ok(json!({
+            "version":"ailee-web-graph-query/1", "source_verifier":source,
+            "graph_verified":report["graph_verified"],"graph_report":report,
+            "query_result_is_derived_not_proof":true,"operational_authority":false,
+            "columns":columns,"rows":output,"row_count":output.len(),
+        }))
+    } else if package {
         Ok(json!({
             "version":"ailee-web-package-query/1","source_verifier":source,
             "package_report":report,"query_result_is_derived_not_proof":true,"operational_authority":false,
