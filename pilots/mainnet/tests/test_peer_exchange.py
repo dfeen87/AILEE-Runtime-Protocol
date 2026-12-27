@@ -223,3 +223,27 @@ def test_transmitted_bundle_verifies_without_preinstalled_history_material(bridg
     with pytest.raises(cv.ViewRefused):
         p.verify_evidence_bundle(cv.canonical(altered),contexts,"peer-a",head,trust(),cv.sha(trust()),
                                  COMMITMENT,binaries,**pins)
+
+
+def test_frame_must_finish_before_deadline(monkeypatch):
+    class Frame:
+        now = 1
+        def gettimeout(self): return None
+        def settimeout(self, timeout): self.timeout = timeout
+        def recv(self, n):
+            if n == 4:
+                return struct.pack(">I", 1)
+            self.now = 3
+            return b"a"
+    stream = Frame()
+    monkeypatch.setattr(p.time, "monotonic", lambda: stream.now)
+    with pytest.raises(cv.ViewRefused):
+        p.read_frame(stream, 2)
+    assert stream.timeout is None
+
+
+def test_frame_deadline_must_be_finite():
+    stream, other = socket.socketpair()
+    with stream, other:
+        with pytest.raises(cv.ViewRefused):
+            p.read_frame(stream, float("inf"))

@@ -160,3 +160,11 @@ def test_http_transport_has_no_mutating_or_unpinned_route(monkeypatch):
             ob.http_get(ob.SOURCES[0],path,128,time.monotonic()+1)
     with pytest.raises(ob.Hold):
         ob.http_get(ob.PublicSource("other","example.com"),"/blocks/tip/hash",128,time.monotonic()+1)
+
+
+@pytest.mark.parametrize("field", ["settlement_verified", "execution_authorized"])
+def test_worker_authority_flags_are_exact_booleans(field):
+    report = call(Script())
+    report[field] = 0
+    with pytest.raises(ob.Hold):
+        ob.validate_worker_output(cv.canonical(report) + b"\n")

@@ -135,3 +135,16 @@ def test_retained_metadata_requires_strict_json_types_and_unique_keys(samples):
     doc["continuity_snapshot_pin"]=cv.sha(raw)
     with pytest.raises(cv.ViewRefused):
         o.inspect_sample(sample(doc,110,raw),SCOPE)
+
+
+def test_persisted_selection_cannot_regress_to_transient(samples):
+    d = json.loads(samples[2].raw)
+    d["continuity"]["selection_persisted"] = False
+    d.pop("continuity_snapshot_pin")
+    with pytest.raises(cv.ViewRefused):
+        projection(samples[1], sample(d, 120))
+
+
+def test_selection_origin_cannot_contradict_later_unselected_sample(samples):
+    with pytest.raises(cv.ViewRefused):
+        projection(samples[0], samples[2], selection_origin=replace(samples[1], sampled_at=90))

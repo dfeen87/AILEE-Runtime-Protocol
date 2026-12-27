@@ -211,6 +211,8 @@ def read_frame(sock,deadline):
     No connect/listen, no authentication bypass; the receiver MUST verify
     the signed package. A finite caller deadline bounds slow/truncated I/O.
     """
+    now = time.monotonic()
+    need(type(deadline) in (int, float) and now < deadline <= now + 60, "ERR_PEER_FRAME_TIMEOUT")
     previous=sock.gettimeout()
     def read_exact(n):
         out=bytearray()
@@ -228,7 +230,9 @@ def read_frame(sock,deadline):
     try:
         n=struct.unpack(">I",read_exact(4))[0]
         need(0<n<=MAX_EXCHANGE,"ERR_PEER_FRAME_SIZE")
-        return read_exact(n)
+        package = read_exact(n)
+        need(time.monotonic() < deadline, "ERR_PEER_FRAME_TIMEOUT")
+        return package
     finally:
         try:sock.settimeout(previous)
         except OSError:pass

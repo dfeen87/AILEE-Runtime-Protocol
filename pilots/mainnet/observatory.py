@@ -121,6 +121,8 @@ def inspect_sample(sample,scope):
         need(type(persisted) is bool and c["selection_status"] in
              ("unselected","selected","retained_selection","hold_unavailable","hold_no_checkpoint"),
              "ERR_RUNTIME_SELECTION")
+        need((chosen is not None) == (c["selection_status"] in ("selected", "retained_selection")),
+             "ERR_RUNTIME_SELECTION")
         if chosen is not None:
             need(type(chosen) is dict and chosen.keys()=={"root","checkpoint_count","external_tip_height",
                  "external_tip_hash","selection_id"} and cv.strict_int(chosen["checkpoint_count"],1,count)
@@ -170,7 +172,8 @@ def extension(older,newer):
     need(older["mode"]==newer["mode"] and older["scope"]==newer["scope"]
          and newer["tick"]>=older["tick"] and newer["count"]>=older["count"]
          and newer["leaves"][:older["count"]]==older["leaves"]
-         and (older["selected"] is None or older["selected"]==newer["selected"]),
+         and (older["selected"] is None or older["selected"]==newer["selected"])
+         and (not older["selection_persisted"] or newer["selection_persisted"]),
          "ERR_RUNTIME_PREFIX")
 
 
@@ -245,8 +248,11 @@ def project(previous,current,*,scope,now,stall_seconds,max_age,max_ticks_without
         delta=present["tick"]-old["tick"]
         elapsed=current.sampled_at-previous.sampled_at
         heartbeat="progressing" if delta else ("stalled" if elapsed>=stall_seconds else "awaiting_progress")
-        continuity=("progressing" if present["count"]>old["count"] else
-                    "stalled" if heartbeat=="stalled" or delta>=max_ticks_without_checkpoint else "between_checkpoints")
+        # A short sampling interval must not reset the checkpoint deadline.
+        last_tick = present["checkpoints"][-1]["fast_tick_index"] if present["count"] else 0
+        overdue = present["tick"] - last_tick >= max_ticks_without_checkpoint
+        continuity=("stalled" if heartbeat=="stalled" or overdue else
+                    "progressing" if present["count"]>old["count"] else "between_checkpoints")
     chosen=present["selected"]
     pending=None
     if chosen is not None:
@@ -257,6 +263,11 @@ def project(previous,current,*,scope,now,stall_seconds,max_age,max_ticks_without
             v=inspect_sample(candidate,scope)
             need(candidate.sampled_at<=current.sampled_at,"ERR_OBSERVATORY_SAMPLE_TIME")
             extension(v,present)
+            if candidate is selection_origin and old is not None:
+                if candidate.sampled_at <= previous.sampled_at:
+                    extension(v,old)
+                if candidate.sampled_at >= previous.sampled_at:
+                    extension(old,v)
             if v["selected"]==chosen and candidate.sampled_at<origin.sampled_at:
                 origin=candidate
         checkpoint=present["checkpoints"][chosen["checkpoint_count"]-1]

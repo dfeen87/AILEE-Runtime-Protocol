@@ -45,3 +45,10 @@ test("refuse fake mainnet height and inconsistent pending count even when rehash
   const e=JSON.parse(raw("healthy-l1-lagging"));e.pending.checkpoints_after_selection=99;
   text=canonical(e);await assert.rejects(verifySnapshot(text,digest(text)));
 });
+test("a qualified L1 label requires a current proof, even with a new digest",async()=>{
+  const d=JSON.parse(raw("regtest-reorg"));
+  d.l1_status="qualified_inclusion_under_pins";
+  d.reorg_reconciliation_state="confirmation_qualified";
+  const text=canonical(d);
+  await assert.rejects(verifySnapshot(text,digest(text)));
+});

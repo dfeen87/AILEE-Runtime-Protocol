@@ -52,7 +52,14 @@ async function verifySnapshot(text,pin){
   requireThat(exact(e,["network","height","hash","connected"])&&e.network===modes[l.mode]&&typeof e.connected==="boolean"&&
     ((e.height===null&&e.hash===null&&!e.connected)||(uint(e.height,10000000)&&hash(e.hash))),"Invalid external observation");
   requireThat(validateAnchor(d.current_verified_anchor)&&validateAnchor(d.last_historical_verified_anchor),"Invalid anchor proof summary");
-  if(d.current_verified_anchor!==null){
+  const qualified=d.current_verified_anchor!==null;
+  const expectedL1=!e.connected?"connectivity_unavailable":qualified?"qualified_inclusion_under_pins":
+    p?"awaiting_verified_inclusion":"no_selection";
+  requireThat(d.l1_status===expectedL1&&
+    qualified===["confirmation_qualified","requalified","reorg_surviving_anchor"].includes(d.reorg_reconciliation_state)&&
+    (p!==null||(!d.last_historical_verified_anchor&&d.reorg_reconciliation_state==="not_observed")),
+    "Inconsistent selection or inclusion status");
+  if(qualified){
     requireThat(canonical(d.current_verified_anchor)===canonical(d.last_historical_verified_anchor),"Current/historical anchor disagreement");
   }
   if(d.last_verified_mainnet_anchor_height!==null){

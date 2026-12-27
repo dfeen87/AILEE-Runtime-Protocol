@@ -136,3 +136,35 @@ def test_advice_to_explicit_native_selection_preserves_exact_root(clock,tmp_path
     assert chosen["continuity"]["broadcast_authorized"] is False
     run(clock,*args,"--continuity-state-pin",ready["continuity_snapshot_pin"],
         "--fast-ticks",0,"--select-continuity-tip",ok=False)
+
+
+def test_frequent_samples_cannot_hide_missed_checkpoint_deadline(clock):
+    # A one-tick sample interval cannot reset the age of the latest checkpoint.
+    d = run(clock, "--continuity-scope", SCOPE, "--fast-ticks", 600)
+    last = d["continuity"]["last_tick"]
+    a, b = (sample({**d, "fast_tick_index": last + age}, at)
+            for age, at in [(99, 119), (100, 120)])
+    assert advice((a, b))["status"] == "hold_continuity_health"
+
+
+def test_conflicting_selection_status_never_recommends(unselected):
+    a, b = unselected
+    d = json.loads(b.raw)
+    d["continuity"]["selection_status"] = "retained_selection"
+    with pytest.raises(cv.ViewRefused):
+        advice((a, sample(d, b.sampled_at)))
+
+
+def test_mismatched_scope_and_independent_limits(unselected):
+    a, b = unselected
+    d = json.loads(a.raw)
+    d["continuity"]["scope"] = "ed" * 32
+    with pytest.raises(cv.ViewRefused):
+        advice((sample(d, a.sampled_at), b))
+    for ceiling in [dict(max_fee_msat_vb=122), dict(max_fee_sats=24)]:
+        r = advice(unselected, 0.123, p=policy(max_unanchored_checkpoints=1, **ceiling))
+        assert r["risk_limit_reached"] and r["status"] == "hold_fee_budget" and r["candidate"] is None
+    raw, pin = policy(base_interval_ticks=10**9, max_interval_ticks=10**9, estimated_vbytes=100000,
+                      max_fee_msat_vb=10**7, max_fee_sats=2100000000000000)
+    assert f.target_ticks(f.verify_policy(raw, pin, SCOPE), 10**7, 16384) == 10**9
+    assert advice(unselected, 10000, p=(raw, pin))["estimated_fee_sats"] == 10**9

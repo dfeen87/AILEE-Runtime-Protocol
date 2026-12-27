@@ -181,7 +181,7 @@ def validate_worker_output(raw, expected_nonce=None, expected_floor=None):
         status=report["status"]
         if status!="coherent_public_source_evidence":
             fail_unless(status in {"hold_policy","hold_deadline","hold_unavailable","hold_tip_changed",
-                                  "hold_disagreement","hold_invalid_evidence"} and report==base_result(status),
+                                  "hold_disagreement","hold_invalid_evidence"} and raw==cv.canonical(base_result(status))+b"\n",
                         "hold_unavailable")
             return report
         e,v=report["evidence"],report["view"]
@@ -194,7 +194,7 @@ def validate_worker_output(raw, expected_nonce=None, expected_floor=None):
                 a_source=SOURCES[0].source_id,a_sha256=e["a_sha256"],
                 b_source=SOURCES[1].source_id,b_sha256=e["b_sha256"],
                 request_nonce=nonce,now=v["policy_now"],max_age=OBSERVATION_MAX_AGE,minimum_tip_height=floor)
-        fail_unless(replay==v and report==base_result(status,v,e),"hold_unavailable")
+        fail_unless(raw==cv.canonical(base_result(status,replay,e))+b"\n","hold_unavailable")
         if expected_nonce is not None:
             # For a live worker, independently reapply the parent's current
             # clock policy; a delayed child result cannot extend freshness.
