@@ -1,10 +1,10 @@
 [package]
 name = "ailee-verify"
 # Tracks frozen spec/v1 compatibility independently of repo releases; additive verifier features use minor releases.
-version = "1.7.0"
+version = "1.8.0"
 edition = "2021"
 license = "MIT"
-description = "Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs."
+description = "Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs."
 readme = "README.md"
 repository = "https://github.com/dfeen87/AILEE-Runtime-Protocol"
 homepage = "https://github.com/dfeen87/AILEE-Runtime-Protocol"
@@ -16,11 +16,20 @@ name = "ailee-verify"
 path = "src/main.rs"
 
 [dependencies]
+http = "=1.6.0"
+httparse = "=1.10.1"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "=1.54.2", default-features = false, features = ["rt", "time", "net", "io-util"] }
+url = "=2.5.9"
+webpki-roots = "=1.0.12"
 base64 = "0.22.1"
 clap = { version = "4.6.7", features = ["derive"] }
 ed25519-dalek = "3.0.0"
 fips204 = "0.5.2"
+getrandom = "=0.2.17"
 hex = "0.4.3"
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "hooks", "limits", "extra_check"] }
 secp256k1 = { version = "=0.31.1", default-features = false, features = ["std"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
@@ -28,7 +37,7 @@ sha2 = "0.10.9"
 thiserror = "2.0.18"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.7", features = ["fs"] }
+rustix = { version = "1.1.7", features = ["fs", "time"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

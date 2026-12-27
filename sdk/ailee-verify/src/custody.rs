@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 mod transitions;
-pub use transitions::verify_custody_transitions;
+pub use transitions::{verify_custody_transitions, verify_custody_transitions_with_rows};
 
 const RECEIPT_VERSION: &str = "ailee-continuity-receipt/1";
 const RECORD_VERSION: &str = "ailee-continuity-record/1";

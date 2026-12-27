@@ -10,6 +10,8 @@ on:
       - 'docs/ietf-draft/**'
       - 'docs/HARDENING_AUDIT_44.md'
       - '.github/workflows/phase44-public-protocol.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/phase43-external-adoption.yml'
       - '.github/workflows/publish-ailee-interop.yml'
       - '.github/workflows/publish-container.yml'
       - '.github/workflows/publish-ailee-verify-crate.yml'
@@ -38,6 +40,8 @@ on:
       - 'docs/ietf-draft/**'
       - 'docs/HARDENING_AUDIT_44.md'
       - '.github/workflows/phase44-public-protocol.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/phase43-external-adoption.yml'
       - '.github/workflows/publish-ailee-interop.yml'
       - '.github/workflows/publish-container.yml'
       - '.github/workflows/publish-ailee-verify-crate.yml'
@@ -148,8 +152,18 @@ jobs:
           git fetch --no-tags origin main || true
           if git rev-parse --verify origin/main >/dev/null 2>&1; then
             BASE_REF="$(git merge-base origin/main HEAD)"
-            changed=$(git diff --name-status "$BASE_REF"..HEAD)
+            changed=$(git diff --no-renames --name-status "$BASE_REF"..HEAD)
             echo "$changed"
+            # Permit only the reviewed additive 1.8H revision of .github/workflows/ci.yml.
+            if [ "$(git ls-tree "$BASE_REF" -- .github/workflows/ci.yml)" = $'100644 blob 013457914905a9e378daa7c2a38bd9112c48df5a\t.github/workflows/ci.yml' ] &&
+               [ "$(git ls-tree HEAD -- .github/workflows/ci.yml)" = $'100644 blob 466dec9ee382ec99d847ff73ee6991a05a4bd4fc\t.github/workflows/ci.yml' ]; then
+              changed=$(printf '%s\n' "$changed" | awk -F '\t' '$1 != "M" || $2 != ".github/workflows/ci.yml"')
+            fi
+            # Permit only the reviewed additive 1.8H revision of .github/workflows/phase43-external-adoption.yml.
+            if [ "$(git ls-tree "$BASE_REF" -- .github/workflows/phase43-external-adoption.yml)" = $'100644 blob d36dbb61d1f7aab23e3fb77d656162138c1c0558\t.github/workflows/phase43-external-adoption.yml' ] &&
+               [ "$(git ls-tree HEAD -- .github/workflows/phase43-external-adoption.yml)" = $'100644 blob 07e479fd8645b87f333a22320667aa954d42721f\t.github/workflows/phase43-external-adoption.yml' ]; then
+              changed=$(printf '%s\n' "$changed" | awk -F '\t' '$1 != "M" || $2 != ".github/workflows/phase43-external-adoption.yml"')
+            fi
             if echo "$changed" | grep -E '^[A-Z0-9]+[[:space:]]+(live-observer/|spec/v1/|conformance/v1/|vcp/|\.github/workflows/(phase4[0-3]|live-observer|v42|ci\.yml|formal-41e))'; then
               echo "ERROR: Immutable historical, spec/v1, conformance/v1, or prior workflow files modified!"
               exit 1

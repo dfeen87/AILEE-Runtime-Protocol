@@ -1,0 +1,17 @@
+{
+  "version": "ailee-web-snapshot/1",
+  "observation": {
+    "profile": "ailee-web-observation/1",
+    "url": "https://mirror.example.org/",
+    "observed_at_unix_seconds": 1798400000,
+    "remote_ip": "8.8.8.8",
+    "status_code": 200,
+    "media_type": "text/html",
+    "body_bytes": 64,
+    "body_sha256": "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796",
+    "tls_leaf_certificate_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "redirect_not_followed": false
+  },
+  "observation_sha256": "934c8a939dea16d8ee2a61443a9c487d8e5c3f5f6021ef680b9802cdc378092c",
+  "body_base64": "PGh0bWw+PHRpdGxlPkFJTEVFIHN5bnRoZXRpYyBvYnNlcnZhdGlvbiBmaXh0dXJlPC90aXRsZT48L2h0bWw+Cg=="
+}

@@ -443,6 +443,76 @@ jobs:
           echo "site_digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Qualified promotion candidate: $digest (no deployment)"
 
+  # Detached research evidence only. No graph publication, deployment, OIDC
+  # permission or signing secret. A pin is valid only from a successful job.
+  ignite-evidence:
+    needs: [build-and-test, heartbeat-ignite, verify-observatory-promotion]
+    if: >-
+      ${{ success() && needs.build-and-test.result == 'success' &&
+          needs.heartbeat-ignite.result == 'success' &&
+          needs.verify-observatory-promotion.result == 'success' &&
+          github.repository == 'dfeen87/AILEE-Runtime-Protocol' &&
+          github.repository_id == '1112431576' && github.repository_owner_id == '158860247' &&
+          github.event.repository.fork == false && github.ref == 'refs/heads/main' &&
+          github.workflow_sha == github.sha &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: ignite-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: heartbeat-log-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ignite-input/heartbeat
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: observatory-qualification-${{ needs.heartbeat-ignite.outputs.snapshot_id }}
+          path: ${{ runner.temp }}/ignite-input/qualification
+      - name: Replay heartbeat and verify signed attempt before upload
+        shell: bash
+        env:
+          IGNITE_BUILD: ${{ needs.build-and-test.result }}
+          IGNITE_HEARTBEAT: ${{ needs.heartbeat-ignite.result }}
+          IGNITE_PROMOTION: ${{ needs.verify-observatory-promotion.result }}
+          IGNITE_SITE: ${{ needs.verify-observatory-promotion.outputs.site_digest }}
+          IGNITE_PREDECESSOR: ${{ vars.IGNITE_PREDECESSOR }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          input="$RUNNER_TEMP/ignite-input"
+          python3 scripts/verify_heartbeat_log.py --log "$input/heartbeat/heartbeat_log.txt" \
+            --expected-ticks 500 --min-epochs 1 --out-report "$RUNNER_TEMP/replayed.json"
+          cmp "$RUNNER_TEMP/replayed.json" "$input/heartbeat/heartbeat_verification.json"
+          cargo build --release --locked --manifest-path sdk/ailee-verify/Cargo.toml --target-dir "$RUNNER_TEMP/ignite-target"
+          bin="$RUNNER_TEMP/ignite-target/release/ailee-verify"
+          stage="$RUNNER_TEMP/ignite-staging"
+          mkdir -m 700 "$stage"
+          "$bin" export-ignite-beacon --directory "$stage" \
+            --heartbeat "$RUNNER_TEMP/replayed.json" \
+            --qualification "$input/qualification/observatory-qualification.json" > "$RUNNER_TEMP/ignite-pin.json"
+          "$bin" verify-ignite-beacon --pin "$RUNNER_TEMP/ignite-pin.json" \
+            --beacon "$stage/ignite-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json" > "$RUNNER_TEMP/ignite-check.json"
+      - name: Upload verified attempt only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ignite-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ignite-staging/ignite-${{ github.run_id }}-${{ github.run_attempt }}.json
+          overwrite: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Recipient pin for this successful job
+        shell: bash
+        run: cat "$RUNNER_TEMP/ignite-pin.json"
+
   publish-observatory:
     needs: [heartbeat-ignite, verify-observatory-promotion]
     if: >-

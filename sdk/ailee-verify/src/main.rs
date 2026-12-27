@@ -17,6 +17,17 @@ use ailee_verify::graph::{
 };
 use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics};
 
+mod evidence_query;
+mod explorer;
+mod web_observation;
+mod web_compute;
+mod web_io;
+mod web_anchor;
+mod web_package;
+mod web_graph;
+mod ignite;
+mod ignite_graph;
+
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 fn read_cli_file(path: &Path) -> ailee_verify::error::Result<Vec<u8>> {
@@ -33,6 +44,120 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Connect two authenticated Ignite records to a replayed web graph.
+    ExportIgniteGraph(ignite_graph::Export),
+    /// Check the complete pinned connection offline.
+    VerifyIgniteGraph(ignite_graph::Verify),
+    /// Stage a signed Ignite record and print its separate run pin.
+    ExportIgniteBeacon(ignite::Export),
+    /// Check one signed CI record against independently supplied job pins.
+    VerifyIgniteBeacon(ignite::Verify),
+    /// Create a pinned comparison graph over independently replayed packages.
+    ExportWebGraph(web_graph::Export),
+    /// Check the pinned graph and replay every package offline.
+    VerifyWebGraph(web_graph::Verify),
+    /// Export checked exact snapshot, receipt and optional proof bytes to a new offline package.
+    ExportWebPackage(web_package::Export),
+    /// Verify a portable package offline using caller-selected pins and workload.
+    VerifyWebPackage(web_package::Verify),
+    /// Compare baseline, fixed FIFO and research adaptive caching on explicit synthetic mixed traces.
+    BenchmarkWebEfficiency {
+        #[arg(long, value_enum, default_value = "mixed")]
+        scenario: web_compute::efficiency::Scenario,
+        #[arg(long, default_value_t = 65536)]
+        body_bytes: u32,
+        #[arg(long, default_value_t = 6)]
+        rounds: u32,
+        #[arg(long, default_value_t = 2)]
+        repetitions: u32,
+    },
+    /// Integrate a bounded, operator-supplied power-meter pair bound to exact benchmark windows.
+    AssessWebEnergy {
+        #[arg(long)]
+        benchmark: PathBuf,
+        #[arg(long)]
+        meter: PathBuf,
+    },
+    /// Compute a closed deterministic byte profile for a checked offline web snapshot.
+    ComputeWeb {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        expected_sha256: Option<String>,
+        #[arg(long, default_value_t = web_compute::DEFAULT_CHUNK)]
+        chunk_bytes: u32,
+    },
+    /// Independently replay an imported computation receipt against a checked snapshot.
+    VerifyWebComputation {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        receipt: PathBuf,
+        #[arg(long)]
+        expected_sha256: Option<String>,
+        #[arg(long, default_value_t = web_compute::DEFAULT_CHUNK)]
+        chunk_bytes: u32,
+    },
+    /// Paired local recomputation vs content-cache benchmark; no energy measurement.
+    BenchmarkWebComputation {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        expected_sha256: Option<String>,
+        #[arg(long, default_value_t = web_compute::DEFAULT_CHUNK)]
+        chunk_bytes: u32,
+        #[arg(long, default_value_t = 16)]
+        requests: u32,
+        #[arg(long, default_value_t = 5)]
+        rounds: u32,
+    },
+    /// Interactive web evidence explorer; no SQL knowledge required.
+    Explore {
+        /// Optional explicit public HTTPS URL to observe once at startup.
+        #[arg(conflicts_with = "snapshot")]
+        url: Option<String>,
+        /// Start entirely offline from a saved response-byte snapshot.
+        #[arg(long, conflicts_with = "url")]
+        snapshot: Option<PathBuf>,
+        /// Independently obtained response-body digest for the starting snapshot.
+        #[arg(long, requires = "snapshot")]
+        expected_sha256: Option<String>,
+    },
+    /// Observe exactly one public HTTPS URL (no redirects, page execution, or wallet access).
+    InspectUrl {
+        url: String,
+        /// Explicitly export bounded response bytes in a portable snapshot on stdout.
+        #[arg(long)]
+        snapshot: bool,
+    },
+    /// Rehash a portable web snapshot offline; does not authenticate its historical fetch.
+    InspectWebSnapshot {
+        #[arg(long)]
+        snapshot: PathBuf,
+        /// Independently obtained expected digest of the exact response bytes.
+        #[arg(long)]
+        expected_sha256: Option<String>,
+    },
+    /// Compare independently rehashed snapshots of the same URL; no authenticated historical ordering.
+    CompareWebSnapshots {
+        #[arg(long)]
+        first: PathBuf,
+        #[arg(long)]
+        second: PathBuf,
+        #[arg(long)]
+        first_expected_sha256: Option<String>,
+        #[arg(long)]
+        second_expected_sha256: Option<String>,
+    },
+    /// Run bounded read-only SQL over native verification or explicit web observation.
+    /// Example: query --sql "SELECT * FROM verification_fields" -- verify-custody-transitions [pins...]
+    Query {
+        #[arg(long)]
+        sql: String,
+        /// A supported existing verification command and its independent pins, after --.
+        #[arg(last = true, required = true, num_args = 1..)]
+        verification: Vec<String>,
+    },
     /// Run all frozen conformance/v1 fixtures
     Conformance {
         #[arg(long)]
@@ -489,9 +614,39 @@ fn run_verify_wire(
     }))
 }
 
-fn main() {
-    let cli = Cli::parse();
-    let res = match cli.cmd {
+fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
+    match cmd {
+        Commands::ExportIgniteGraph(args) => ignite_graph::export(args),
+        Commands::VerifyIgniteGraph(args) => ignite_graph::verify(args),
+        Commands::ExportIgniteBeacon(args) => ignite::export(args),
+        Commands::VerifyIgniteBeacon(args) => ignite::verify(args),
+        Commands::ExportWebGraph(args) => web_graph::export(args),
+        Commands::VerifyWebGraph(args) => {
+            need(!args.explore, "ERR_QUERY_SOURCE", "interactive mode is not a query source")?;
+            Ok(web_graph::verify(args)?.report)
+        }
+        Commands::ExportWebPackage(args) => web_package::export(args),
+        Commands::VerifyWebPackage(args) => {
+            need(!args.explore, "ERR_QUERY_SOURCE", "interactive mode is not a query source")?;
+            web_package::verify(&args)?.report()
+        }
+        Commands::BenchmarkWebEfficiency { scenario, body_bytes, rounds, repetitions } =>
+            web_compute::efficiency::benchmark(scenario,body_bytes,rounds,repetitions),
+        Commands::AssessWebEnergy { benchmark, meter } =>
+            web_compute::efficiency::assess_energy(&benchmark,&meter),
+        Commands::ComputeWeb { snapshot, expected_sha256, chunk_bytes } =>
+            web_compute::compute_snapshot(&snapshot,expected_sha256.as_deref(),chunk_bytes),
+        Commands::VerifyWebComputation { snapshot, receipt, expected_sha256, chunk_bytes } =>
+            web_compute::verify_snapshot_computation(&snapshot,expected_sha256.as_deref(),&receipt,chunk_bytes),
+        Commands::BenchmarkWebComputation { snapshot, expected_sha256, chunk_bytes, requests, rounds } =>
+            web_compute::benchmark(&snapshot,expected_sha256.as_deref(),chunk_bytes,requests,rounds),
+        Commands::Explore { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive explorer is not a query source")),
+        Commands::InspectUrl { url, snapshot } => web_observation::inspect_url(&url, snapshot),
+        Commands::InspectWebSnapshot { snapshot, expected_sha256 } =>
+            web_observation::inspect_snapshot(&snapshot, expected_sha256.as_deref()),
+        Commands::CompareWebSnapshots { first, second, first_expected_sha256, second_expected_sha256 } =>
+            web_observation::compare_snapshots(&first, &second, first_expected_sha256.as_deref(), second_expected_sha256.as_deref()),
+        Commands::Query { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "nested query denied")),
         Commands::Conformance {
             conformance_dir,
             output,
@@ -550,8 +705,7 @@ fn main() {
         ),
         Commands::VerifyBitcoinAnchor { bundle, trusted_mainnet_tip, minimum_confirmations } => {
             read_cli_file(&bundle).and_then(|raw| {
-                let doc: Value = serde_json::from_slice(&raw)
-                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                let doc = web_anchor::native_document(&raw)?;
                 verify_bitcoin_anchor_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
             })
         }
@@ -596,14 +750,92 @@ fn main() {
                 verify_federated_round_bundle(&doc)
             })
         }
-    };
+    }
+}
 
+fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value> {
+    evidence_query::validate_sql(sql)?;
+    let name = args.first().cloned().ok_or_else(|| VerifyError::new("ERR_QUERY_SOURCE", "missing verification command"))?;
+    // Exclude conformance (can write output), wire (can return rejection reports),
+    // and all unrelated commands. Only native verification or explicit web observations enter the projection.
+    need(matches!(name.as_str(),
+        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" | "verify-web-package" | "verify-web-graph" | "verify-ignite-graph" |
+        "verify-custody-transitions" | "verify-custody-chain" |
+        "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
+        "verify-history-interchange" | "verify-operator-history" |
+        "verify-execution-replay" | "verify-execution-assertions" |
+        "verify-dual-clock" | "verify-compact-evidence-pair"
+    ), "ERR_QUERY_SOURCE", "unsupported verification command")?;
+    let cmd = Cli::try_parse_from(std::iter::once("ailee-verify".to_owned()).chain(args))
+        .map_err(|e| VerifyError::new("ERR_QUERY_SOURCE", e.to_string()))?.cmd;
+    let (report, rows) = match cmd {
+        Commands::InspectUrl { snapshot: true, .. } =>
+            return Err(VerifyError::new("ERR_QUERY_SOURCE", "raw snapshot export is not a SQL source")),
+        Commands::VerifyCustodyTransitions { evidence, target_sha256, pins } =>
+            ailee_verify::custody::verify_custody_transitions_with_rows(&evidence, &pins, &target_sha256)?,
+        other => (run_verification(other)?, Vec::new()),
+    };
+    evidence_query::query(&name, report, rows, sql)
+}
+
+fn main() {
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        if e.use_stderr() {
+            eprintln!("{}", explorer::terminal_text(&e.to_string()));
+            std::process::exit(e.exit_code());
+        }
+        e.exit()
+    });
+    let res = match cli.cmd {
+        Commands::VerifyWebGraph(args) if args.explore => {
+            let result = web_graph::verify(args).and_then(|graph| {
+                let complete = graph.report["graph_verified"] == true;
+                explorer::open_graph(graph, &mut std::io::stdin().lock(), &mut std::io::stdout().lock())?;
+                Ok(complete)
+            });
+            match result {
+                Ok(true) => return,
+                Ok(false) => std::process::exit(3),
+                Err(err) => {
+                    eprintln!("{}", explorer::terminal_text(&err.to_string()));
+                    std::process::exit(1);
+                }
+            }
+        }
+        Commands::VerifyWebPackage(args) if args.explore => {
+            let result = web_package::verify(&args).and_then(|package| explorer::open_package(
+                package, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
+            ));
+            if let Err(err) = result {
+                eprintln!("{}", explorer::terminal_text(&err.to_string()));
+                std::process::exit(1);
+            }
+            return;
+        }
+        Commands::Explore { url, snapshot, expected_sha256 } => {
+            let result = explorer::run(
+                url.as_deref(), snapshot.as_deref(), expected_sha256.as_deref(),
+                &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
+            );
+            if let Err(err) = result {
+                eprintln!("{}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
+                std::process::exit(1);
+            }
+            return;
+        }
+        Commands::Query { sql, verification } => run_query(&sql, verification),
+        cmd => run_verification(cmd),
+    };
     match res {
         Ok(val) => {
-            println!("{}", serde_json::to_string_pretty(&val).unwrap());
+            println!("{}", explorer::terminal_text(&serde_json::to_string_pretty(&val).unwrap()));
+            if matches!(val["version"].as_str(), Some("ailee-web-graph/1" | "ailee-web-graph-query/1"))
+                && val["graph_verified"] == false {
+                std::process::exit(3);
+            }
         }
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
             std::process::exit(1);
         }
     }
