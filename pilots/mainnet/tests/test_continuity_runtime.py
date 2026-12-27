@@ -224,3 +224,29 @@ def test_truncation_never_publishes_or_repairs(clock, tmp_path, name):
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     run(clock, *args, "--continuity-state-pin", report["continuity_snapshot_pin"], ok=False)
     assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+@pytest.mark.parametrize("scope", [(), ("--continuity-scope", SCOPE)])
+def test_first_publication_respects_busy_directory(clock, tmp_path, scope):
+    import fcntl
+    # The two modes share a publication directory even before the first
+    # continuity.lock exists. Simulate a writer inside its empty-state check.
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run(clock, *scope, "--state-dir", tmp_path, ok=False)
+        assert not list(tmp_path.iterdir())
+    finally:
+        os.close(fd)
+    run(clock, *scope, "--state-dir", tmp_path)
+
+
+@pytest.mark.parametrize("name", ["heartbeat.ckpt", "journal.json", "checkpoints.json", "runtime_meta.json"])
+def test_legacy_publication_preserves_interrupted_targets(clock, tmp_path, name):
+    state = tmp_path / "legacy"
+    state.mkdir()
+    pending = state / (name + ".tmp")
+    pending.write_bytes(b"unpublished")
+    run(clock, "--state-dir", state, ok=False)
+    assert list(state.iterdir()) == [pending]
+    assert pending.read_bytes() == b"unpublished"

@@ -34,6 +34,17 @@ public:
         if (fd_ >= 0) ::close(fd_);
 #endif
     }
+    // Both modes publish to the same names. Serialize the first check
+    // and publication even when there is no continuity.lock yet.
+    bool acquire_directory(const std::filesystem::path& dir) {
+#if defined(__unix__) || defined(__APPLE__)
+        fd_ = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        return fd_ >= 0 && ::flock(fd_, LOCK_EX | LOCK_NB) == 0;
+#else
+        (void)dir;
+        return true;  // Legacy only. Cumulative acquire still fails closed.
+#endif
+    }
     bool acquire(const std::filesystem::path& dir, bool initial) {
 #if defined(__unix__) || defined(__APPLE__)
         const auto path = dir / kContinuityLock;
@@ -141,6 +152,11 @@ bool legacy_destination(const std::filesystem::path& root) {
     std::error_code ec;
     if (std::filesystem::symlink_status(root / kContinuityLock, ec).type() !=
         std::filesystem::file_type::not_found) return false;
+    for (const char* target : {"heartbeat.ckpt.tmp", "journal.json.tmp",
+                               "checkpoints.json.tmp", "runtime_meta.json.tmp"}) {
+        if (std::filesystem::symlink_status(root / target, ec).type() !=
+            std::filesystem::file_type::not_found) return false;
+    }
     auto path = root / "runtime_meta.json";
     if (std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found) {
         for (const char* name : {"heartbeat.ckpt", "journal.json", "checkpoints.json"}) {
@@ -709,6 +725,11 @@ bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* 
                                     std::string* continuity_snapshot_pin) const {
     std::error_code ec;
     std::filesystem::create_directories(state_dir, ec);
+    SnapshotLease publication;
+    if (ec || !publication.acquire_directory(state_dir)) {
+        if (err) *err = "Snapshot publication directory unavailable or busy";
+        return false;
+    }
     const bool cumulative = !config_.continuity_scope.empty();
     SnapshotLease lease;
     std::filesystem::path canonical_dir;
