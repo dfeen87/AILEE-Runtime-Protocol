@@ -6,14 +6,15 @@ Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Speci
 
 ## Research foundations & scientific publications
 
-The AILEE research series documents the architecture, mathematical foundations,
-qualification methods, experimental results, and explicit verification boundaries.
-These technical reports connect the original dual-clock concept to the current
-runtime and independently versioned verifier.
+The AILEE research series is publicly available on Zenodo. These three technical
+reports document the architecture, mathematical foundations, qualification methods,
+experimental results, and explicit verification boundaries, from the original
+dual-clock concept to the current runtime and independently versioned verifier. Each
+report has a DOI for citation and reproducibility.
 
 1. [Beyond the Blockchain Clock: Dual-Clock Governance and Verifiable Execution Evidence in Distributed Systems](https://doi.org/10.5281/zenodo.25607861) — v39.0.0–v39.1.0; the dual-clock foundation and Network Observatory.
 2. [Evidence Without Authority on Untrusted Networks: Layered Transparency, Continuity, and Federated Idempotency in the AILEE Runtime Protocol](https://doi.org/10.5281/zenodo.25637669) — v40.0.0–v43.0.0; transparency, crash recovery, durable dispatch, witness quorum analysis, and the frozen adoption kit.
-3. [Evidence Without Authority II: Bitcoin-Anchored Verifiable Execution Histories, Dual-Clock Continuity, and Adaptive Distributed Intelligence](https://doi.org/10.5281/zenodo.25693764) — v44.0.0–v51.0.0, through the qualified ailee-verify 1.7.0 source candidate; independent replay, custody, reorganization-aware anchoring, compact evidence, and adaptive intelligence.
+3. [Evidence Without Authority II: Bitcoin-Anchored Verifiable Execution Histories, Dual-Clock Continuity, and Adaptive Distributed Intelligence](https://doi.org/10.5281/zenodo.25693764) — v44.0.0–v51.0.0, including ailee-verify 1.7.0 qualification; independent replay, custody, reorganization-aware anchoring, compact evidence, and adaptive intelligence.
 
 These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
 
