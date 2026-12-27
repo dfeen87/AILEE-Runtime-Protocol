@@ -4,6 +4,19 @@ Independent Rust verifier for execution evidence, cryptographic continuity, and 
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
+## Research foundations & scientific publications
+
+The AILEE research series documents the architecture, mathematical foundations,
+qualification methods, experimental results, and explicit verification boundaries.
+These technical reports connect the original dual-clock concept to the current
+runtime and independently versioned verifier.
+
+1. [Beyond the Blockchain Clock: Dual-Clock Governance and Verifiable Execution Evidence in Distributed Systems](https://doi.org/10.5281/zenodo.25607861) — v39.0.0–v39.1.0; the dual-clock foundation and Network Observatory.
+2. [Evidence Without Authority on Untrusted Networks: Layered Transparency, Continuity, and Federated Idempotency in the AILEE Runtime Protocol](https://doi.org/10.5281/zenodo.25637669) — v40.0.0–v43.0.0; transparency, crash recovery, durable dispatch, witness quorum analysis, and the frozen adoption kit.
+3. [Evidence Without Authority II: Bitcoin-Anchored Verifiable Execution Histories, Dual-Clock Continuity, and Adaptive Distributed Intelligence](https://doi.org/10.5281/zenodo.25693764) — v44.0.0–v51.0.0, through the qualified ailee-verify 1.7.0 source candidate; independent replay, custody, reorganization-aware anchoring, compact evidence, and adaptive intelligence.
+
+These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
+
 ## What's new in 1.7.0
 
 Version 1.7.0 adds `verify-custody-transitions`, an independent native Rust
@@ -25,8 +38,6 @@ configuration, authority or independence. The existing receipt-only command
 and its explicit unverified semantics remain unchanged.
 
 See [the 1.7.0 verifier qualification](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/docs/VERIFIER_1_7_RELEASE.md).
-The research foundations are [Beyond the Blockchain Clock](https://doi.org/10.5281/zenodo.25607861)
-and [Evidence Without Authority on Untrusted Networks](https://doi.org/10.5281/zenodo.25637669).
 
 ## What's new in 1.6.0
 
