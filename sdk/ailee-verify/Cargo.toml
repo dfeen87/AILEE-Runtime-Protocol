@@ -1,10 +1,10 @@
 [package]
 name = "ailee-verify"
 # Tracks frozen spec/v1 compatibility independently of repo releases; additive verifier features use minor releases.
-version = "1.7.0"
+version = "1.8.0"
 edition = "2021"
 license = "MIT"
-description = "Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs."
+description = "Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs."
 readme = "README.md"
 repository = "https://github.com/dfeen87/AILEE-Runtime-Protocol"
 homepage = "https://github.com/dfeen87/AILEE-Runtime-Protocol"

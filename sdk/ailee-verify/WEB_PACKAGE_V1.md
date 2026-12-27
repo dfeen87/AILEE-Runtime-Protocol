@@ -1,7 +1,6 @@
 # Portable web evidence interchange v1
 
-This is a local 1.8F research profile. Released verifier metadata stays at
-1.7.0. No additional executable, network service, Bitcoin node, browser,
+This bounded research profile was introduced in ailee-verify 1.8.0 (1.8F). No additional executable, network service, Bitcoin node, browser,
 wallet, script runtime or external database is required to exchange files.
 
 ## A reproducible offline exchange

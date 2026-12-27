@@ -1,6 +1,6 @@
-# `ailee-verify` (`v1.7.0`)
+# `ailee-verify` (`v1.8.0`)
 
-Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.
+Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
@@ -17,6 +17,48 @@ report has a DOI for citation and reproducibility.
 3. [Evidence Without Authority II: Bitcoin-Anchored Verifiable Execution Histories, Dual-Clock Continuity, and Adaptive Distributed Intelligence](https://doi.org/10.5281/zenodo.25693764) — v44.0.0–v51.0.0, including ailee-verify 1.7.0 qualification; independent replay, custody, reorganization-aware anchoring, compact evidence, and adaptive intelligence.
 
 These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
+
+## What's new in 1.8.0
+
+Version 1.8.0 extends AILEE's independent verifier from portable execution
+histories and cryptographic continuity into **verifiable web evidence
+interchange and interconnected evidence graphs**. It connects bounded
+HTTPS observations, independently replayable computations, portable
+packages, optional Bitcoin proof binding and signed CI evidence through
+explicit cryptographic commitments.
+
+- **1.8A–C — Query and explore:** bounded read-only SQL over native evidence;
+  public HTTPS observation, offline snapshot checks and comparison; an
+  interactive terminal explorer with optional independently pinned anchor
+  assessment.
+- **1.8D–E — Deterministic computation and efficiency:** content-only byte
+  profiles, replayable receipts, content-addressed reuse and local paired
+  benchmarks. Adaptive admission is experimental, not activated; the meter
+  evaluator integrates supplied readings and does not establish physical
+  energy savings.
+- **1.8F — Portable interchange:** exchange exact bounded snapshots,
+  computation receipts and optional Bitcoin inclusion proofs; recipients
+  supply independent package/body pins and replay before acceptance.
+- **1.8G — Web evidence graphs:** connect independently replayed packages,
+  compare exact evidence and diagnose affected links without treating other
+  edges as invalid. A strict graph check refuses incomplete evidence.
+- **1.8H — Ignite Evidence Beacon:** stage signed finite CI report records,
+  authenticate them relative to separately acquired run-attempt pins, and
+  connect two records to a checked web graph. The trusted main-branch
+  workflow is configured to stage an artifact after successful qualification;
+  this is not a deployed global graph, a proof of physical execution, a
+  GitHub-issued attestation or a guarantee of freshness.
+
+All prior verifier commands and frozen Wire Spec v1 fixtures remain
+supported. The runtime stays at 51.0.0. A verified package proves only its
+specified replay and commitment relationships; TLS observation does not
+establish publisher truth or historical capture, and an optional Bitcoin
+proof is conditional on the recipient's independent chain-view trust.
+
+Technical profiles and reproducible examples: [portable web package](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/sdk/ailee-verify/WEB_PACKAGE_V1.md) ·
+[web evidence graph](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/sdk/ailee-verify/WEB_GRAPH_V1.md) ·
+[Ignite Beacon](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/sdk/ailee-verify/IGNITE_V1.md) ·
+[qualification record](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/docs/VERIFIER_1_8_RELEASE.md).
 
 ## What's new in 1.7.0
 
@@ -118,12 +160,12 @@ This complements authenticated execution replay, portable histories, and signed 
 ## Installation and quick start
 
 Use the standalone executable on a verifier-controlled machine; it does not
-need the AILEE runtime, a Python installation, Node.js, a network connection
-during verification, or an account. Installation needs Cargo and access to
+need the AILEE runtime, a Python installation, Node.js, or an account. Offline
+verification requires no network; explicit live HTTPS observation does. Installation needs Cargo and access to
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.7.0 --locked
+cargo install ailee-verify --version 1.8.0 --locked
 ailee-verify --version
 ailee-verify --help
 ```
@@ -134,21 +176,32 @@ To build from the repository instead, from its root:
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
-The verifier has its own release numbering. Version 1.7.0 adds bounded
-offline custody-transition verification without changing Runtime Protocol
+The verifier has its own release numbering. Version 1.8.0 adds web evidence
+interchange and graph verification without changing Runtime Protocol
 51.0.0, the frozen Wire Spec v1, the v48 operator artifact pin to 1.2.0,
 or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier
 requires a separately authorized and qualified configuration change.
 
 ## CLI Usage
 
-Each command accepts `--help` for its flags. Inputs below are local artifacts,
-not URLs. Obtain public keys, trust digests, retained checkpoints and Bitcoin
+Each command accepts `--help` for its flags. Inputs are local artifacts unless
+an explicit HTTPS observation is requested. Obtain public keys, trust digests, retained checkpoints and Bitcoin
 tips through an independent channel; never use a pin solely because it
 appears in the evidence being verified.
 
 | Command | Input / purpose | What a successful verdict establishes |
 | --- | --- | --- |
+| `inspect-url` | Explicit public HTTPS URL | One bounded TLS-authenticated observation; not publisher truth or historical proof |
+| `inspect-web-snapshot`, `compare-web-snapshots` | Local snapshots and optional body pins | Rehashed content and comparisons, not authenticated historical ordering |
+| `explore` | URL or local snapshot | Structured interactive inspection without SQL |
+| `query` | Bounded read-only SQL and supported verifier invocation | Derived rows over native evidence, not an independent proof |
+| `compute-web`, `verify-web-computation` | Snapshot, workload parameters and receipt for replay | Deterministic byte-profile result or independent replay |
+| `benchmark-web-computation`, `benchmark-web-efficiency` | Local workload or synthetic traces | Local recomputation/reuse cost and exact receipt equality |
+| `assess-web-energy` | Benchmark and matching supplied meter record | Bounded integration arithmetic, not independent meter authenticity |
+| `export-web-package`, `verify-web-package` | Exact snapshot/receipt, optional proof, recipient-selected pins | Portable offline replay and conditional exact anchor binding |
+| `export-web-graph`, `verify-web-graph` | Named packages, links and independent pins | Explicit verified endpoint comparisons, not transitive claims |
+| `export-ignite-beacon`, `verify-ignite-beacon` | CI reports and independently retained run-attempt pin | Signed report consistency relative to pinned identity |
+| `export-ignite-graph`, `verify-ignite-graph` | Two signed records, web graph and independent commitments | Bounded predecessor and author-selected associations, not execution or authority transfer |
 | `conformance` | Frozen fixture directory | Expected accept/reject results and fixture integrity |
 | `verify-wire` | Framed binary/hex CBOR, independent allowlist, transport pins | Wire message authentication and policy checks |
 | `verify-public-bundle` | Public evidence directory | Public evidence consistency, not the private workload |
@@ -166,6 +219,41 @@ appears in the evidence being verified.
 | `verify-history-interchange` | Portable history package + trust pins | Independently replayed bounded history and optional evidence checks |
 | `verify-custody-chain` | Retained receipt + contiguous signed custody receipts | Signatures, scope, anchored ancestry and continuity; not freshness or execution |
 | `verify-custody-transitions` | Eleven receipts, enrollment, ten exact snapshots and independent endpoint/target pins | Closed first-import recovery trace semantics; not live authority or execution |
+
+### Web evidence, computation and SQL quick start (1.8.0)
+
+An explicit public HTTPS request can produce a portable snapshot. It
+does not render or execute the page. Some legitimate servers are outside
+the deliberately narrow HTTP profile, and will be refused. Use fresh
+output paths, and share snapshots only when their exact bytes are suitable
+for disclosure.
+
+```sh
+ailee-verify inspect-url https://example.org/ --snapshot > capture.json
+ailee-verify inspect-web-snapshot --snapshot capture.json
+ailee-verify explore --snapshot capture.json
+ailee-verify compute-web --snapshot capture.json --chunk-bytes 256 > receipt.json
+ailee-verify verify-web-computation --snapshot capture.json --receipt receipt.json --chunk-bytes 256
+ailee-verify query --sql 'SELECT workload,body_bytes,chunk_count,chunk_root_sha256 FROM web_computations' -- verify-web-computation --snapshot capture.json --receipt receipt.json --chunk-bytes 256
+ailee-verify export-web-package --snapshot capture.json --receipt receipt.json --chunk-bytes 256 --output capture.aweb
+```
+
+A separate recipient must obtain the expected package commitment and body
+digest independently, then select the workload and chunk size locally.
+
+```sh
+ailee-verify verify-web-package --package capture.aweb \
+  --expected-package-sha256 PACKAGE_COMMITMENT \
+  --expected-sha256 BODY_DIGEST \
+  --workload ailee-web-byte-profile/1 --chunk-bytes 256
+```
+
+Replace the two uppercase placeholders with actual independently acquired
+64-digit lowercase hex values. The full [1.8F fixture exchange](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/sdk/ailee-verify/WEB_PACKAGE_V1.md)
+provides concrete public test pins. The [1.8G graph fixture](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/sdk/ailee-verify/WEB_GRAPH_V1.md)
+and [1.8H two-record Ignite fixture](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/sdk/ailee-verify/IGNITE_V1.md)
+show offline graph exchange and SQL joins with separately selected pins.
+None of these commands submits Bitcoin transactions or accesses wallets.
 
 ### Wire, public evidence, and disclosure
 
