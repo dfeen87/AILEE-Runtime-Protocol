@@ -430,3 +430,179 @@ without another acquisition; the menu explicitly separated local TLS
 authentication from unavailable historical and dual-clock proof. No
 dependency or released version changes in 1.8C. Independent adversarial
 and cross-platform review remain pending.
+
+## 1.8D — evidence-bound deterministic content computation
+
+The first closed workload is a content-only byte profile. It is useful for
+integrity inspection, repeatable fingerprints, bounded chunk-level
+commitment and statistics. Unlike a browser or AI classifier, it does not
+execute pages, interpret claims, infer truth or evaluate arbitrary code.
+
+```bash
+BIN=sdk/ailee-verify/target/release/ailee-verify
+F=sdk/ailee-verify/tests/fixtures/web-observation-v1
+"$BIN" compute-web --snapshot "$F/synthetic-snapshot.json" --chunk-bytes 256 > receipt.json
+"$BIN" verify-web-computation --snapshot "$F/synthetic-snapshot.json" \
+    --receipt receipt.json --chunk-bytes 256
+"$BIN" query --sql 'SELECT workload,body_bytes,chunk_count,chunk_root_sha256 FROM web_computations' \
+    -- verify-web-computation --snapshot "$F/synthetic-snapshot.json" --receipt receipt.json --chunk-bytes 256
+"$BIN" explore --snapshot "$F/synthetic-snapshot.json"
+```
+
+Explorer now adds actions 11–14: deterministic profile/cache reuse,
+independent replay of supplied receipt, explicit receipt export and
+bounded SQL over the current evaluated computation. Action 6 can bind
+a separately supplied Bitcoin proof to that exact evaluated receipt
+digest. As before, the native inclusion checker must succeed and match
+the exact selected commitment; an unpinned chain is unqualified and no
+claim of historical execution, time, publisher truth or mainnet finality
+is introduced. Changing the active computation clears a previous
+computation-bound anchor assessment. The existing body and observation
+anchor paths remain unchanged.
+
+### Closed deterministic contract and reuse boundary
+
+```text
+checked capture bytes + content SHA-256
+                 |
+      fixed workload/profile + chunk size + compiled policy digest
+                 |
+       canonical request SHA-256 (content-only key)
+                 |
+           bounded local cache
+             /          \
+   matching verified    missing key / newly received artifact
+      local result       -> deterministic compute / independent replay
+             \          /
+        exact typed result and result SHA-256
+                 |
+          portable receipt SHA-256
+                 |
+        optional independent Bitcoin proof binding
+```
+
+The request contains, in typed JSON field order: workload, policy_sha256,
+body_sha256, body_bytes, chunk_bytes. Policy is the fixed profile
+descriptor in source, hashed under the policy domain. It is not a
+signed authorization or operational governance decision. The input bytes
+and body length come exclusively from a checked immutable WebCapture,
+not an imported result. Chunk size is selected by the operator
+independently of receipt claims, power of two 256–65536 bytes.
+
+The profile contains byte_count, ascii_printable_bytes (32–126),
+ascii_whitespace_bytes (9,10,11,12,13,32), non_ascii_bytes (128–255),
+line_feed_count, nul_bytes, distinct_byte_values, utf8_valid (strict),
+the 256-entry byte histogram, chunk_count and chunk_root_sha256.
+Printable and whitespace categories overlap for space; these are byte
+statistics, not human-language analysis. The workload accepts at most
+1 MiB body bytes. No raw webpage bytes are included in the receipt, but
+derived statistics and hashes can themselves reveal information.
+
+All hash domains begin with `ailee-web-compute/1/` plus the domain label
+and a NUL byte. The chunk leaf is SHA-256 of domain `chunk`, zero-based
+u32 big-endian chunk index, u32 big-endian byte length and exact chunk
+bytes. Internal `node` hashes concatenate left and right 32-byte hashes
+in order; duplicate the final child at each odd-count level. For an empty
+body the tree is SHA-256 of domain `empty` alone. The final `root` hashes
+u64 big-endian total byte length, u32 big-endian chunk size, u32 big-endian
+leaf count and the tree root. Request and result digests hash their
+compact typed UTF-8 JSON in declared field order under domains
+`request` and `result`. The receipt digest uses domain `receipt` and
+the raw 32-byte request and result digests in that order. No root is
+represented as an anchor until independently supplied inclusion evidence
+matches it. The receipt format is `ailee-web-computation-receipt/1`.
+
+An imported receipt is a claim. The verifier independently checks the
+snapshot, constructs a request from the selected content, compiled
+workload/policy and caller-selected parameter, and replays the entire
+profile. It requires equality to the full typed result and all three
+digests. A self-consistently rehashed incorrect output fails; a hash alone
+does not establish a correct result. The separate assessment explicitly
+distinguishes fresh local computation, independently replayed artifact,
+and reuse of a previously locally evaluated result. None proves original
+remote execution or grants authority.
+
+The explorer cache holds at most 16 evaluated receipts, FIFO eviction,
+with no persistent cache, external code or network access. Different
+chunk size, content digest, length, workload version, or policy produces
+a different key. A hit additionally checks exact request equality; the
+content-addressed boundary assumes SHA-256 collision resistance. The
+profile is intentionally independent of URL, observation time and TLS
+claims: identical bytes across two captures can yield the same content
+result, not equivalent publisher identity or history. Imported artifacts
+are admitted only after replay. Cache survives source changes within the
+session, but active computation and associated anchor assessment are
+cleared and re-established for the new capture. No automatic sharing
+across administrative domains is implemented.
+
+Computation SQL is separated from native verification and web-observation
+tables. `web_computations` has one evaluated receipt summary,
+`byte_histogram` has 256 byte-value rows, and `computation_fields` holds
+its JSON pointer projection. Native and observation tables are empty in
+this projection; SQL aliases and arbitrary calculated columns cannot
+modify the assessed report. The direct query source independently replays
+the supplied artifact; the menu's query uses its already locally
+evaluated result. Neither SQL path can fetch or execute extra workloads.
+
+### Paired local benchmark and vision for 1.8E
+
+```bash
+python3 "$F/generate_benchmark_snapshot.py" synthetic-1m.json
+"$BIN" benchmark-web-computation --snapshot synthetic-1m.json \
+    --chunk-bytes 4096 --requests 32 --rounds 5
+```
+
+The benchmark loads one bounded snapshot before measurement. Both arms
+perform 32 logically identical content-profile requests per round,
+compare every complete typed output to the same reference, and retain
+the same input bytes. The baseline evaluates each request; the reuse
+arm starts with an empty cache each round. Arm order alternates.
+Preparation, acquisition, the reference computation and serialization
+are excluded from measured arm times. The existing rustix dependency's
+time feature yields process CPU time on Linux/macOS, null on other
+targets; monotonic wall time is also measured. Logical input bytes
+processed count full workload input sizes, not actual memory traffic or
+hardware energy.
+
+Observed on one Mac, one release-build run (milliseconds; retained raw
+round data in `docs/VERIFIER_1_8D_BENCHMARK.json`):
+
+| Body | Requests/arm | Full evaluations baseline → reuse | Wall ms baseline → reuse | Process CPU ms baseline → reuse |
+|---|---:|---:|---:|---:|
+| Synthetic 1 MiB | 160 | 160 → 5 | 434.353 → 13.622 | 433.979 → 13.624 |
+| Synthetic 64 bytes | 160 | 160 → 5 | 1.128 → 0.400 | 1.131 → 0.400 |
+| Previously observed public 577 bytes | 160 | 160 → 5 | 1.290 → 0.393 | 1.293 → 0.394 |
+
+All complete output receipts matched; no network requests occurred during
+the paired arms. The 1 MiB result demonstrates 155 avoided evaluations
+and about 96.9% less measured process CPU time in this deliberately
+repetitive workload. The tiny-input timing is close to measurement
+resolution and should not be generalized. No independent cross-host or
+Bitcoin-node workload benefit, measured joules, physical energy harvesting,
+or blockchain consensus improvement is established. No power readings
+were collected.
+
+For 1.8E, estimate an empirical reuse break-even point under mixed
+workloads and cache pressure, then repeat sufficiently long matched
+experiments to measure power and energy with an independently calibrated
+meter or explicitly approved platform instrumentation. Compare
+integrated joules over equal completed requests/outputs; measure
+background/idle load, order and thermal effects, memory overhead,
+cache misses and replay time. Retain observations and uncertainty;
+leave energy null when absent. Avoided work can reduce demand but
+software does not generate or physically harvest electricity. A future
+node integration must test the node and user workload together rather
+than infer savings from this isolated content benchmark.
+
+### 1.8D local qualification
+
+118/118 Rust tests in each build mode, zero build warnings, 43/43 frozen
+conformance vectors. Eleven new test groups cover independent Python
+golden output, empty and odd chunk trees, coherently rehashed false
+results, invalid body/policy/parameter pins, closed schema and SQL
+refusal, same-content reuse and changed-content/parameter misses,
+cache-capacity eviction, independently replayed imported receipt reuse,
+paired benchmark accounting and exact computation-anchor binding.
+All released versions and lockfile dependency versions are unchanged;
+only an existing crate feature is enabled for CPU timing. Subsequent
+adversarial independent and cross-platform reviews are still required.

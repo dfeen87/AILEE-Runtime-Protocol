@@ -506,6 +506,9 @@ pub(crate) struct WebCapture {
 }
 
 impl WebCapture {
+    pub(crate) fn content(&self) -> (&[u8], &str) {
+        (&self.body, &self.observation.body_sha256)
+    }
     pub(crate) fn report(&self) -> &Value {
         &self.report
     }

@@ -50,23 +50,29 @@ fn sql_value(v: &Value) -> SqlValue {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Projection {
+    Native,
+    Observation,
+    Computation,
+}
 fn flatten(
     db: &Connection,
     v: &Value,
     path: &str,
     count: &mut usize,
-    observation: bool,
+    projection: Projection,
 ) -> Result<()> {
     match v {
         Value::Object(m) if !m.is_empty() => {
             for (key, child) in m {
                 let p = format!("{}/{}", path, key.replace('~', "~0").replace('/', "~1"));
-                flatten(db, child, &p, count, observation)?;
+                flatten(db, child, &p, count, projection)?;
             }
         }
         Value::Array(a) if !a.is_empty() => {
             for (i, child) in a.iter().enumerate() {
-                flatten(db, child, &format!("{path}/{i}"), count, observation)?;
+                flatten(db, child, &format!("{path}/{i}"), count, projection)?;
             }
         }
         _ => {
@@ -88,10 +94,10 @@ fn flatten(
                 Value::Object(_) => "empty_object",
             };
             db.execute(
-                if observation {
-                    "INSERT INTO observation_fields VALUES (?,?,?,?)"
-                } else {
-                    "INSERT INTO verification_fields VALUES (?,?,?,?)"
+                match projection {
+                    Projection::Observation => "INSERT INTO observation_fields VALUES (?,?,?,?)",
+                    Projection::Computation => "INSERT INTO computation_fields VALUES (?,?,?,?)",
+                    Projection::Native => "INSERT INTO verification_fields VALUES (?,?,?,?)",
                 },
                 params![path, kind, sql_value(v), raw],
             )
@@ -120,6 +126,9 @@ fn auth(ctx: AuthContext<'_>) -> Authorization {
                         | "execution_histories"
                         | "observation_fields"
                         | "web_evidence"
+                        | "computation_fields"
+                        | "web_computations"
+                        | "byte_histogram"
                 )
         }
         Function { function_name } => matches!(
@@ -253,6 +262,13 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
     db.execute_batch("PRAGMA temp_store=MEMORY;
         CREATE TABLE verification_fields(path TEXT PRIMARY KEY, value_type TEXT NOT NULL, value, value_json TEXT NOT NULL);
         CREATE TABLE observation_fields(path TEXT PRIMARY KEY, value_type TEXT NOT NULL, value, value_json TEXT NOT NULL);
+        CREATE TABLE computation_fields(path TEXT PRIMARY KEY, value_type TEXT NOT NULL, value, value_json TEXT NOT NULL);
+        CREATE TABLE web_computations(receipt_sha256 TEXT PRIMARY KEY, request_sha256 TEXT, workload TEXT,
+            policy_sha256 TEXT, body_sha256 TEXT, body_bytes INTEGER, chunk_bytes INTEGER, chunk_count INTEGER,
+            chunk_root_sha256 TEXT, ascii_printable_bytes INTEGER, non_ascii_bytes INTEGER, line_feed_count INTEGER,
+            utf8_valid INTEGER, result_sha256 TEXT, local_deterministic_output_matched INTEGER,
+            original_remote_execution_verified INTEGER, bitcoin_anchor_verified INTEGER, operational_authority INTEGER);
+        CREATE TABLE byte_histogram(byte_value INTEGER PRIMARY KEY, byte_count INTEGER NOT NULL);
         CREATE TABLE web_evidence(observation_role TEXT PRIMARY KEY, url TEXT, observed_at_unix_seconds INTEGER, remote_ip TEXT,
             status_code INTEGER, media_type TEXT, body_bytes INTEGER, body_sha256 TEXT,
             tls_leaf_certificate_sha256 TEXT, redirect_not_followed INTEGER, observation_sha256 TEXT,
@@ -274,7 +290,57 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         source,
         "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots"
     );
-    flatten(&db, &report, "", &mut 0, web)?;
+    let computation = matches!(source, "verify-web-computation" | "local-web-computation");
+    let projection = if web {
+        Projection::Observation
+    } else if computation {
+        Projection::Computation
+    } else {
+        Projection::Native
+    };
+    flatten(&db, &report, "", &mut 0, projection)?;
+    if computation {
+        let receipt = &report["receipt"];
+        let req = |name: &str| sql_value(&receipt["request"][name]);
+        let res = |name: &str| sql_value(&receipt["result"][name]);
+        let rc = |name: &str| sql_value(&receipt[name]);
+        let v = |name: &str| sql_value(&report[name]);
+        db.execute(
+            "INSERT INTO web_computations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                rc("receipt_sha256"),
+                rc("request_sha256"),
+                req("workload"),
+                req("policy_sha256"),
+                req("body_sha256"),
+                req("body_bytes"),
+                req("chunk_bytes"),
+                res("chunk_count"),
+                res("chunk_root_sha256"),
+                res("ascii_printable_bytes"),
+                res("non_ascii_bytes"),
+                res("line_feed_count"),
+                res("utf8_valid"),
+                rc("result_sha256"),
+                v("local_deterministic_output_matched"),
+                v("original_remote_execution_verified"),
+                v("bitcoin_anchor_verified"),
+                v("operational_authority")
+            ],
+        )
+        .map_err(db_err)?;
+        let histogram = receipt["result"]["byte_histogram"]
+            .as_array()
+            .ok_or_else(|| VerifyError::new(ERR, "missing evaluated histogram"))?;
+        need(histogram.len() == 256, ERR, "invalid evaluated histogram")?;
+        for (i, n) in histogram.iter().enumerate() {
+            db.execute(
+                "INSERT INTO byte_histogram VALUES (?,?)",
+                params![i as i64, sql_value(n)],
+            )
+            .map_err(db_err)?;
+        }
+    }
     if source == "compare-web-snapshots" {
         project_web(&db, &report["first"], "first")?;
         project_web(&db, &report["second"], "second")?;
@@ -420,7 +486,13 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         output.push(out);
     }
     need(Instant::now() < deadline, ERR, "query time budget exceeded")?;
-    if web {
+    if computation {
+        Ok(json!({
+            "version":"ailee-web-computation-query/1","source_computation":source,
+            "computation_report":report,"query_result_is_derived_not_proof":true,"operational_authority":false,
+            "columns":columns,"rows":output,"row_count":output.len(),
+        }))
+    } else if web {
         Ok(json!({
             "version": "ailee-web-evidence-query/1", "source_observer": source,
             "observation_report": report,

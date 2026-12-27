@@ -20,6 +20,7 @@ use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics}
 mod evidence_query;
 mod explorer;
 mod web_observation;
+mod web_compute;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -37,6 +38,39 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Compute a closed deterministic byte profile for a checked offline web snapshot.
+    ComputeWeb {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        expected_sha256: Option<String>,
+        #[arg(long, default_value_t = web_compute::DEFAULT_CHUNK)]
+        chunk_bytes: u32,
+    },
+    /// Independently replay an imported computation receipt against a checked snapshot.
+    VerifyWebComputation {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        receipt: PathBuf,
+        #[arg(long)]
+        expected_sha256: Option<String>,
+        #[arg(long, default_value_t = web_compute::DEFAULT_CHUNK)]
+        chunk_bytes: u32,
+    },
+    /// Paired local recomputation vs content-cache benchmark; no energy measurement.
+    BenchmarkWebComputation {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        expected_sha256: Option<String>,
+        #[arg(long, default_value_t = web_compute::DEFAULT_CHUNK)]
+        chunk_bytes: u32,
+        #[arg(long, default_value_t = 16)]
+        requests: u32,
+        #[arg(long, default_value_t = 5)]
+        rounds: u32,
+    },
     /// Interactive web evidence explorer; no SQL knowledge required.
     Explore {
         /// Optional explicit public HTTPS URL to observe once at startup.
@@ -542,6 +576,12 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::ComputeWeb { snapshot, expected_sha256, chunk_bytes } =>
+            web_compute::compute_snapshot(&snapshot,expected_sha256.as_deref(),chunk_bytes),
+        Commands::VerifyWebComputation { snapshot, receipt, expected_sha256, chunk_bytes } =>
+            web_compute::verify_snapshot_computation(&snapshot,expected_sha256.as_deref(),&receipt,chunk_bytes),
+        Commands::BenchmarkWebComputation { snapshot, expected_sha256, chunk_bytes, requests, rounds } =>
+            web_compute::benchmark(&snapshot,expected_sha256.as_deref(),chunk_bytes,requests,rounds),
         Commands::Explore { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive explorer is not a query source")),
         Commands::InspectUrl { url, snapshot } => web_observation::inspect_url(&url, snapshot),
         Commands::InspectWebSnapshot { snapshot, expected_sha256 } =>
@@ -662,7 +702,7 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
     // Exclude conformance (can write output), wire (can return rejection reports),
     // and all unrelated commands. Only native verification or explicit web observations enter the projection.
     need(matches!(name.as_str(),
-        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" |
+        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" |
         "verify-custody-transitions" | "verify-custody-chain" |
         "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
         "verify-history-interchange" | "verify-operator-history" |

@@ -296,3 +296,53 @@ fn oversized_or_terminal_control_input_ends_session_and_eof_is_safe() {
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("session action limit reached"));
 }
+
+#[test]
+fn computation_receipt_anchor_is_bound_and_workload_change_clears_it() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("compute-proof.json");
+    let first = d.path().join("first.json");
+    let second = d.path().join("second.json");
+    let computed = cli()
+        .args(["compute-web", "--snapshot"])
+        .arg(fixture())
+        .args(["--chunk-bytes", "256"])
+        .output()
+        .unwrap();
+    assert!(computed.status.success());
+    let computed: Value = serde_json::from_slice(&computed.stdout).unwrap();
+    let digest = computed["receipt_sha256"].as_str().unwrap();
+    std::fs::write(&path, proof(digest).0.to_string()).unwrap();
+    let input = format!(
+        "11\n256\n6\n3\n{}\n\n1\n9\n{}\nSAVE\n11\n512\n9\n{}\nSAVE\n0\n",
+        path.display(),
+        first.display(),
+        second.display()
+    );
+    let txt = ok(run(start(Some(&fixture())), &input));
+    assert!(txt.contains("digest_inclusion_in_supplied_unqualified_chain"));
+    let first = read(&first);
+    assert_eq!(
+        first["separate_anchor_assessment"]["binding_target"],
+        "computation"
+    );
+    assert_eq!(
+        first["separate_anchor_assessment"]["expected_digest"],
+        digest
+    );
+    assert_eq!(
+        first["separate_anchor_assessment"]["native_anchor_verification"]["mainnet_anchored"],
+        false
+    );
+    assert_eq!(
+        first["content_computation_assessment"]["bitcoin_anchor_verified"],
+        false
+    );
+    assert_eq!(first["operational_authority"], false);
+    let second = read(&second);
+    assert!(second["separate_anchor_assessment"].is_null());
+    assert_ne!(
+        second["content_computation_assessment"]["receipt"]["receipt_sha256"],
+        digest
+    );
+}

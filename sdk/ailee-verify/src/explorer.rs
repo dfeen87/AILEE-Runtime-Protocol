@@ -2,6 +2,7 @@
 //! query engine and offline Bitcoin verifier. No shell, browser or scheduler.
 use crate::{
     evidence_query,
+    web_compute::{self, Cache, VerifiedReceipt},
     web_observation::{self, WebCapture},
 };
 use ailee_verify::{
@@ -34,6 +35,10 @@ const MENU: &str = "\nAILEE WEB EVIDENCE EXPLORER\n\
 8. Advanced read-only SQL (current capture only)\n\
 9. Export assessment report (JSON; no response body)\n\
 10. Export response-byte snapshot (explicit; potentially sensitive)\n\
+11. Compute deterministic byte profile (reuse verified local result)\n\
+12. Independently replay a computation receipt\n\
+13. Export current computation receipt\n\
+14. Query current evaluated computation with SQL\n\
 0. Exit\n";
 
 fn err(message: &'static str) -> VerifyError {
@@ -146,6 +151,8 @@ struct Session {
     current: Option<WebCapture>,
     comparison: Option<Value>,
     anchor: Option<Value>,
+    cache: Cache,
+    computation: Option<(VerifiedReceipt, &'static str)>,
 }
 
 impl Session {
@@ -154,6 +161,26 @@ impl Session {
         // Associations are exact to the active capture and never inherited.
         self.comparison = None;
         self.anchor = None;
+        self.computation = None;
+        // Content-only cache intentionally survives source changes. A new
+        // active assessment is created only for the matching current bytes.
+    }
+    fn clear_computation(&mut self) {
+        self.computation = None;
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|a| a["binding_target"] == "computation")
+        {
+            self.anchor = None;
+        }
+    }
+    fn computation_report(&self) -> Result<Value> {
+        let (receipt, mode) = self
+            .computation
+            .as_ref()
+            .ok_or_else(|| err("compute or independently replay a receipt first"))?;
+        receipt.assessment(self.capture()?, mode)
     }
     fn capture(&self) -> Result<&WebCapture> {
         self.current
@@ -161,11 +188,17 @@ impl Session {
             .ok_or_else(|| err("open a URL or saved snapshot first"))
     }
     fn export_report(&self) -> Result<Value> {
+        let computation = if self.computation.is_some() {
+            Some(self.computation_report()?)
+        } else {
+            None
+        };
         Ok(json!({
             "version": "ailee-web-explorer-report/1",
             "observation_report": self.capture()?.report(),
             "snapshot_comparison": self.comparison,
             "separate_anchor_assessment": self.anchor,
+            "content_computation_assessment": computation,
             "operational_authority": false,
             "website_truth_verified": false,
             "dual_clock_execution_history_verified": false,
@@ -313,6 +346,7 @@ fn show_anchor(out: &mut impl Write, r: &Value) -> Result<()> {
 
 fn bind_anchor(
     c: &WebCapture,
+    computation: Option<&VerifiedReceipt>,
     target: &str,
     path: &Path,
     tip: Option<&str>,
@@ -320,8 +354,21 @@ fn bind_anchor(
 ) -> Result<Value> {
     let report = c.report();
     let expected = match target {
-        "body" => &report["observation"]["body_sha256"],
-        "observation" => &report["observation_sha256"],
+        "body" => report["observation"]["body_sha256"]
+            .as_str()
+            .ok_or_else(|| err("missing body digest"))?,
+        "observation" => report["observation_sha256"]
+            .as_str()
+            .ok_or_else(|| err("missing observation digest"))?,
+        "computation" => {
+            let receipt = computation.ok_or_else(|| err("no current evaluated computation"))?;
+            need(
+                receipt.matches_capture(c),
+                ERR,
+                "computation does not match current capture",
+            )?;
+            receipt.digest()
+        }
         _ => return Err(err("unknown anchor binding target")),
     };
     let bytes = read_bounded(path, MAX_PROOF, false)
@@ -330,7 +377,7 @@ fn bind_anchor(
         serde_json::from_slice(&bytes).map_err(|_| err("invalid Bitcoin proof JSON"))?;
     let proof = verify_bitcoin_anchor_with_trusted_tip(&doc, tip, minimum)?;
     need(
-        proof["verified"] == true && &proof["commitment_hex"] == expected,
+        proof["verified"] == true && proof["commitment_hex"] == expected,
         ERR,
         "proof commitment does not match selected evidence digest",
     )?;
@@ -353,6 +400,39 @@ fn bind_anchor(
     }))
 }
 
+fn chunk_choice(s: &str) -> Result<u32> {
+    let chunk = if s.is_empty() {
+        web_compute::DEFAULT_CHUNK
+    } else {
+        s.parse::<u32>().map_err(|_| err("invalid chunk size"))?
+    };
+    web_compute::validate_chunk(chunk)?;
+    Ok(chunk)
+}
+fn show_computation(out: &mut impl Write, report: &Value) -> Result<()> {
+    let r = &report["receipt"];
+    let profile = &r["result"];
+    write_line(out, "\nDETERMINISTIC CONTENT PROFILE")?;
+    line(out, "Assessment", &report["assessment"])?;
+    line(out, "Body bytes", &profile["byte_count"])?;
+    line(
+        out,
+        "ASCII printable bytes",
+        &profile["ascii_printable_bytes"],
+    )?;
+    line(out, "Non-ASCII bytes", &profile["non_ascii_bytes"])?;
+    line(out, "Line feeds", &profile["line_feed_count"])?;
+    line(out, "Valid UTF-8", &profile["utf8_valid"])?;
+    line(
+        out,
+        "Distinct byte values",
+        &profile["distinct_byte_values"],
+    )?;
+    line(out, "Chunks", &profile["chunk_count"])?;
+    line(out, "Chunk root SHA-256", &profile["chunk_root_sha256"])?;
+    line(out, "Computation receipt SHA-256", &r["receipt_sha256"])?;
+    write_line(out,"Locally evaluated or replayed output; remote execution, publisher truth and energy effects: NOT VERIFIED. Operational authority: NONE.")
+}
 fn optional_pin(s: &str) -> Option<&str> {
     if s.is_empty() {
         None
@@ -420,12 +500,14 @@ fn action(
         "6" => {
             state.capture()?;
             write_line(out,"No automatic Bitcoin lookup, transaction or signing. Supply your own proof and independently obtained tip.")?;
-            let target = ask!("Bind proof to [1] response body digest or [2] observation digest (blank cancels): ", 16);
+            let target = ask!("Bind proof to [1] response body digest, [2] observation digest, [3] evaluated computation receipt digest (blank cancels): ", 16);
             let target = match target.as_str() {
                 "1" => "body",
                 "2" => "observation",
+                "3" if state.computation.is_some() => "computation",
+                "3" => return Err(err("no current evaluated computation")),
                 "" => return Ok(true),
-                _ => return Err(err("choose 1 or 2")),
+                _ => return Err(err("choose 1, 2 or 3")),
             };
             let path = ask!("Offline Bitcoin proof bundle path (blank cancels): ", 4096);
             if path.is_empty() {
@@ -451,6 +533,7 @@ fn action(
             state.anchor = None;
             let anchor = bind_anchor(
                 state.capture()?,
+                state.computation.as_ref().map(|(r, _)| r),
                 target,
                 Path::new(&path),
                 optional_pin(&tip),
@@ -498,6 +581,86 @@ fn action(
             };
             export_new(Path::new(&path), &value)?;
             write_line(out, "New file saved. Existing files were not overwritten.")?;
+        }
+        "11" => {
+            state.capture()?;
+            let chunk = chunk_choice(&ask!(
+                "Chunk bytes (power of two 256–65536, blank = 4096): ",
+                8
+            ))?;
+            state.clear_computation();
+            let capture = state
+                .current
+                .as_ref()
+                .ok_or_else(|| err("open a URL or saved snapshot first"))?;
+            let (receipt, hit) = state.cache.get_or_compute(capture, chunk)?;
+            let mode = if hit {
+                "locally_verified_content_cache_hit"
+            } else {
+                "computed_here"
+            };
+            show_computation(out, &receipt.assessment(capture, mode)?)?;
+            state.computation = Some((receipt, mode));
+        }
+        "12" => {
+            state.capture()?;
+            let path = ask!("Computation receipt path (blank cancels): ", 4096);
+            if path.is_empty() {
+                return Ok(true);
+            }
+            path_check(&path)?;
+            let chunk = chunk_choice(&ask!(
+                "Independently selected chunk bytes (blank = 4096): ",
+                8
+            ))?;
+            state.clear_computation();
+            let capture = state
+                .current
+                .as_ref()
+                .ok_or_else(|| err("open a URL or saved snapshot first"))?;
+            let receipt = state
+                .cache
+                .replay_and_admit(capture, Path::new(&path), chunk)?;
+            let mode = "independently_replayed_here";
+            show_computation(out, &receipt.assessment(capture, mode)?)?;
+            state.computation = Some((receipt, mode));
+        }
+        "13" => {
+            state.computation_report()?;
+            let path = ask!("New computation receipt path (blank cancels): ", 4096);
+            if path.is_empty() {
+                return Ok(true);
+            }
+            path_check(&path)?;
+            let confirm = ask!(
+                "Type SAVE to create this new file, or anything else to cancel: ",
+                16
+            );
+            if confirm != "SAVE" {
+                write_line(out, "Export cancelled.")?;
+                return Ok(true);
+            }
+            let (receipt, _) = state
+                .computation
+                .as_ref()
+                .ok_or_else(|| err("no current computation"))?;
+            export_new(Path::new(&path), &receipt.to_json()?)?;
+            write_line(
+                out,
+                "New computation receipt saved. Imported receivers must independently replay it.",
+            )?;
+        }
+        "14" => {
+            let report = state.computation_report()?;
+            write_line(out,"Query tables: web_computations, byte_histogram, computation_fields. Only the current locally evaluated result is projected.")?;
+            let sql = ask!("One read-only SQL statement (blank cancels): ", MAX_LINE);
+            if sql.is_empty() {
+                return Ok(true);
+            }
+            emit(
+                out,
+                &evidence_query::query("local-web-computation", report, Vec::new(), &sql)?,
+            )?;
         }
         "0" | "q" | "quit" => return Ok(false),
         _ => write_line(out, "Choose one of the numbered actions.")?,

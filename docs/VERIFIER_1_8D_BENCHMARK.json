@@ -1,0 +1,384 @@
+{
+  "version": "ailee-web-1.8d-local-evidence/1",
+  "scope": "point-in-time local measurement; not independent qualification or energy measurement",
+  "source_commit_before_1_8d": "696525d",
+  "environment": {
+    "architecture": "arm64",
+    "os": "Darwin",
+    "os_release": "25.6.0",
+    "rustc": "rustc 1.96.1 (31fca3adb 2026-06-26) (Homebrew)",
+    "build": "release"
+  },
+  "parameters": {
+    "chunk_bytes": 4096,
+    "requests_per_arm_per_round": 32,
+    "rounds": 5,
+    "acquisition_excluded": true,
+    "cache_recreated_each_round": true
+  },
+  "inputs": {
+    "synthetic_1_mib": {
+      "body_sha256": "124d86c071fe8aacaab6c45339f963bd0c9d6c4cceafe24eb9ebd0a60d30b4c3",
+      "generator": "sdk/ailee-verify/tests/fixtures/web-observation-v1/generate_benchmark_snapshot.py",
+      "result": {
+        "all_outputs_identical": true,
+        "avoided_full_analysis_runs": 155,
+        "baseline_full_analysis_runs": 160,
+        "baseline_process_cpu_ns": 433979000,
+        "baseline_wall_ns": 434353043,
+        "body_bytes": 1048576,
+        "energy_effect_measured": false,
+        "energy_joules": null,
+        "network_requests_during_benchmark": 0,
+        "operational_authority": false,
+        "physical_energy_harvested": false,
+        "receipt_sha256": "03d50369660d9d87c495b84d4124c9057535b92f092396ee8d14d4942fb81451",
+        "request_sha256": "80ba5ba347e41c31b6e3213e7cc88cdc3ee989ef4a38fa073745c41c713cc643",
+        "requests_per_arm_per_round": 32,
+        "reuse_full_analysis_runs": 5,
+        "reuse_process_cpu_ns": 13624000,
+        "reuse_wall_ns": 13622334,
+        "round_count": 5,
+        "rounds": [
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 33554432,
+              "process_cpu_ns": 87127000,
+              "wall_ns": 87227125
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 1048576,
+              "process_cpu_ns": 2612000,
+              "wall_ns": 2612042
+            },
+            "round": 1
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 33554432,
+              "process_cpu_ns": 86803000,
+              "wall_ns": 86966459
+            },
+            "order": "reuse_then_baseline",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 1048576,
+              "process_cpu_ns": 2717000,
+              "wall_ns": 2716792
+            },
+            "round": 2
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 33554432,
+              "process_cpu_ns": 87580000,
+              "wall_ns": 87627875
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 1048576,
+              "process_cpu_ns": 2776000,
+              "wall_ns": 2775125
+            },
+            "round": 3
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 33554432,
+              "process_cpu_ns": 86801000,
+              "wall_ns": 86857792
+            },
+            "order": "reuse_then_baseline",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 1048576,
+              "process_cpu_ns": 2819000,
+              "wall_ns": 2818917
+            },
+            "round": 4
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 33554432,
+              "process_cpu_ns": 85668000,
+              "wall_ns": 85673792
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 1048576,
+              "process_cpu_ns": 2700000,
+              "wall_ns": 2699458
+            },
+            "round": 5
+          }
+        ],
+        "scope": "single-process local paired deterministic content profile; acquisition excluded",
+        "version": "ailee-web-computation-benchmark/1"
+      }
+    },
+    "synthetic_64_bytes": {
+      "body_sha256": "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796",
+      "fixture": "sdk/ailee-verify/tests/fixtures/web-observation-v1/synthetic-snapshot.json",
+      "result": {
+        "all_outputs_identical": true,
+        "avoided_full_analysis_runs": 155,
+        "baseline_full_analysis_runs": 160,
+        "baseline_process_cpu_ns": 1131000,
+        "baseline_wall_ns": 1128499,
+        "body_bytes": 64,
+        "energy_effect_measured": false,
+        "energy_joules": null,
+        "network_requests_during_benchmark": 0,
+        "operational_authority": false,
+        "physical_energy_harvested": false,
+        "receipt_sha256": "6e47d358bc8f7507b8bf96a14e5aa52b3b61906b7cd3d71b2088c1b7b72b4e2d",
+        "request_sha256": "ccd2e9d29cb7c804a65ce012dfeb87a54f81bd9a04581498ca6652abf2a9ecff",
+        "requests_per_arm_per_round": 32,
+        "reuse_full_analysis_runs": 5,
+        "reuse_process_cpu_ns": 400000,
+        "reuse_wall_ns": 399625,
+        "round_count": 5,
+        "rounds": [
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 2048,
+              "process_cpu_ns": 219000,
+              "wall_ns": 218083
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 64,
+              "process_cpu_ns": 89000,
+              "wall_ns": 87833
+            },
+            "round": 1
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 2048,
+              "process_cpu_ns": 236000,
+              "wall_ns": 234750
+            },
+            "order": "reuse_then_baseline",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 64,
+              "process_cpu_ns": 74000,
+              "wall_ns": 74292
+            },
+            "round": 2
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 2048,
+              "process_cpu_ns": 221000,
+              "wall_ns": 220833
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 64,
+              "process_cpu_ns": 79000,
+              "wall_ns": 79334
+            },
+            "round": 3
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 2048,
+              "process_cpu_ns": 219000,
+              "wall_ns": 219042
+            },
+            "order": "reuse_then_baseline",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 64,
+              "process_cpu_ns": 79000,
+              "wall_ns": 78875
+            },
+            "round": 4
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 2048,
+              "process_cpu_ns": 236000,
+              "wall_ns": 235791
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 64,
+              "process_cpu_ns": 79000,
+              "wall_ns": 79291
+            },
+            "round": 5
+          }
+        ],
+        "scope": "single-process local paired deterministic content profile; acquisition excluded",
+        "version": "ailee-web-computation-benchmark/1"
+      }
+    },
+    "retained_public_observation_577_bytes": {
+      "body_sha256": "25ddf2c883e0d1958ea971d279a7e4f0fd446724ee3db7db19dadabd4a62e484",
+      "source": "1.8B point-in-time example.org capture; raw webpage bytes not committed",
+      "result": {
+        "all_outputs_identical": true,
+        "avoided_full_analysis_runs": 155,
+        "baseline_full_analysis_runs": 160,
+        "baseline_process_cpu_ns": 1293000,
+        "baseline_wall_ns": 1289833,
+        "body_bytes": 577,
+        "energy_effect_measured": false,
+        "energy_joules": null,
+        "network_requests_during_benchmark": 0,
+        "operational_authority": false,
+        "physical_energy_harvested": false,
+        "receipt_sha256": "ab401095369641b4f094bec0be147bfc301969b674c16b704a2b296e8e546a6c",
+        "request_sha256": "03815447ca2cd7a8181259994ee6b057a9f20b273aedc459420ca0f888bc6bcd",
+        "requests_per_arm_per_round": 32,
+        "reuse_full_analysis_runs": 5,
+        "reuse_process_cpu_ns": 394000,
+        "reuse_wall_ns": 393333,
+        "round_count": 5,
+        "rounds": [
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 18464,
+              "process_cpu_ns": 263000,
+              "wall_ns": 261042
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 577,
+              "process_cpu_ns": 77000,
+              "wall_ns": 77583
+            },
+            "round": 1
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 18464,
+              "process_cpu_ns": 254000,
+              "wall_ns": 252666
+            },
+            "order": "reuse_then_baseline",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 577,
+              "process_cpu_ns": 75000,
+              "wall_ns": 74792
+            },
+            "round": 2
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 18464,
+              "process_cpu_ns": 259000,
+              "wall_ns": 258875
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 577,
+              "process_cpu_ns": 80000,
+              "wall_ns": 80541
+            },
+            "round": 3
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 18464,
+              "process_cpu_ns": 258000,
+              "wall_ns": 258417
+            },
+            "order": "reuse_then_baseline",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 577,
+              "process_cpu_ns": 82000,
+              "wall_ns": 80250
+            },
+            "round": 4
+          },
+          {
+            "baseline": {
+              "content_cache_hits": 0,
+              "full_analysis_runs": 32,
+              "logical_input_bytes_processed": 18464,
+              "process_cpu_ns": 259000,
+              "wall_ns": 258833
+            },
+            "order": "baseline_then_reuse",
+            "reuse": {
+              "content_cache_hits": 31,
+              "full_analysis_runs": 1,
+              "logical_input_bytes_processed": 577,
+              "process_cpu_ns": 80000,
+              "wall_ns": 80167
+            },
+            "round": 5
+          }
+        ],
+        "scope": "single-process local paired deterministic content profile; acquisition excluded",
+        "version": "ailee-web-computation-benchmark/1"
+      }
+    }
+  },
+  "energy_joules": null,
+  "energy_effect_measured": false,
+  "physical_energy_harvested": false,
+  "qualification": {
+    "rust_debug_passed": 118,
+    "rust_release_passed": 118,
+    "frozen_conformance_passed": 43,
+    "warnings": 0
+  }
+}
