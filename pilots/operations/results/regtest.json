@@ -1,0 +1,20 @@
+{
+  "commitment": "eaf2e772b397fba038d18f315ceab0a973c9e9d803cee68e35e9492755985878",
+  "core_refused": true,
+  "duplicate_refused": true,
+  "live_qualified": false,
+  "network": "regtest",
+  "original": "423dd3bbf62817a06f61928ba8898cd6437e70287ee9e0cdff02ccfaa25b71e7",
+  "orphan": "12bc0106423bddc41a6f8657d20a4139f96f522b94dfb52e398b49d07c27d50e",
+  "qualified_counts": [
+    0,
+    1,
+    1,
+    1
+  ],
+  "recovered": true,
+  "replacement": "cc84e314e40148eda09e1c9cc8708205e437b44c3a7e31f11624540ed3bde0c7",
+  "replacement_survived": true,
+  "requalified": true,
+  "terminal": "8227c92bf2484f34b3e09dcacc1e258c9947de1289a2ba0052e764d62e3f59bf"
+}

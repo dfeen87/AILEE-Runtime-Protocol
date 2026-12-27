@@ -1,0 +1,39 @@
+{
+  "clock_sha256": "3179995cfd5f4b59ef87bfb4be0430d66428e380b472a2cd1f601ff6c1540f88",
+  "commitment": "bed7877f6523a93174e47ebc5088b5c7f31ae1d8caff16dcea9a56758df24979",
+  "energy_joules": null,
+  "host": {
+    "cpus": 16,
+    "machine": "arm64",
+    "os": "macOS-26.7.4-arm64-arm-64bit",
+    "python": "3.11.14"
+  },
+  "input_sha256": "24c2bf819c2b08267c1631031f84b16e867d3eb747db7c0a79afe637dfa76ca7",
+  "joules_per_record": null,
+  "power_source": null,
+  "provenance": "perf_counter_ns, getrusage self+children, CPython audit events",
+  "summary": {
+    "baseline": {
+      "cpu_s": 2.797621,
+      "elapsed_s": 33.963505,
+      "input_blocks": 0,
+      "output_blocks": 0,
+      "p95_ms": 11242.616,
+      "read_opens": 1290,
+      "records": 16,
+      "records_per_second": 0.4711,
+      "requests": 4,
+      "snapshot_writes": 120,
+      "subprocesses": 224,
+      "worker_overhead_s": 0.734206,
+      "write_opens": 587
+    }
+  },
+  "verifier_sha256": "2023ee79bfd6668aabf85d559aa8ed99ac1bfeae80fd7522292f9a8ccccba0c0",
+  "samples": [
+    {"case":"cold","correct":true,"cpu_ns":628039000,"elapsed_ns":8372235500,"input_blocks":0,"mode":"baseline","observed_ns":1798339348384599000,"output_blocks":0,"output_sha256":"9a7ed0c7cdbddbe11fbebd4af36b56bed481defc8e0f87266aac3c6f3d3f730b","read_opens":324,"records":4,"round":1,"snapshot_writes":30,"subprocesses":56,"worker_overhead_ns":241446499,"write_opens":147},
+    {"case":"warm","correct":true,"cpu_ns":750972000,"elapsed_ns":7064614667,"input_blocks":0,"mode":"baseline","observed_ns":1798339356756963000,"output_blocks":0,"output_sha256":"9a7ed0c7cdbddbe11fbebd4af36b56bed481defc8e0f87266aac3c6f3d3f730b","read_opens":318,"records":4,"round":1,"snapshot_writes":30,"subprocesses":56,"write_opens":146},
+    {"case":"noisy","correct":true,"cpu_ns":651300000,"elapsed_ns":11242616417,"input_blocks":0,"mode":"baseline","observed_ns":1798339364640417000,"output_blocks":0,"output_sha256":"9a7ed0c7cdbddbe11fbebd4af36b56bed481defc8e0f87266aac3c6f3d3f730b","read_opens":324,"records":4,"round":1,"snapshot_writes":30,"subprocesses":56,"worker_overhead_ns":255712916,"write_opens":147},
+    {"case":"restart","correct":true,"cpu_ns":767310000,"elapsed_ns":7284038416,"input_blocks":0,"mode":"baseline","observed_ns":1798339376400230000,"output_blocks":0,"output_sha256":"9a7ed0c7cdbddbe11fbebd4af36b56bed481defc8e0f87266aac3c6f3d3f730b","read_opens":324,"records":4,"round":1,"snapshot_writes":30,"subprocesses":56,"worker_overhead_ns":237046709,"write_opens":147}
+  ]
+}
