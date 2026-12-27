@@ -496,7 +496,43 @@ fn report(o: &Observation, live: bool, pin: Option<&str>) -> Result<Value> {
     }))
 }
 
+/// In-memory evidence session: a single acquired response (or checked file),
+/// its exact body bytes and assessment, never mutable by SQL or UI actions.
+pub(crate) struct WebCapture {
+    observation: Observation,
+    body: Vec<u8>,
+    report: Value,
+    source: &'static str,
+}
+
+impl WebCapture {
+    pub(crate) fn report(&self) -> &Value {
+        &self.report
+    }
+    pub(crate) fn source(&self) -> &'static str {
+        self.source
+    }
+    pub(crate) fn snapshot_json(&self) -> Result<Value> {
+        let snapshot = Snapshot {
+            version: SNAPSHOT.into(),
+            observation_sha256: observation_hash(&self.observation)?,
+            observation: self.observation.clone(),
+            body_base64: STANDARD.encode(&self.body),
+        };
+        serde_json::to_value(&snapshot).map_err(|_| error("snapshot encoding failed"))
+    }
+}
+
 pub fn inspect_url(input: &str, include_snapshot: bool) -> Result<Value> {
+    let capture = capture_url(input)?;
+    if include_snapshot {
+        capture.snapshot_json()
+    } else {
+        Ok(capture.report)
+    }
+}
+
+pub(crate) fn capture_url(input: &str) -> Result<WebCapture> {
     let start = Instant::now();
     let url = url_policy(input)?;
     let answers = resolve_public(
@@ -520,21 +556,20 @@ pub fn inspect_url(input: &str, include_snapshot: bool) -> Result<Value> {
         ERR,
         "observation deadline exceeded",
     )?;
-    if include_snapshot {
-        let snapshot = Snapshot {
-            version: SNAPSHOT.into(),
-            observation_sha256: observation_hash(&o)?,
-            observation: o,
-            body_base64: STANDARD.encode(body),
-        };
-        // Capture mode deliberately exports the exact bytes only upon explicit opt-in.
-        serde_json::to_value(&snapshot).map_err(|_| error("snapshot encoding failed"))
-    } else {
-        report(&o, true, None)
-    }
+    let report = report(&o, true, None)?;
+    Ok(WebCapture {
+        observation: o,
+        body,
+        report,
+        source: "inspect-url",
+    })
 }
 
 pub fn inspect_snapshot(path: &Path, pin: Option<&str>) -> Result<Value> {
+    Ok(load_snapshot(path, pin)?.report)
+}
+
+pub(crate) fn load_snapshot(path: &Path, pin: Option<&str>) -> Result<WebCapture> {
     let bytes = read_bounded(path, MAX_SNAPSHOT, false)
         .map_err(|_| error("cannot read bounded snapshot"))?;
     let snapshot: Snapshot =
@@ -568,7 +603,13 @@ pub fn inspect_snapshot(path: &Path, pin: Option<&str>) -> Result<Value> {
     )?;
     // All recorded TLS, clock and origin metadata remain untrusted historical
     // assertions. Recomputing a local hash cannot authenticate the fetch.
-    report(o, false, pin)
+    let report = report(o, false, pin)?;
+    Ok(WebCapture {
+        observation: snapshot.observation,
+        body,
+        report,
+        source: "inspect-web-snapshot",
+    })
 }
 
 /// Compare two independently rehashed snapshots of exactly the same URL.
@@ -579,8 +620,15 @@ pub fn compare_snapshots(
     first_pin: Option<&str>,
     second_pin: Option<&str>,
 ) -> Result<Value> {
-    let a = inspect_snapshot(first, first_pin)?;
-    let b = inspect_snapshot(second, second_pin)?;
+    let a = load_snapshot(first, first_pin)?;
+    let b = load_snapshot(second, second_pin)?;
+    compare_captures(&a, &b)
+}
+
+/// Reuse the exact in-memory capture, not a second network or file read.
+pub(crate) fn compare_captures(first: &WebCapture, second: &WebCapture) -> Result<Value> {
+    let a = first.report();
+    let b = second.report();
     let left = &a["observation"];
     let right = &b["observation"];
     need(left["url"] == right["url"], ERR, "snapshot URLs differ")?;
@@ -599,7 +647,9 @@ pub fn compare_snapshots(
     };
     Ok(json!({
         "version": "ailee-web-snapshot-comparison/1",
-        "assessment": "offline_snapshot_comparison",
+        "assessment": if first.source() == "inspect-web-snapshot" && second.source() == "inspect-web-snapshot" {
+            "offline_snapshot_comparison"
+        } else { "local_observation_comparison" },
         "first": a, "second": b,
         "same_body_digest": left["body_sha256"] == right["body_sha256"],
         "same_status_code": left["status_code"] == right["status_code"],

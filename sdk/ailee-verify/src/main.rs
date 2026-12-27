@@ -18,6 +18,7 @@ use ailee_verify::graph::{
 use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics};
 
 mod evidence_query;
+mod explorer;
 mod web_observation;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -36,6 +37,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Interactive web evidence explorer; no SQL knowledge required.
+    Explore {
+        /// Optional explicit public HTTPS URL to observe once at startup.
+        #[arg(conflicts_with = "snapshot")]
+        url: Option<String>,
+        /// Start entirely offline from a saved response-byte snapshot.
+        #[arg(long, conflicts_with = "url")]
+        snapshot: Option<PathBuf>,
+        /// Independently obtained response-body digest for the starting snapshot.
+        #[arg(long, requires = "snapshot")]
+        expected_sha256: Option<String>,
+    },
     /// Observe exactly one public HTTPS URL (no redirects, page execution, or wallet access).
     InspectUrl {
         url: String,
@@ -529,6 +542,7 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::Explore { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive explorer is not a query source")),
         Commands::InspectUrl { url, snapshot } => web_observation::inspect_url(&url, snapshot),
         Commands::InspectWebSnapshot { snapshot, expected_sha256 } =>
             web_observation::inspect_snapshot(&snapshot, expected_sha256.as_deref()),
@@ -669,6 +683,17 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
 
 fn main() {
     let res = match Cli::parse().cmd {
+        Commands::Explore { url, snapshot, expected_sha256 } => {
+            let result = explorer::run(
+                url.as_deref(), snapshot.as_deref(), expected_sha256.as_deref(),
+                &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
+            );
+            if let Err(err) = result {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Commands::Query { sql, verification } => run_query(&sql, verification),
         cmd => run_verification(cmd),
     };

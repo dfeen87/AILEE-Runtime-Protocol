@@ -271,3 +271,162 @@ offline live authentication and historical capture authentication remained
 false. The live response is a point-in-time example, not a fixed test
 vector. Synthetic fixtures, not captured website contents, are committed.
 Independent security and cross-platform qualification remain pending.
+
+## 1.8C — operator-friendly evidence explorer
+
+A terminal operator does not need SQL, trust-pin syntax memorization for
+ordinary observations, or knowledge of the wire format. The explorer
+provides an explicit numbered menu while preserving the same native
+verification and observation semantics.
+
+```bash
+BIN=sdk/ailee-verify/target/release/ailee-verify
+"$BIN" explore                         # start without a capture; choose source
+"$BIN" explore https://example.org/    # one explicit public HTTPS observation
+"$BIN" explore --snapshot observation.json
+"$BIN" explore --snapshot observation.json --expected-sha256 INDEPENDENT_DIGEST
+```
+
+Menu:
+
+1. Observe a public HTTPS URL (one explicit GET)
+2. Open a saved snapshot (offline)
+3. Observation & integrity summary
+4. TLS provenance & publisher limits
+5. Compare against another saved snapshot
+6. Check an independently supplied Bitcoin anchor proof
+7. Evidence gaps & limitations
+8. Advanced read-only SQL (current capture only)
+9. Export assessment report (JSON; no response body)
+10. Export response-byte snapshot (explicit; potentially sensitive)
+0. Exit
+
+All normal views use human-readable distinctions between matched,
+unavailable and unverified evidence. The advanced query action is still
+the bounded SQLite engine, with its original machine-readable result.
+No webpage trust score, on-chain spending, subprocess execution, background
+network requests, cookies, scripts or page rendering are introduced.
+
+### Session architecture
+
+```text
+explicit URL             explicit saved snapshot + optional independent pin
+     |                                       |
+     v                                       v
+bounded HTTPS capture                   offline body rehash
+     +-------------------+-------------------+
+                         v
+      immutable WebCapture {observation, exact bytes, assessment}
+                         |
+          +--------------+---------------+
+          |              |               |
+     summary / TLS   same-URL compare    bounded SQL
+          |              |               |
+          +--------------+---------------+
+                         |
+      separate caller-supplied proof verifier + exact digest comparison
+                         |
+             explicit report / snapshot export
+```
+
+The session holds a single immutable current capture and at most one
+retained comparison and one separate anchor assessment. Repeated menu
+views and advanced SQL reuse the capture; no file reread or network
+request is performed. A comparison opens only the explicitly chosen
+second file, checks it with the existing snapshot engine, and calls the
+same comparison logic as the standalone CLI. A new successful source
+atomically replaces the previous capture and clears associations.
+Unsuccessful attempted comparisons or anchor checks clear the prior
+assessment of that type; a failed acquisition does not silently replace
+the existing capture. The displayed current URL makes the active context
+explicit. No execution or coordination permit is issued.
+
+The session is bounded to 128 actions, prompt-specific line limits (at
+most 8192 bytes), valid UTF-8 without control characters, and the existing
+network and query budgets. EOF cancels unfinished input, including an
+unterminated SAVE confirmation. Untrusted non-ASCII/control content is
+escaped in terminal views. The application has no ambient background
+polling or persistent cache. The underlying OS still owns terminal and
+network isolation.
+
+### Explicit Bitcoin digest binding without claiming web truth
+
+For menu action 6, the operator supplies an offline Bitcoin proof bundle,
+chooses the current response-body SHA-256 or domain-separated observation
+SHA-256 as the binding target, optionally provides the independently
+obtained validating-mainnet tip hash, and chooses a minimum confirmation
+count. The existing native Bitcoin verifier validates the supplied
+header chain, transaction inclusion and canonical commitment. Only then
+does the explorer require exact equality between the native verified
+commitment and the selected capture digest. A structurally valid proof
+for a different digest is refused. The proof report is kept separate
+from the immutable observation and SQL projection. A proof without a
+mainnet tip pin is an unqualified supplied-chain result. A successful
+tip pin remains conditional on the operator's independent trust source;
+consensus and freshness are not independently established.
+
+The anchor assessment never establishes publisher identity, historical
+capture or wall-clock time, actual physical execution, or complete
+dual-clock history. The capture's original `bitcoin_anchor_verified=false`
+is not mutated. The separate `ailee-web-anchor-binding/1` record includes
+the exact binding target/digest, current observation digest and the full
+native result. No wallet, signing, broadcasting, mainnet spend, or
+automatic proof discovery is performed.
+
+### Exports
+
+Actions 9 and 10 require an explicitly entered new file path and a
+newline-terminated uppercase `SAVE` confirmation. Existing files and
+final-component symlinks are not overwritten. Unix exports are created
+with mode 0600 (subject to more restrictive umask). An assessment export
+contains the original observation report, optional comparison and
+separate anchor assessment, but no raw response body. Snapshot export
+uses the same checked snapshot schema and exact retained bytes as
+`inspect-url --snapshot`; it may contain sensitive content, so only
+export when intended. A failed write is reported as incomplete rather
+than successful; arbitrary filesystem path isolation and atomic
+durability are not claimed. Neither export changes the original source.
+
+### Next, 1.8D research question: evidence-bound reusable computation
+
+The menu establishes an explicit reuse boundary: capture once, investigate
+many times. For a future bounded compute profile, key a result by the
+content digest, canonical workload identity/version, parameters and policy
+digest; separate the deterministic output commitment from a verifier's
+assessment and from authorization. Independently replay or verify a
+result before it is reused by another participant, and refuse stale,
+mismatched or ambiguous results. Require independent evidence before
+associating a result commitment with a Bitcoin checkpoint. The two clocks
+would coordinate local computation and external checkpoint ordering, not
+create compute power from Bitcoin, change its consensus, speed up blocks,
+or imply website truth.
+
+Evaluate with matched repeated-workload arms: naive re-fetch/recompute
+versus one bounded capture/reusable results; report actual requests,
+bytes, worker launches, CPU/wall time, memory and failures. Test changed
+content, workload versions, input parameters, policy changes, poisoned
+results and reorgs. No real energy or node-efficiency conclusion is
+warranted without corresponding measurements. This work is not
+implemented or claimed by 1.8C.
+
+### 1.8C local qualification
+
+Final candidate passed 107/107 Rust tests in debug and 107/107 in release
+without build warnings; 43/43 frozen conformance vectors; 124 package-listed
+files; runtime version selectors remain 51.0.0. Eight new end-to-end menu
+test groups exercise startup and offline source selection, human-facing
+qualification limits, SQL refusal and subsequent valid querying,
+same-URL comparison, in-memory reuse after deleting the original
+snapshot, explicit exports and symlink/no-overwrite checks, EOF and
+oversize controls, association reset, and exact body/observation digest
+binding against synthetic easy-target Bitcoin proof bundles. Wrong
+commitments and attempted mainnet qualification of synthetic work fail.
+
+A live explore invocation observed example.org with HTTP 200, 577 bytes
+and response-body SHA-256
+25ddf2c883e0d1958ea971d279a7e4f0fd446724ee3db7db19dadabd4a62e484.
+The same retained capture served summary, TLS, limitations and SQL views
+without another acquisition; the menu explicitly separated local TLS
+authentication from unavailable historical and dual-clock proof. No
+dependency or released version changes in 1.8C. Independent adversarial
+and cross-platform review remain pending.
