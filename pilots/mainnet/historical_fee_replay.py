@@ -10,6 +10,7 @@ from datetime import datetime,timezone
 import io
 import json
 from pathlib import Path
+import re
 import struct
 import zlib
 
@@ -28,6 +29,10 @@ def timestamp(text):
     # Source timestamps have no timezone suffix. Qualification interprets
     # them as UTC; millisecond precision prevents accepting future quotes.
     try:
+        # fromisoformat silently truncates after six fractional digits.
+        need(type(text) is str and re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,3}0*)?", text),
+            "ERR_HISTORICAL_TIMESTAMP")
         d=datetime.fromisoformat(text)
         need(d.tzinfo is None and d.microsecond%1000==0,"ERR_HISTORICAL_TIMESTAMP")
         d=d.replace(tzinfo=timezone.utc)

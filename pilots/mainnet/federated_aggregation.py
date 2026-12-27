@@ -91,12 +91,23 @@ def aggregate(roster_raw,rounds,*,roster_pin,exclusions_raw,exclusions_pin,termi
     admitted=f.replay_rounds(roster_raw,roster_pin,exclusions_raw,exclusions_pin,rounds,terminal_state_pin)
     ordinal=admitted["state"]["round_number"]
     need(baseline["generation"]<ordinal,"ERR_AGG_MODEL_GENERATION")
+    if baseline["generation"]:
+        # The weights and historical policy remain independently pinned.
+        # Cross-check every origin fact available in the authenticated prefix.
+        origin = next((i for i, item in enumerate(rounds[:-1])
+                       if item.pin == baseline["origin_round_sha256"]), None)
+        need(origin is not None and origin + 1 >= baseline["generation"]
+             and rounds[origin].model_pin == baseline["parent_model_sha256"],
+             "ERR_AGG_MODEL_ORIGIN")
+        successor = cv.closed(rounds[origin + 1].raw, f.MAX_ROUND, f.ROUND_ENV)["body"]
+        need(successor["previous_state_sha256"] == baseline["admission_state_sha256"],
+             "ERR_AGG_MODEL_ORIGIN")
     accepted=admitted["accepted"];n=len(accepted);k=p["fault_budget"]
     required=max(roster["minimum_contributors"],p["min_contributors"],3*k+1,capacity-k)
     r={"version":"ailee-federation-aggregation-result/1","qualification_only":True,
        "algorithm":"coordinatewise-lower-median-joint-support/1","federation_id":federation_id,
        "roster_sha256":roster_pin,"round_sha256":last.pin,"round_number":ordinal,
-       "round_close_time":last.closed_at,"admission_state_sha256":terminal_state_pin,
+       "round_close_time":admitted["state"]["last_closed_at"],"admission_state_sha256":terminal_state_pin,
        "admission_receipt_head":admitted["receipt_head"],"baseline_model_sha256":baseline_pin,
        "aggregation_policy_sha256":policy_pin,"cohort_size":capacity,"admitted_operator_count":n,
        "required_contributors":required,"fault_budget_assumed":k,

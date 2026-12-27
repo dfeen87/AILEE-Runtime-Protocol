@@ -115,3 +115,18 @@ def test_holdout_never_uses_a_model_before_round_close():
         s.benchmark(rows,[0,1_000_000,0,0,0,0],[0,900_000,0,0,0,0],p,model_ready_ms=T+60_000)
     assert s.benchmark(rows[1:],[0,1_000_000,0,0,0,0],[0,900_000,0,0,0,0],p,
                        model_ready_ms=T+60_000)["decision_count"]==1
+
+
+def test_admission_delay_must_not_extend_model_freshness(unselected):
+    ev = model_evidence()
+    ev = replace(ev, rounds=[replace(ev.rounds[0], closed_at=NOW + 60)])
+    r = shadow(unselected, evidence=ev, now=NOW + s.MAX_MODEL_AGE_SECONDS + 1)
+    assert r["model_status"] == "hold_model_stale"
+    assert r["shadow_status"] == r["baseline"]["status"]
+
+
+def test_malformed_model_context_preserves_baseline(unselected):
+    ev = replace(model_evidence(), rounds=[None])
+    r = shadow(unselected, evidence=ev)
+    assert r["model_status"] == "hold_model_or_feature_evidence"
+    assert r["shadow_status"] == r["baseline"]["status"] and not r["model_activated"]

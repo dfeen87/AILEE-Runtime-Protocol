@@ -139,6 +139,8 @@ def load_state(raw,state_pin,roster,roster_pin):
         n=cur["sequence"]
         need(cv.strict_int(n,0,st["round_number"])
              and (cur["head"]==ZERO if n==0 else ad.digest_pin(cur["head"])),"ERR_FED_OPERATOR_CURSOR")
+    need(sum(c["sequence"] for c in st["operators"].values()) >=
+         st["round_number"] * roster["minimum_contributors"], "ERR_FED_STATE_QUORUM")
     return st
 
 
@@ -241,10 +243,15 @@ def replay_rounds(roster_raw,roster_pin,exclusions_raw,exclusions_pin,rounds,ter
         need(total<=16*1024*1024,"ERR_FED_HISTORY_SIZE")
     state=genesis_state(roster_raw,roster_pin,exclusions_raw,exclusions_pin,now=rounds[0].closed_at)
     heads=[]
+    previous_ready = None
     for item in rounds:
         result=admit_round(roster_raw,state,item.raw,item.updates,roster_pin=roster_pin,
               exclusions_raw=exclusions_raw,exclusions_pin=exclusions_pin,prior_state_pin=cv.sha(state),
               round_pin=item.pin,expected_model_pin=item.model_pin,now=item.closed_at)
+        if previous_ready is not None:
+            plan = cv.closed(item.raw, MAX_ROUND, ROUND_ENV)["body"]
+            need(plan["opens_at"] > previous_ready, "ERR_FED_ROUND_NOT_READY")
+        previous_ready = item.closed_at
         state=cv.canonical(result["state"]);heads.append(result["receipt_head"])
     need(cv.sha(state)==terminal_state_pin,"ERR_FED_TERMINAL_STATE_PIN")
     return {**result,"replayed_rounds":len(rounds),"receipt_heads":heads}

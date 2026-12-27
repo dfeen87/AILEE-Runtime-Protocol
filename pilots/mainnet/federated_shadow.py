@@ -127,7 +127,10 @@ def shadow_native(previous,current,*,scope,now,policy_raw,policy_pin,quote_raw,q
     if model_evidence is None:return result
     try:
         m=model_result(model_evidence)
-        if not cv.strict_int(m["round_close_time"],max(0,now-MAX_MODEL_AGE_SECONDS),now):
+        # Receipt delay cannot rejuvenate the signed close, and the proposal
+        # cannot be used before the receiver's selected admission time.
+        if (model_evidence.rounds[-1].closed_at > now or
+                not cv.strict_int(m["round_close_time"],max(0,now-MAX_MODEL_AGE_SECONDS),now)):
             return {**result,"model_status":"hold_model_stale"}
         p=fee.verify_policy(policy_raw,policy_pin,scope)
         q=fee.verify_quote(quote_raw,quote_pin,nonce,now,p["max_quote_age_seconds"])

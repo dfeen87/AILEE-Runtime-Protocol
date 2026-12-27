@@ -134,3 +134,20 @@ def test_multiple_agreeing_bad_nodes_not_claimed_as_detected():
 def test_candidate_depends_on_actual_model_weights_not_cached_advisory():
     r=evaluate(context([10]*5,base=model([2,-3,4,-5,6,-7])))
     assert r["proposal"]["weights_q"]==[12,7,14,5,16,3]
+
+
+@pytest.mark.parametrize("field", ["origin_round_sha256", "admission_state_sha256", "parent_model_sha256"])
+def test_reselected_non_genesis_model_must_match_replayed_origin(field):
+    ctx = context([10]*5)
+    rr, rounds, _, _ = ctx
+    first = evaluate(ctx)
+    state = f.replay_rounds(rr, cv.sha(rr), exclusions(), cv.sha(exclusions()), rounds, ctx[2])["state"]
+    prior = cv.canonical({**first["proposal"], field: "ba"*32})
+    p = opened(NOW+300, 2, cv.canonical(state), rr)
+    plan = {**p[3], "baseline_model_sha256": cv.sha(prior)}
+    p = (*p[:2], sign_plan(plan), plan)
+    updates = [update(p, name, delta_q=[10]*6) for name in NAMES]
+    last = admit(p, updates, expected_model_pin=cv.sha(prior))
+    history = rounds + [f.RoundMaterial(p[2], cv.sha(p[2]), cv.sha(prior), NOW+300, updates)]
+    with pytest.raises(cv.ViewRefused):
+        evaluate((rr, history, last["state_sha256"], prior))

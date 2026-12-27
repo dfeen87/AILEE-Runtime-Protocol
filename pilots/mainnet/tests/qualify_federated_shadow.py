@@ -148,7 +148,10 @@ def main():
     # Freeze common decision windows before training. All strategies receive
     # the same one source's decision features and observed-label availability.
     heldout=[e for e in data["AUGUR"] if h.TEST_START<=e.decision_ms<=h.TEST_END]
-    assert heldout
+    # Interior gaps accrue risk in benchmark(). Missing endpoints would
+    # instead shorten the fixed exposure interval, so refuse that run.
+    cv.require(heldout and heldout[0].decision_ms == h.TEST_START
+               and heldout[-1].decision_ms == h.TEST_END, "ERR_SHADOW_HOLDOUT_COVERAGE")
     fed,single,evidence,summary,initial_pin=train(data)
     pr,pp=fee_policy_fixture(max_unanchored_ticks=600,max_unanchored_checkpoints=12)
     p=fee.verify_policy(pr,pp,SCOPE)

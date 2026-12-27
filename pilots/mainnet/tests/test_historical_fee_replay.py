@@ -30,3 +30,21 @@ def test_same_timestamp_conflict_excludes_the_entire_slot():
 def test_archive_range_can_not_be_replaced(tmp_path):
     file=tmp_path/"range";file.write_bytes(b"not an archive")
     with pytest.raises(cv.ViewRefused):h.decode_member(file,h.PROVIDER_RANGE_PIN,"fee_provider_estimates.csv",False)
+
+
+@pytest.mark.parametrize("stamp", ["2025-01-01 00:30:00.0000001", "2025-01-01 00:30:00.0010009"])
+def test_iso_parser_must_not_truncate_beyond_microseconds(stamp):
+    with pytest.raises(cv.ViewRefused):
+        h.timestamp(stamp)
+
+
+def test_fixed_holdout_must_not_silently_shrink_at_edges(monkeypatch):
+    from pilots.mainnet.tests import qualify_federated_shadow as gate
+    import sys
+    from pilots.mainnet.tests.test_federated_shadow import example
+    rows = [example(t=h.TEST_START+s.HORIZON_MS), example(t=h.TEST_END)]
+    monkeypatch.setattr(sys, "argv", ["gate", "--archive-dir", "unused"])
+    monkeypatch.setattr(h, "extract", lambda *_: ({"AUGUR": rows}, {}))
+    monkeypatch.setattr(gate, "train", lambda *_: pytest.fail("incomplete fixed interval reached training"))
+    with pytest.raises(cv.ViewRefused):
+        gate.main()

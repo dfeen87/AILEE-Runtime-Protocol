@@ -200,3 +200,27 @@ def test_valid_consent_cannot_authorize_shared_or_excluded_key(reused):
     raw=cv.canonical(env)
     with pytest.raises(cv.ViewRefused,match="ERR_FED_ROLE_KEY_REUSE"):
         f.genesis_state(raw,cv.sha(raw),exclusions(),cv.sha(exclusions()),now=NOW)
+
+
+def test_impossible_prior_participation_refused_even_under_reselected_pin():
+    p = opened()
+    result = admit(p, [update(p, name) for name in NAMES[:3]])
+    result["state"]["operators"][NAMES[0]] = {"sequence": 0, "head": f.ZERO}
+    second = opened(NOW + 300, 2, cv.canonical(result["state"]), p[0])
+    with pytest.raises(cv.ViewRefused):
+        admit(second, [update(second, name) for name in NAMES[:3]])
+
+
+def test_replay_cannot_open_before_previous_admission_is_ready():
+    p = opened()
+    updates = [update(p, name) for name in NAMES[:3]]
+    first = admit(p, updates, now=NOW+60)
+    second = opened(NOW+70, 2, cv.canonical(first["state"]), p[0])
+    plan = {**second[3], "training_from": NOW-90}
+    second = (*second[:2], sign_plan(plan), plan)
+    more = [update(second, name) for name in NAMES[:3]]
+    terminal = admit(second, more)
+    history = [f.RoundMaterial(p[2], cv.sha(p[2]), MODEL, NOW+60, updates),
+               f.RoundMaterial(second[2], cv.sha(second[2]), MODEL, NOW+70, more)]
+    with pytest.raises(cv.ViewRefused):
+        f.replay_rounds(p[0], cv.sha(p[0]), exclusions(), cv.sha(exclusions()), history, terminal["state_sha256"])
