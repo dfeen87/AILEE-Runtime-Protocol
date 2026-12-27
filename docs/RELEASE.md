@@ -1,6 +1,26 @@
 # Release Process (Draft)
 
-## Release candidate: 49.0.0
+## Release candidate: 50.0.0
+
+The V50 candidate contains bounded public mainnet observation, exact
+independent evidence replay, native cumulative continuity, fee-aware
+read-only advice and governed federated shadow learning. Review the
+[qualification handoff](V50_LOCAL_QUALIFICATION.md) and
+[historical test-drive limits](FEDERATED_SHADOW_V50M.md).
+
+Require the entire 248-case V50 offline suite without skips, native clock,
+five Observatory UI checks, the pinned isolated Core regtest gates,
+50F/K/L local process gates, legacy V49 bridge and V48 network regressions,
+frozen conformance, metadata and protected-tree checks, and independent
+adversarial review of the exact head. Optional live public data probes
+are not required for routine offline PR CI. Do not promote the shadow
+model based on the current narrow holdout. No positive real mainnet
+settlement or separate physical operator administration has qualified.
+
+The released standalone verifier and SDK keep their own versions. Draft
+PR, merge, tag, registry publication and deployment are separate actions.
+
+## Historical release candidate: 49.0.0
 
 The v49 candidate composes a versioned heartbeat/history/custody bridge
 with independent offline Bitcoin regtest inclusion and reorganization

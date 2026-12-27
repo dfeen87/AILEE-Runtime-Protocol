@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "AILEE-Runtime-Protocol"
 message: "If you use or build upon this work, please cite it as below."
 type: software
-version: 49.0.0
+version: 50.0.0
 doi: "10.5281/zenodo.25637669"
 identifiers:
   - type: doi
@@ -23,11 +23,13 @@ license: MIT
 abstract: >
   AILEE-Core is a Bitcoin-anchored research runtime separating deterministic
   execution, asynchronous observation, context-bound authority, and governed
-  recovery. Version 49.0.0 adds a bounded dual-clock bridge that binds
-  authenticated execution histories to logical heartbeat closures and verifies
-  their isolated Bitcoin regtest inclusion and selective reorganization.
-  Qualification is single-host and does not establish independent operator
-  administration, physical execution chronology or live Bitcoin settlement.
+  recovery. Version 50.0.0 extends the dual-clock research pilot with bounded
+  read-only mainnet observations, cumulative native continuity, isolated
+  reorganization-aware compact commitment qualification, observable anchor lag,
+  fee-aware advice, and governed federated learning in shadow mode.
+  Qualification remains single-host and does not establish independent operator
+  administration, live Bitcoin settlement, physical execution chronology,
+  model deployment or incremental forecast superiority.
   The frozen v1 wire contract and its historical verification boundaries
   remain unchanged.
 keywords:

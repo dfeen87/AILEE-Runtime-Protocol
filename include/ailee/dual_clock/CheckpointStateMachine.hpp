@@ -2,6 +2,7 @@
 
 #include "ailee/dual_clock/DualClockTypes.hpp"
 #include <cstdint>
+#include <istream>
 #include <map>
 #include <optional>
 #include <string>
@@ -62,6 +63,7 @@ public:
 
     bool save_to_file(const std::string& path, std::string* err = nullptr) const;
     static bool load_from_file(const std::string& path, CheckpointStateMachine& out, std::string* err = nullptr);
+    static bool load_from_stream(std::istream& in, CheckpointStateMachine& out, std::string* err = nullptr);
 
 private:
     friend class DualClockRuntime;

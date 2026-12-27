@@ -368,6 +368,10 @@ bool CheckpointStateMachine::load_from_file(const std::string& path, CheckpointS
         if (err) *err = "Failed to open checkpoint state machine file: " + path;
         return false;
     }
+    return load_from_stream(in, out, err);
+}
+
+bool CheckpointStateMachine::load_from_stream(std::istream& in, CheckpointStateMachine& out, std::string* err) {
     Json::Value root;
     Json::CharReaderBuilder builder;
     builder["rejectDupKeys"] = true;

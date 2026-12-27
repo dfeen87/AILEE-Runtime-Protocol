@@ -542,6 +542,10 @@ bool ObservationJournal::load_from_file(const std::string& path, ObservationJour
         if (err) *err = "Failed to open journal file: " + path;
         return false;
     }
+    return load_from_stream(in, out, err);
+}
+
+bool ObservationJournal::load_from_stream(std::istream& in, ObservationJournal& out, std::string* err) {
     Json::Value root;
     Json::CharReaderBuilder builder;
     std::string errs;

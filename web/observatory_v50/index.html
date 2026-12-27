@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'self';connect-src 'none';img-src 'self';base-uri 'none';form-action 'none'">
+  <title>AILEE Network Observatory · Cumulative Continuity</title>
+  <link rel="stylesheet" href="continuity.css">
+  <script defer src="examples.js"></script>
+  <script defer src="continuity.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">AILEE / V50 H · NETWORK OBSERVATORY</p>
+      <h1>Continuity &amp; external settlement</h1>
+      <p class="subtitle">Two clocks. Separate evidence. One immutable continuity tip.</p>
+      <div class="boundary"><strong>QUALIFICATION SNAPSHOT · NOT LIVE SETTLEMENT</strong><br>
+        Local checkpoint progress is not Bitcoin confirmation. Displayed proof heights are network-labelled and conditional on selected pins.</div>
+    </header>
+    <section class="controls">
+      <div><label for="example">Public qualification examples</label>
+        <select id="example">
+          <option value="healthy-l1-lagging">Healthy heartbeat / L1 unavailable</option>
+          <option value="continuity-stalled">Stalled heartbeat</option>
+          <option value="regtest-qualified">Regtest inclusion qualified</option>
+          <option value="regtest-reorg">Regtest anchor orphaned</option>
+          <option value="regtest-requalified">Regtest anchor requalified</option>
+        </select><button id="exampleButton">View example</button>
+      </div>
+      <div><label for="file">Open operator snapshot (local JSON)</label><input id="file" type="file" accept=".json,application/json">
+        <label for="pin">Independent SHA-256 pin</label><input id="pin" type="text" maxlength="64" placeholder="64 lowercase hexadecimal digits">
+        <button id="openButton">Verify &amp; open</button>
+      </div>
+    </section>
+    <p id="status" role="status">No evidence loaded.</p>
+    <section id="results" hidden>
+      <div class="cards">
+        <article id="heartbeatCard"><span class="label">Fast heartbeat</span><strong id="heartbeat"></strong><p>Measured sample-to-sample progress</p></article>
+        <article id="continuityCard"><span class="label">Local continuity</span><strong id="continuity"></strong><p>Ordered checkpoint root progression</p></article>
+        <article id="l1Card"><span class="label">External L1</span><strong id="l1"></strong><p>Never grants execution authority</p></article>
+      </div>
+      <div class="grid">
+        <section class="panel">
+          <h2>Local continuity tip</h2>
+          <div class="metrics"><div><span>Logical tick</span><strong id="localTick"></strong></div><div><span>Committed checkpoints</span><strong id="localCount"></strong></div></div>
+          <dl><dt>Scope / mode</dt><dd id="mode"></dd><dd class="hash" id="scope"></dd><dt>Cumulative root</dt><dd class="hash" id="localRoot"></dd></dl>
+          <h2>Selected commitment</h2>
+          <div class="metrics"><div><span>Selected checkpoints</span><strong id="selectedCount"></strong></div><div><span>New checkpoints behind selection</span><strong id="backlog"></strong></div></div>
+          <dl><dt>Pending age (logical / observed lower bound)</dt><dd id="pendingAge"></dd><dt>Snapshot retention</dt><dd id="persisted"></dd>
+          <dt>Selected root</dt><dd class="hash" id="selectedRoot"></dd><dt>Selection identity</dt><dd class="hash" id="selectionId"></dd></dl>
+        </section>
+        <section class="panel">
+          <h2>External checkpoint evidence</h2>
+          <dl><dt>Observed external tip</dt><dd id="externalTip"></dd><dd class="hash" id="externalHash"></dd>
+          <dt>Last verified mainnet anchor height</dt><dd class="feature" id="mainnetHeight"></dd>
+          <dt>Current qualified anchor</dt><dd id="currentAnchor"></dd><dd class="hash" id="currentBlock"></dd>
+          <dt>Last historical qualified anchor</dt><dd id="historicalAnchor"></dd><dd class="hash" id="historicalBlock"></dd>
+          <dt>Reconciliation state</dt><dd class="feature warntext" id="reconciliation"></dd></dl>
+          <p class="note">An observed height is not inclusion. An orphaned anchor may remain historical evidence while no current qualified inclusion exists. A regtest proof can never be promoted to mainnet settlement.</p>
+        </section>
+      </div>
+      <section class="panel proof"><h2>Sample integrity</h2><p class="hash" id="sampleDigest"></p><p>Browser matches the selected report digest and validates its schema. Authentic producer identity and full proof reconstruction require independent CLI verification. No data leaves this page.</p></section>
+    </section>
+    <footer>Read-only · no node credentials · no wallet · no signing · no broadcast · no automatic fee spending</footer>
+  </main>
+</body>
+</html>
