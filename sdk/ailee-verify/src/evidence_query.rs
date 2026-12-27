@@ -1,5 +1,5 @@
 //! Research-only query projection. No user-selected database, file or extension
-//! is opened by SQLite; only in-memory rows from successful native verification.
+//! is opened by SQLite; only in-memory rows from native verification or explicit observation.
 use ailee_verify::error::{need, Result, VerifyError};
 use rusqlite::{
     config::DbConfig,
@@ -50,17 +50,23 @@ fn sql_value(v: &Value) -> SqlValue {
     }
 }
 
-fn flatten(db: &Connection, v: &Value, path: &str, count: &mut usize) -> Result<()> {
+fn flatten(
+    db: &Connection,
+    v: &Value,
+    path: &str,
+    count: &mut usize,
+    observation: bool,
+) -> Result<()> {
     match v {
         Value::Object(m) if !m.is_empty() => {
             for (key, child) in m {
                 let p = format!("{}/{}", path, key.replace('~', "~0").replace('/', "~1"));
-                flatten(db, child, &p, count)?;
+                flatten(db, child, &p, count, observation)?;
             }
         }
         Value::Array(a) if !a.is_empty() => {
             for (i, child) in a.iter().enumerate() {
-                flatten(db, child, &format!("{path}/{i}"), count)?;
+                flatten(db, child, &format!("{path}/{i}"), count, observation)?;
             }
         }
         _ => {
@@ -82,7 +88,11 @@ fn flatten(db: &Connection, v: &Value, path: &str, count: &mut usize) -> Result<
                 Value::Object(_) => "empty_object",
             };
             db.execute(
-                "INSERT INTO verification_fields VALUES (?,?,?,?)",
+                if observation {
+                    "INSERT INTO observation_fields VALUES (?,?,?,?)"
+                } else {
+                    "INSERT INTO verification_fields VALUES (?,?,?,?)"
+                },
                 params![path, kind, sql_value(v), raw],
             )
             .map_err(db_err)?;
@@ -108,6 +118,8 @@ fn auth(ctx: AuthContext<'_>) -> Authorization {
                         | "custody_transitions"
                         | "anchors"
                         | "execution_histories"
+                        | "observation_fields"
+                        | "web_evidence"
                 )
         }
         Function { function_name } => matches!(
@@ -176,6 +188,36 @@ fn project_anchor(db: &Connection, report: &Value, label: &str) -> Result<()> {
     Ok(())
 }
 
+fn project_web(db: &Connection, report: &Value, role: &str) -> Result<()> {
+    let o = |name: &str| sql_value(&report["observation"][name]);
+    let v = |name: &str| sql_value(&report[name]);
+    db.execute(
+        "INSERT INTO web_evidence VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        params![
+            role,
+            o("url"),
+            o("observed_at_unix_seconds"),
+            o("remote_ip"),
+            o("status_code"),
+            o("media_type"),
+            o("body_bytes"),
+            o("body_sha256"),
+            o("tls_leaf_certificate_sha256"),
+            o("redirect_not_followed"),
+            v("observation_sha256"),
+            v("assessment"),
+            v("live_https_peer_authenticated"),
+            v("independent_content_digest_matched"),
+            v("historical_capture_authenticated"),
+            v("publisher_claims_verified"),
+            v("bitcoin_anchor_verified"),
+            v("operational_authority"),
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
 pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Result<Value> {
     validate_sql(sql)?;
     need(
@@ -210,6 +252,13 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
     )?;
     db.execute_batch("PRAGMA temp_store=MEMORY;
         CREATE TABLE verification_fields(path TEXT PRIMARY KEY, value_type TEXT NOT NULL, value, value_json TEXT NOT NULL);
+        CREATE TABLE observation_fields(path TEXT PRIMARY KEY, value_type TEXT NOT NULL, value, value_json TEXT NOT NULL);
+        CREATE TABLE web_evidence(observation_role TEXT PRIMARY KEY, url TEXT, observed_at_unix_seconds INTEGER, remote_ip TEXT,
+            status_code INTEGER, media_type TEXT, body_bytes INTEGER, body_sha256 TEXT,
+            tls_leaf_certificate_sha256 TEXT, redirect_not_followed INTEGER, observation_sha256 TEXT,
+            assessment TEXT, live_https_peer_authenticated INTEGER, independent_content_digest_matched INTEGER,
+            historical_capture_authenticated INTEGER, publisher_claims_verified INTEGER,
+            bitcoin_anchor_verified INTEGER, operational_authority INTEGER);
         CREATE TABLE custody_transitions(seq INTEGER PRIMARY KEY, transition TEXT, peer_generation INTEGER,
             generation_changed INTEGER, round INTEGER, attempts_consumed INTEGER, accepted_version INTEGER,
             record_digest TEXT, predecessor_digest TEXT, prior_state_sha256 TEXT, new_state_sha256 TEXT,
@@ -221,7 +270,17 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         CREATE TABLE execution_histories(history_id TEXT, profile TEXT, assessment TEXT, record_count INTEGER,
             head TEXT, executor_kid TEXT, replay_verified INTEGER, historical_execution_verified INTEGER,
             operational_authority INTEGER);").map_err(db_err)?;
-    flatten(&db, &report, "", &mut 0)?;
+    let web = matches!(
+        source,
+        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots"
+    );
+    flatten(&db, &report, "", &mut 0, web)?;
+    if source == "compare-web-snapshots" {
+        project_web(&db, &report["first"], "first")?;
+        project_web(&db, &report["second"], "second")?;
+    } else if web {
+        project_web(&db, &report, "single")?;
+    }
     for row in &custody {
         let v = |name: &str| sql_value(&row[name]);
         db.execute(
@@ -302,7 +361,8 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
             calls += 1;
             calls >= 1000 || Instant::now() >= deadline
         }),
-    );
+    )
+    .map_err(db_err)?;
     // Batch iteration parses at most two statements without recursively parsing
     // attacker-controlled tails. No statement is stepped before checking the tail.
     let mut batch = Batch::new(&db, sql);
@@ -360,10 +420,19 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         output.push(out);
     }
     need(Instant::now() < deadline, ERR, "query time budget exceeded")?;
-    Ok(json!({
-        "version": "ailee-evidence-query/1", "source_verifier": source,
-        "verification": report,
-        "query_result_is_derived_not_proof": true, "operational_authority": false,
-        "columns": columns, "rows": output, "row_count": output.len(),
-    }))
+    if web {
+        Ok(json!({
+            "version": "ailee-web-evidence-query/1", "source_observer": source,
+            "observation_report": report,
+            "query_result_is_derived_not_proof": true, "operational_authority": false,
+            "columns": columns, "rows": output, "row_count": output.len(),
+        }))
+    } else {
+        Ok(json!({
+            "version": "ailee-evidence-query/1", "source_verifier": source,
+            "verification": report,
+            "query_result_is_derived_not_proof": true, "operational_authority": false,
+            "columns": columns, "rows": output, "row_count": output.len(),
+        }))
+    }
 }

@@ -117,3 +117,157 @@ an observation to an anchored claim.
 Never conflate observed, cryptographically verified, unavailable, or
 contradictory information. Independent adversarial review before versioning,
 push, PR or publication.
+
+## 1.8B — public HTTPS observation and offline snapshot consistency
+
+The 1.8B candidate adds a distinct, explicitly requested observation source.
+It does not elevate a webpage to authenticated execution history. A locally
+authenticated TLS connection establishes the selected host's peer under
+the configured Web PKI trust assumptions at capture time, not the identity,
+accuracy, authorship, independent timestamp, or truth of the publisher's
+claims. A local digest is not an external checkpoint.
+
+From the research checkout, use the locally built binary:
+
+```bash
+BIN=sdk/ailee-verify/target/release/ailee-verify
+"$BIN" inspect-url https://example.org/
+"$BIN" inspect-url https://example.org/ --snapshot > observation.json
+"$BIN" inspect-web-snapshot --snapshot observation.json
+# After another explicit capture into second.json:
+"$BIN" compare-web-snapshots --first observation.json --second second.json
+"$BIN" query --sql 'SELECT url, status_code, body_bytes, body_sha256,
+    live_https_peer_authenticated, bitcoin_anchor_verified FROM web_evidence' \
+    -- inspect-url https://example.org/
+"$BIN" query --sql 'SELECT * FROM web_evidence' \
+    -- inspect-web-snapshot --snapshot observation.json
+```
+
+The default command emits only bounded observation metadata (no page body).
+Explicit `--snapshot` exports a self-contained JSON object with the exact
+bounded HTTP response-body bytes encoded as canonical standard Base64.
+The user decides whether to save stdout. Treat captured bytes as untrusted
+and potentially sensitive. The software does not execute, crawl, render,
+interpret or transmit the captured content. A GET can still be recorded by
+the remote service; only use URLs the operator is authorized to fetch.
+No arbitrary cookie, credentials, custom headers, proxy or client certificate
+are supplied. The URL path is requested as given subject to canonical URL
+normalization; paths can contain sensitive data, so use public URLs only.
+
+An observation contains a canonical URL; local wall-clock seconds; connected
+public IP; HTTP status; optional media type; response-body byte count and
+SHA-256; TLS leaf DER SHA-256; and redirect-not-followed flag. The digest
+is over the returned HTTP body after HTTP transfer framing, with no
+automatic content decompression; it is not a digest of the wire transcript
+or guarantee of a complete resource. Non-200 status codes are observations,
+not an endorsement or authenticity judgment. The local clock is not an
+independent timestamp. Neither certificate chain nor TLS transcript is
+retained; the leaf fingerprint alone proves no historic TLS exchange.
+
+### Closed observation transport
+
+- Exact explicit HTTPS, port 443, ASCII URL up to 2048 bytes; DNS hostnames
+  only, no IP literals, userinfo, query strings, fragments, local suffixes,
+  percent-encoded authority, search suffixes, or ambiguous separators.
+  This is intentionally a restricted first profile, not a general browser.
+- Resolve an absolute DNS name once, at most 32 returned addresses, and
+  reject the entire set if any address is private, loopback, link-local,
+  multicast, documentation, mapped/transition or reserved infrastructure.
+  An exclusive resolver returns only that approved set and denies any
+  other name. Validate actual connected socket address against the set.
+  This is IP-address policy, not OS network isolation: custom routing,
+  compromised local resolver/OS or public-address internal services are
+  not independently ruled out. No DNSSEC claim.
+- One GET, HTTP/1.1, no automatic redirects even within the same origin,
+  proxies, retry policy, cookies, referrer, decompression or client auth.
+  A redirect response reports its status; manually inspect a new explicitly
+  chosen public URL if needed. Conventional TLS 1.2/1.3 uses rustls with
+  explicit bundled Web PKI roots, no local custom trust roots or certificate
+  bypass. No post-quantum TLS or independent certificate-revocation-status claim.
+- Approximate 12-second aggregate observation deadline including bounded
+  three-second OS DNS wait, async network timeout, five-second connect cap,
+  and monotonic checks. OS DNS may continue on its detached worker until
+  CLI exit. Header policy 100 fields/32 KiB after the HTTP library parses
+  them (library parser buffers have their own bounds). Body cap 1 MiB;
+  reject compressed, ambiguous or incomplete response framing. Zero partial
+  result on error. These limits are application controls rather than an
+  OS process/traffic sandbox.
+- HTTPS certificate leaf digest recorded only after successful TLS host
+  authentication. If the remote peer certificate is unavailable, fail.
+
+### Portable snapshot semantics
+
+Snapshot v1 consists of `version`, `observation`, `observation_sha256`, and
+`body_base64`. The observation's local commitment is SHA-256 of the ASCII
+domain separator `ailee-web-observation/1\0` followed by compact UTF-8
+JSON in the typed field order implemented by `Observation`. The file
+itself may be pretty-printed. Import is bounded to 2 MiB; require the exact
+closed schema, canonical Base64, valid URL and IP profile, and matching
+body length, body digest and observation digest.
+
+`inspect-web-snapshot --expected-sha256 DIGEST` additionally compares an
+operator-provided independent expected content digest. This is not a
+publisher signature, certificate proof, independent live freshness,
+or Bitcoin inclusion proof. A coherently rehashed forged observation is
+still a consistent snapshot and will never obtain historical capture
+authentication. The test suite proves this negative distinction.
+
+### Snapshot comparison
+
+`compare-web-snapshots --first A --second B` independently rehashes both
+snapshots, requires the same canonical URL, and compares body digest, HTTP
+status and TLS leaf fingerprint. Optional `--first-expected-sha256` and
+`--second-expected-sha256` compare independently held content commitments.
+The ordering of the two supplied wall-clock claims is presented as claimed
+order only. Different response bytes can result from many causes, including
+content negotiation; they do not establish that a site changed or that a
+publisher was responsible. Equal bytes do not prove uninterrupted
+continuity. Historical capture, historical time and website continuity
+predicates remain false. The comparison is available offline to SQL with
+two `web_evidence` rows labeled `first` and `second`.
+
+### SQL separation
+
+`query --sql ... -- inspect-url URL` explicitly fetches exactly one URL
+before SQL runs. `inspect-web-snapshot` is entirely offline. Raw Base64
+export is not accepted as a query source. SQL cannot fetch additional URLs.
+For these sources, the SQL envelope uses `source_observer` and
+`observation_report`, not `source_verifier` or `verification`.
+
+The added `web_evidence` table contains an observation-role label and structured observation fields and
+explicit assessment predicates, while `observation_fields` exposes their
+JSON-pointer projection. The existing `verification_fields`, custody,
+history and anchor tables remain empty for a web observation. The reverse
+also holds: native verification does not invent web observations.
+`live_https_peer_authenticated` is true only for a live authenticated
+connection, false for offline snapshot assessment; `publisher_claims_verified`,
+`historical_capture_authenticated`, `bitcoin_anchor_verified` and
+`operational_authority` remain false. Missing independent content pins
+remain null. SQL output is always derived, not proof. In 1.8C, use these
+same distinctions in the menu rather than manufacture website trust scores.
+
+The transport adds pinned reqwest 0.13.5, rustls 0.23.49, tokio 1.54.2,
+url 2.5.9, webpki-roots 1.0.12 and their transitive dependencies. Existing
+dependency versions remain unchanged. Review dependency and transport
+boundaries separately before promotion. No released version changes.
+
+### 1.8B local qualification
+
+Final local candidate: 99 Rust tests in debug and 99 in release, no build
+warnings; 43/43 frozen conformance vectors; 122 package-listed files.
+Twelve new web test groups cover URL/IP policy, exclusive DNS resolution,
+header/body bounds, a real isolated synthetic TLS redirect and wrong-host
+test, snapshot tampering and coherently rehashed untrusted metadata,
+comparison semantics, and SQL separation. All previous dependency versions
+are retained; 103 new lockfile package entries include target-specific
+dependencies. Runtime metadata remains 51.0.0.
+
+A public HTTPS smoke at example.org returned 200 with 577 body bytes and
+SHA-256 25ddf2c883e0d1958ea971d279a7e4f0fd446724ee3db7db19dadabd4a62e484.
+A live SQL query succeeded with unreachable local proxy environment
+variables set, using the approved direct connection. A separate explicit
+snapshot was exported and rehashed offline, matching that body digest;
+offline live authentication and historical capture authentication remained
+false. The live response is a point-in-time example, not a fixed test
+vector. Synthetic fixtures, not captured website contents, are committed.
+Independent security and cross-platform qualification remain pending.

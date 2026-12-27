@@ -16,6 +16,11 @@ name = "ailee-verify"
 path = "src/main.rs"
 
 [dependencies]
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "=1.54.2", default-features = false, features = ["rt", "time"] }
+url = "=2.5.9"
+webpki-roots = "=1.0.12"
 base64 = "0.22.1"
 clap = { version = "4.6.7", features = ["derive"] }
 ed25519-dalek = "3.0.0"

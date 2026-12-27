@@ -18,6 +18,7 @@ use ailee_verify::graph::{
 use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics};
 
 mod evidence_query;
+mod web_observation;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -35,7 +36,33 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Run bounded read-only SQL over a freshly verified local evidence source.
+    /// Observe exactly one public HTTPS URL (no redirects, page execution, or wallet access).
+    InspectUrl {
+        url: String,
+        /// Explicitly export bounded response bytes in a portable snapshot on stdout.
+        #[arg(long)]
+        snapshot: bool,
+    },
+    /// Rehash a portable web snapshot offline; does not authenticate its historical fetch.
+    InspectWebSnapshot {
+        #[arg(long)]
+        snapshot: PathBuf,
+        /// Independently obtained expected digest of the exact response bytes.
+        #[arg(long)]
+        expected_sha256: Option<String>,
+    },
+    /// Compare independently rehashed snapshots of the same URL; no authenticated historical ordering.
+    CompareWebSnapshots {
+        #[arg(long)]
+        first: PathBuf,
+        #[arg(long)]
+        second: PathBuf,
+        #[arg(long)]
+        first_expected_sha256: Option<String>,
+        #[arg(long)]
+        second_expected_sha256: Option<String>,
+    },
+    /// Run bounded read-only SQL over native verification or explicit web observation.
     /// Example: query --sql "SELECT * FROM verification_fields" -- verify-custody-transitions [pins...]
     Query {
         #[arg(long)]
@@ -502,6 +529,11 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::InspectUrl { url, snapshot } => web_observation::inspect_url(&url, snapshot),
+        Commands::InspectWebSnapshot { snapshot, expected_sha256 } =>
+            web_observation::inspect_snapshot(&snapshot, expected_sha256.as_deref()),
+        Commands::CompareWebSnapshots { first, second, first_expected_sha256, second_expected_sha256 } =>
+            web_observation::compare_snapshots(&first, &second, first_expected_sha256.as_deref(), second_expected_sha256.as_deref()),
         Commands::Query { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "nested query denied")),
         Commands::Conformance {
             conformance_dir,
@@ -614,8 +646,9 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
     evidence_query::validate_sql(sql)?;
     let name = args.first().cloned().ok_or_else(|| VerifyError::new("ERR_QUERY_SOURCE", "missing verification command"))?;
     // Exclude conformance (can write output), wire (can return rejection reports),
-    // and all unrelated commands. Only native verification results enter the projection.
+    // and all unrelated commands. Only native verification or explicit web observations enter the projection.
     need(matches!(name.as_str(),
+        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" |
         "verify-custody-transitions" | "verify-custody-chain" |
         "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
         "verify-history-interchange" | "verify-operator-history" |
@@ -625,6 +658,8 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
     let cmd = Cli::try_parse_from(std::iter::once("ailee-verify".to_owned()).chain(args))
         .map_err(|e| VerifyError::new("ERR_QUERY_SOURCE", e.to_string()))?.cmd;
     let (report, rows) = match cmd {
+        Commands::InspectUrl { snapshot: true, .. } =>
+            return Err(VerifyError::new("ERR_QUERY_SOURCE", "raw snapshot export is not a SQL source")),
         Commands::VerifyCustodyTransitions { evidence, target_sha256, pins } =>
             ailee_verify::custody::verify_custody_transitions_with_rows(&evidence, &pins, &target_sha256)?,
         other => (run_verification(other)?, Vec::new()),
