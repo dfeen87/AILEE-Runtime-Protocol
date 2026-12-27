@@ -507,3 +507,21 @@ TEST(DualClockTest, CumulativeWriterRefusesChangedComponentsEvenWithSameMetadata
     EXPECT_EQ(sha256_hex(bytes),pin);
     std::filesystem::remove_all(dir);
 }
+
+TEST(DualClockTest, LegacySaveCannotReplaceRetainedSelection) {
+    auto dir = temp_dc_dir("v50_legacy_writer");
+    DualClockConfig cfg;
+    cfg.continuity_scope = std::string(64, 'b');
+    DualClockRuntime owner(cfg, std::make_shared<SimulatedChainObserver>());
+    std::string err, pin;
+    ASSERT_TRUE(owner.step_fast_clock(100, &err));
+    ASSERT_TRUE(owner.reconcile_with_external_clock(&err));
+    owner.select_continuity_tip();
+    ASSERT_TRUE(owner.save_snapshot(dir.string(), &err, &pin));
+    DualClockRuntime legacy(DualClockConfig{}, std::make_shared<SimulatedChainObserver>());
+    EXPECT_FALSE(legacy.save_snapshot(dir.string(), &err));
+    cfg.continuity_restore_pin = pin;
+    DualClockRuntime reader(cfg, std::make_shared<SimulatedChainObserver>());
+    EXPECT_TRUE(reader.load_snapshot(dir.string(), &err));
+    std::filesystem::remove_all(dir);
+}

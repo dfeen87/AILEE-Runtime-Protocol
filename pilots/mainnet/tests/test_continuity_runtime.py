@@ -125,3 +125,78 @@ def test_locked_and_incomplete_state_never_silently_replaced(clock,tmp_path):
     assert not (broken/"runtime_meta.json").exists()
     transient=run(clock,"--continuity-scope",SCOPE,"--fast-ticks",60,"--select-continuity-tip")
     assert transient["continuity"]["selected"] is not None and transient["continuity"]["selection_persisted"] is False
+
+
+@pytest.mark.parametrize("extra", ["journal.json.tmp", "runtime_meta.json.tmp", "unknown"])
+def test_restore_refuses_unpublished_or_uninventoried_files(clock, tmp_path, extra):
+    state = tmp_path / "owner"
+    args = ("--continuity-scope", SCOPE, "--state-dir", state)
+    first = run(clock, *args, "--fast-ticks", 67)
+    (state / extra).write_bytes(b"interrupted")
+    before = {p.name: p.read_bytes() for p in state.iterdir()}
+    run(clock, *args, "--continuity-state-pin", first["continuity_snapshot_pin"], ok=False)
+    assert before == {p.name: p.read_bytes() for p in state.iterdir()}
+
+
+def test_legacy_writer_cannot_reset_partial_cumulative_snapshot(clock, tmp_path):
+    state = tmp_path / "owner"
+    run(clock, "--continuity-scope", SCOPE, "--state-dir", state, "--select-continuity-tip")
+    (state / "runtime_meta.json").unlink()
+    before = {p.name: p.read_bytes() for p in state.iterdir()}
+    run(clock, "--state-dir", state, ok=False)
+    assert before == {p.name: p.read_bytes() for p in state.iterdir()}
+
+
+def test_metadata_special_file_refused_without_blocking(clock, tmp_path):
+    state = tmp_path / "owner"
+    args = ("--continuity-scope", SCOPE, "--state-dir", state)
+    first = run(clock, *args)
+    meta = state / "runtime_meta.json"
+    meta.unlink()
+    os.mkfifo(meta)
+    r = subprocess.run([clock, *args, "--continuity-state-pin", first["continuity_snapshot_pin"]],
+                       env={"PATH": ""}, capture_output=True, timeout=3)
+    assert r.returncode == 2 and not r.stdout
+
+
+def test_restart_inside_epoch_matches_uninterrupted_and_one_cas_winner(clock, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    state = tmp_path / "owner"
+    args = ("--continuity-scope", SCOPE, "--state-dir", state)
+    first = run(clock, *args, "--fast-ticks", 67)
+    cmd = [clock, *args, "--continuity-state-pin", first["continuity_snapshot_pin"],
+           "--fast-ticks", "533", "--select-continuity-tip"]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: subprocess.run(cmd, capture_output=True, timeout=30,
+                                                         env={"PATH": ""}), range(2)))
+    assert sorted(r.returncode for r in results) == [0, 2]
+    winner = json.loads(next(r.stdout for r in results if not r.returncode))
+    full = run(clock, "--continuity-scope", SCOPE, "--fast-ticks", 600, "--select-continuity-tip")
+    assert winner["checkpoints"] == full["checkpoints"]
+    assert winner["continuity"]["selected"] == full["continuity"]["selected"]
+    assert hashlib.sha256((state / "runtime_meta.json").read_bytes()).hexdigest() == winner["continuity_snapshot_pin"]
+
+
+def test_missing_owner_lock_is_not_silently_recreated(clock, tmp_path):
+    state = tmp_path / "owner"
+    args = ("--continuity-scope", SCOPE, "--state-dir", state)
+    doc = run(clock, *args)
+    (state / "continuity.lock").unlink()
+    run(clock, *args, "--continuity-state-pin", doc["continuity_snapshot_pin"], ok=False)
+    assert not (state / "continuity.lock").exists()
+
+
+def test_failed_upgrade_leaves_legacy_snapshot_usable(clock, tmp_path):
+    state = tmp_path / "legacy"
+    run(clock, "--state-dir", state)
+    run(clock, "--continuity-scope", SCOPE, "--state-dir", state, ok=False)
+    assert not (state / "continuity.lock").exists()
+    assert run(clock, "--state-dir", state)["fast_tick_index"] == 120
+
+
+def test_legacy_refuses_unowned_partial_components(clock, tmp_path):
+    state = tmp_path / "partial"
+    state.mkdir()
+    (state / "heartbeat.ckpt").write_bytes(b"partial")
+    run(clock, "--state-dir", state, ok=False)
+    assert (state / "heartbeat.ckpt").read_bytes() == b"partial"

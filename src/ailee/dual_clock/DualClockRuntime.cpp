@@ -34,10 +34,10 @@ public:
         if (fd_ >= 0) ::close(fd_);
 #endif
     }
-    bool acquire(const std::filesystem::path& dir) {
+    bool acquire(const std::filesystem::path& dir, bool initial) {
 #if defined(__unix__) || defined(__APPLE__)
         const auto path = dir / kContinuityLock;
-        fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        fd_ = ::open(path.c_str(), O_RDWR | (initial ? O_CREAT | O_EXCL : 0) | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd_ < 0) return false;
         struct stat opened{}, retained{};
         if (::fstat(fd_, &opened) || !S_ISREG(opened.st_mode) || opened.st_nlink != 1 ||
@@ -46,7 +46,7 @@ public:
             retained.st_dev != opened.st_dev || retained.st_ino != opened.st_ino) return false;
         return true;
 #else
-        (void)dir;
+        (void)dir; (void)initial;
         return false;
 #endif
     }
@@ -119,6 +119,62 @@ bool read_exact_file(const std::filesystem::path& path, std::string& data, uint6
     data.assign(static_cast<size_t>(size), '\0');
     if (!in.read(data.data(), static_cast<std::streamsize>(size))) return false;
     return in.peek() == std::char_traits<char>::eof();
+}
+
+// A retained directory is dedicated to this snapshot. In particular, a
+// leftover publication target must never be opened for truncation.
+bool complete_layout(const std::filesystem::path& root) {
+    std::error_code ec;
+    size_t count = 0;
+    for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        auto name = it->path().filename();
+        if (name != kContinuityLock && name != "runtime_meta.json" && name != "heartbeat.ckpt" &&
+            name != "journal.json" && name != "checkpoints.json") return false;
+        if (!std::filesystem::is_regular_file(it->symlink_status(ec)) || ec ||
+            it->hard_link_count(ec) != 1 || ec) return false;
+        ++count;
+    }
+    return !ec && count == 5;
+}
+
+bool legacy_destination(const std::filesystem::path& root) {
+    std::error_code ec;
+    if (std::filesystem::symlink_status(root / kContinuityLock, ec).type() !=
+        std::filesystem::file_type::not_found) return false;
+    auto path = root / "runtime_meta.json";
+    if (std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found) {
+        for (const char* name : {"heartbeat.ckpt", "journal.json", "checkpoints.json"}) {
+            if (std::filesystem::symlink_status(root / name, ec).type() !=
+                std::filesystem::file_type::not_found) return false;
+        }
+        return true;
+    }
+    std::string bytes, errors;
+    if (!read_exact_file(path, bytes, 65536)) return false;
+    Json::CharReaderBuilder builder;
+    builder["rejectDupKeys"] = true;
+    builder["failIfExtra"] = true;
+    Json::Value meta;
+    std::istringstream input(bytes);
+    return Json::parseFromStream(builder, input, &meta, &errors) && meta.isObject() &&
+           meta["format"] == "AILEE_DUAL_CLOCK_META_V1" &&
+           !meta.isMember("continuity") && !meta.isMember("continuity_inventory");
+}
+
+template<class Component>
+bool restore_component(const std::filesystem::path& dir, const char* name, const Json::Value& inventory,
+                       Component& component, std::string* err) {
+    const auto path = dir / name;
+    if (inventory.isNull()) return Component::load_from_file(path.string(), component, err);
+    // Parse precisely the bytes compared to the retained digest. A second
+    // path lookup for parsing would undermine the independent inventory.
+    std::string bytes;
+    if (!read_exact_file(path, bytes, kContinuityFileLimit) || inventory[name] != sha256_hex(bytes)) {
+        if (err) *err = "Cumulative snapshot component mismatch";
+        return false;
+    }
+    std::istringstream input(bytes);
+    return Component::load_from_stream(input, component, err);
 }
 
 bool snapshot_inventory(const std::filesystem::path& root, Json::Value& inventory) {
@@ -659,7 +715,8 @@ bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* 
     if (cumulative) {
         if (ec || !snapshot_directory(state_dir,canonical_dir) ||
             (!continuity_snapshot_directory_.empty() && continuity_snapshot_directory_!=canonical_dir.string()) ||
-            !lease.acquire(canonical_dir)) {
+            (continuity_last_snapshot_pin_.empty() && !std::filesystem::is_empty(canonical_dir, ec)) ||
+            ec || !lease.acquire(canonical_dir, continuity_last_snapshot_pin_.empty())) {
             if (err) *err = "Cumulative snapshot directory unavailable or busy";
             return false;
         }
@@ -668,7 +725,8 @@ bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* 
         const bool has_meta=std::filesystem::exists(meta_path,ec);
         if (ec) { if(err) *err="Cannot inspect cumulative metadata"; return false; }
         if (has_meta) {
-            if (continuity_last_snapshot_pin_.empty() || !read_exact_file(meta_path,current_meta,65536) ||
+            if (continuity_last_snapshot_pin_.empty() || !complete_layout(canonical_dir) ||
+                !read_exact_file(meta_path,current_meta,65536) ||
                 sha256_hex(current_meta)!=continuity_last_snapshot_pin_) {
                 if (err) *err="Cumulative snapshot CAS refused stale or unretained owner";
                 return false;
@@ -700,6 +758,9 @@ bool DualClockRuntime::save_snapshot(const std::string& state_dir, std::string* 
             }
             if (ec) { if(err) *err="Cannot inspect cumulative directory"; return false; }
         }
+    } else if (ec || !legacy_destination(state_dir)) {
+        if (err) *err = "Cannot overwrite cumulative or invalid state with a legacy snapshot";
+        return false;
     }
 
     const auto target_dir=cumulative ? canonical_dir : std::filesystem::path(state_dir);
@@ -785,14 +846,15 @@ bool DualClockRuntime::load_snapshot(const std::string& state_dir, std::string* 
     if (cumulative &&
         (orchestrator_.get_tick_index()!=0 || continuity_count_ || continuity_selected_ ||
          !continuity_snapshot_directory_.empty() || !snapshot_directory(state_dir,canonical_dir) ||
-         !lease.acquire(canonical_dir))) {
+         !lease.acquire(canonical_dir, false) || !complete_layout(canonical_dir))) {
         if (err) *err="Cumulative restore requires a fresh owner and exclusive snapshot access";
         return false;
     }
     const auto target_dir=cumulative ? canonical_dir : std::filesystem::path(state_dir);
     const std::string meta_path = (target_dir / "runtime_meta.json").string();
-    std::ifstream in(meta_path);
-    if (!in.is_open()) {
+    std::ifstream in;
+    if (!cumulative && legacy_destination(target_dir)) in.open(meta_path);
+    if (!cumulative && !in.is_open()) {
         if (err) *err = "Failed to open runtime_meta.json";
         return false;
     }
@@ -835,28 +897,20 @@ bool DualClockRuntime::load_snapshot(const std::string& state_dir, std::string* 
         if (err) *err = "Cannot upgrade/downgrade a retained continuity snapshot implicitly";
         return false;
     }
-    if (cumulative && (!snapshot_inventory(target_dir, inventory) || inventory != meta["continuity_inventory"])) {
-        if (err) *err = "Cumulative snapshot inventory mismatch";
-        return false;
+    if (cumulative) {
+        inventory = meta["continuity_inventory"];
+        if (!inventory.isObject() || inventory.size() != 3) {
+            if (err) *err = "Cumulative snapshot inventory mismatch";
+            return false;
+        }
     }
 
     ailee::heartbeat::HeartbeatCheckpoint hb;
-    if (!ailee::heartbeat::HeartbeatCheckpoint::load_from_file(
-            (target_dir / "heartbeat.ckpt").string(), hb, err)) {
-        return false;
-    }
-
     ObservationJournal loaded_journal;
-    if (!ObservationJournal::load_from_file(
-            (target_dir / "journal.json").string(), loaded_journal, err)) {
-        return false;
-    }
-
     CheckpointStateMachine loaded_cp;
-    if (!CheckpointStateMachine::load_from_file(
-            (target_dir / "checkpoints.json").string(), loaded_cp, err)) {
-        return false;
-    }
+    if (!restore_component(target_dir, "heartbeat.ckpt", inventory, hb, err) ||
+        !restore_component(target_dir, "journal.json", inventory, loaded_journal, err) ||
+        !restore_component(target_dir, "checkpoints.json", inventory, loaded_cp, err)) return false;
 
     std::string loaded_root;
     uint64_t loaded_count=0, loaded_tick=0, loaded_epoch=0;
@@ -922,7 +976,7 @@ bool DualClockRuntime::load_snapshot(const std::string& state_dir, std::string* 
             (loaded_count>0 && hb.last_local_anchor_commitment!=cps[cps.size()-2].local_anchor_commitment))
             return refuse();
         Json::Value after;
-        if (!snapshot_inventory(target_dir,after) || after!=inventory) return refuse();
+        if (!complete_layout(target_dir) || !snapshot_inventory(target_dir,after) || after!=inventory) return refuse();
     }
 
     wave_state_ = hb.wave_state;

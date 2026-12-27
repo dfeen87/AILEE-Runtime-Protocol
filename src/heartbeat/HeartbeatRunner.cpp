@@ -230,6 +230,10 @@ bool HeartbeatCheckpoint::load_from_file(const std::string& path, HeartbeatCheck
         if (error_out) *error_out = "Failed to open checkpoint file: " + path;
         return false;
     }
+    return load_from_stream(in, out, error_out);
+}
+
+bool HeartbeatCheckpoint::load_from_stream(std::istream& in, HeartbeatCheckpoint& out, std::string* error_out) {
 
     std::string header;
     if (!std::getline(in, header) || header != "AILEE_HB_CKPT_V1") {

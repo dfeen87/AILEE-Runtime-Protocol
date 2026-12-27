@@ -4,6 +4,7 @@
 #include "HeartbeatOrchestrator.hpp"
 #include "../wnn/core/wave_native_network_core.hpp"
 #include <cstdint>
+#include <istream>
 #include <ostream>
 #include <string>
 
@@ -39,6 +40,7 @@ struct HeartbeatCheckpoint {
     bool validate() const;
     bool save_to_file(const std::string& path, std::string* error_out = nullptr) const;
     static bool load_from_file(const std::string& path, HeartbeatCheckpoint& out, std::string* error_out = nullptr);
+    static bool load_from_stream(std::istream& in, HeartbeatCheckpoint& out, std::string* error_out = nullptr);
 };
 
 struct HeartbeatSimulationSummary {
