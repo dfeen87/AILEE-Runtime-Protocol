@@ -41,7 +41,7 @@ def model_evidence():
     ctx=context([10,11,12,13,1000]);r=evaluate(ctx)
     rr,rounds,state_pin,base=ctx;pr=policy()
     return s.ModelEvidence(cv.canonical(r["proposal"]),r["proposal_sha256"],rr,cv.sha(rr),
-        exclusions(),cv.sha(exclusions()),rounds,state_pin,base,cv.sha(base),pr,cv.sha(pr))
+        exclusions(),cv.sha(exclusions()),rounds,state_pin,base,cv.sha(base),pr,cv.sha(pr),s.FEATURE_PROFILE_SHA256)
 
 def shadow(pair,*,evidence=None,now=NOW+1800,rate=1,prior_rate=1,pr=None):
     first,last=pair
@@ -63,7 +63,7 @@ def test_shadow_replays_model_has_no_authority_and_baseline_remains_exact(unsele
 
 def test_invalid_stale_or_absent_proposal_returns_unchanged_baseline(unselected):
     ev=model_evidence()
-    for e in (None,replace(ev,proposal_pin="ff"*32)):
+    for e in (None,replace(ev,proposal_pin="ff"*32),replace(ev,evaluation_profile_pin="ff"*32)):
         r=shadow(unselected,evidence=e)
         assert r["model_status"]!="qualified_shadow_only"
         assert r["shadow_status"]==r["baseline"]["status"]
@@ -88,3 +88,30 @@ def test_benchmark_common_observations_no_claim_of_inclusion():
     for metrics in result["strategies"].values():
         assert metrics["anchored_checkpoints"]+metrics["unanchored_end"]==12
         assert metrics["simulated_fee_sats"]>=0
+
+def test_missing_grid_records_are_not_free_risk_exposure():
+    rows=[example(3000,2000,2500,T),example(3000,2000,2500,T+4*s.HORIZON_MS)]
+    raw,pin=fee_policy_fixture(max_unanchored_ticks=100,max_fee_sats=1)
+    p=fee_policy.verify_policy(raw,pin,"49"*32)
+    r=s.benchmark(rows,[0,1_000_000,0,0,0,0],[0,1_000_000,0,0,0,0],p)
+    assert r["grid_checkpoints"]==5 and r["missing_grid_decisions"]==3
+    for z in r["strategies"].values():
+        assert z["risk_exceeded_steps"]==3 and z["unanchored_end"]==5
+
+def test_label_changes_cannot_change_schedule_or_anchored_count():
+    rows=[example(3000+i*100,2000,2500,T+i*s.HORIZON_MS) for i in range(20)]
+    other=[replace(e,label_msat=5000) for e in rows]
+    raw,pin=fee_policy_fixture();p=fee_policy.verify_policy(raw,pin,"49"*32)
+    a=s.benchmark(rows,[0,1_000_000,0,0,0,0],[0,900_000,0,0,0,0],p)
+    b=s.benchmark(other,[0,1_000_000,0,0,0,0],[0,900_000,0,0,0,0],p)
+    for method in a["strategies"]:
+        ignore="absolute_prediction_error_msat_sum"
+        assert {k:v for k,v in a["strategies"][method].items() if k!=ignore}=={k:v for k,v in b["strategies"][method].items() if k!=ignore}
+
+def test_holdout_never_uses_a_model_before_round_close():
+    rows=[example(t=T),example(t=T+s.HORIZON_MS)]
+    raw,pin=fee_policy_fixture();p=fee_policy.verify_policy(raw,pin,"49"*32)
+    with pytest.raises(cv.ViewRefused,match="ERR_SHADOW_MODEL_NOT_READY"):
+        s.benchmark(rows,[0,1_000_000,0,0,0,0],[0,900_000,0,0,0,0],p,model_ready_ms=T+60_000)
+    assert s.benchmark(rows[1:],[0,1_000_000,0,0,0,0],[0,900_000,0,0,0,0],p,
+                       model_ready_ms=T+60_000)["decision_count"]==1

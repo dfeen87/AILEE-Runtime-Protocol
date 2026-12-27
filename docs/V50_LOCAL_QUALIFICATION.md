@@ -16,6 +16,9 @@ Do not infer production deployment or qualification from local green gates.
 | 50H | Native continuity capsule and separately replayed anchor journal, local Network Observatory for lag/stall/reorg; no live production status. |
 | 50I | Live public fee estimate, exact fee/risk curve, bounded advisory and explicit local root selection; no automatic wallet/transaction control. |
 | 50J | Single compact manifest binding replayed signed histories, custody, continuity and peer reconciliation. Actual 234-vByte isolated regtest anchor, 2 histories, 4 replayed records, 14 selected checkpoints (13 local-only); inclusion 1→0→1. |
+| 50K | Independently pinned synthetic federated cohort, signed bounded updates, deterministic admission replay and conflict evidence; three separate local workers. |
+| 50L | Equal operator-weight robust median, coverage and joint-support gates, bounded model proposals; five local processes and synthetic extreme update abstention controls. |
+| 50M | Actual historical training on four provider streams over eight windows, fixed post-close heldout shadow benchmark, current 50I advice unchanged. Model not promoted: equal cost/coverage and single learner slightly better. |
 
 ## Release gates still open
 
@@ -35,6 +38,7 @@ Do not infer production deployment or qualification from local green gates.
   root are not implemented as an autonomous process. Fee advice is not
   automatic broadcasting or a guarantee of inclusion, fee revenue or
   Bitcoin block-time changes.
+- No federated model activation, honest data, privacy or incremental prediction superiority is proven; 50M remains a shadow feature. Durable federation CAS and independent operator administration remain open.
 - No arbitrary operator-scale claim: the compact batch qualifies two
   distinct synthetic signed histories. The protocol still needs actual
   independent administration, broader-scale qualification and measurement.
