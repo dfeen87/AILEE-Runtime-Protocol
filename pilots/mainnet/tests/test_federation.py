@@ -224,3 +224,28 @@ def test_replay_cannot_open_before_previous_admission_is_ready():
                f.RoundMaterial(second[2], cv.sha(second[2]), MODEL, NOW+70, more)]
     with pytest.raises(cv.ViewRefused):
         f.replay_rounds(p[0], cv.sha(p[0]), exclusions(), cv.sha(exclusions()), history, terminal["state_sha256"])
+
+
+def test_replay_checks_one_roster_and_all_rounds_per_request(monkeypatch):
+    p = opened()
+    updates = [update(p, name) for name in NAMES[:3]]
+    first = admit(p, updates)
+    second = opened(NOW+300, 2, cv.canonical(first["state"]), p[0])
+    more = [update(second, name) for name in NAMES[:3]]
+    terminal = admit(second, more)
+    history = [f.RoundMaterial(p[2], cv.sha(p[2]), MODEL, NOW, updates),
+               f.RoundMaterial(second[2], cv.sha(second[2]), MODEL, NOW+300, more)]
+    calls = []
+    original = ad.verify_sig
+    def counted(key, signature, domain, body):
+        calls.append(domain)
+        return original(key, signature, domain, body)
+    monkeypatch.setattr(ad, "verify_sig", counted)
+    for _ in range(2):
+        calls.clear()
+        out = f.replay_rounds(p[0], cv.sha(p[0]), exclusions(), cv.sha(exclusions()), history, terminal["state_sha256"])
+        assert out["state"] == terminal["state"]
+        assert calls.count(f.ROSTER_MEMBER_DOMAIN) == len(NAMES)
+        assert calls.count(f.ROSTER_SIGN_DOMAIN) == 1
+        assert calls.count(f.ROUND_SIGN_DOMAIN) == 2
+        assert calls.count(f.UPDATE_SIGN_DOMAIN) == 6

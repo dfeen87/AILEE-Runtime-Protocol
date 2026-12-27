@@ -160,3 +160,13 @@ def test_invalid_context_never_creates_view_selection():
                 s.MainnetContext(u.read_admin(INTENT),{})):
         with pytest.raises(cv.ViewRefused):
             s.view_selection(bad)
+
+
+def test_late_view_mismatch_refused_before_native_intent(bridge, binaries, monkeypatch):
+    records, contexts, pin = make_sequence([0, 1, 2, None, 3, 4])
+    contexts[-1] = contexts[0]
+    def unexpected(*args, **kwargs):
+        pytest.fail("unmatched receiver context reached native verification")
+    monkeypatch.setattr(u, "verify_intent", unexpected)
+    with pytest.raises(cv.ViewRefused, match="ERR_ANCHOR_VIEW_PIN"):
+        evaluate(bridge, binaries, records, contexts, pin)

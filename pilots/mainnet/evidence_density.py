@@ -41,13 +41,13 @@ def branch(left,right):return sha256(NODE+left+right).hexdigest()
 def build(context):
     need(type(context) is EvidenceContext and type(context.capsule) is o.CapsuleContext,"ERR_BATCH_CONTEXT")
     c=context.capsule
-    cap=o.build_capsule(c)
+    request = o._intent_request(c)
+    cap = o._build_capsule(c, request)
     # build_capsule has replayed the exact independently pinned prior intent,
     # so these fields are from reconstructed bytes, not a publisher verdict.
-    intent=json.loads(c.upstream_intent)
-    reconciliation=pe.reconcile(context.a_package,context.a_contexts,context.a_head,
-                   context.b_package,context.b_contexts,context.b_head,context.trust,context.trust_pin,
-                   c.upstream_intent,c.upstream_commitment,c.bridge,c.admin,c.binaries,**c.pins)
+    intent=request.verified["intent"]
+    reconciliation=pe._reconcile(context.a_package,context.a_contexts,context.a_head,
+                   context.b_package,context.b_contexts,context.b_head,context.trust,context.trust_pin,request)
     need(reconciliation["qualification_only"] is True and reconciliation["settlement_verified"] is False
          and reconciliation["a"]["journal"]["network"]==reconciliation["b"]["journal"]["network"]=="regtest",
          "ERR_BATCH_RECONCILIATION")
@@ -98,19 +98,24 @@ def member_proof(result,index):
 
 def verify_member(raw,commitment,proof,context):
     need(type(proof) is bytes and 0<len(proof)<=MAX_MEMBER_PROOF,"ERR_BATCH_MEMBER_SIZE")
-    # Intentional full material replay. Merkle membership by itself cannot
-    # establish signatures, custody, authority or real operator identity.
-    result=verify(raw,commitment,context)
+    # A bad membership path needs no native work. A matching one still
+    # requires exact independent replay of both histories and peer journals.
+    need(ad.digest_pin(commitment) and commit(raw)==commitment, "ERR_BATCH_PIN")
+    p=cv.closed(proof,MAX_MEMBER_PROOF,{"version","commitment","index","member","sibling"})
+    idx=p["index"]
+    need(p["version"]=="ailee-compact-evidence-member-proof/1" and p["commitment"]==commitment
+         and cv.strict_int(idx,0,1) and type(p["member"]) is dict and cv.lower_hex(p["sibling"],64),
+         "ERR_BATCH_MEMBER")
     try:
-        p=json.loads(proof);idx=p["index"]
-        expected=member_proof(result,idx)
-        need(cv.canonical(expected)==proof,"ERR_BATCH_MEMBER_REPLAY")
+        claimed=json.loads(raw)
         own=leaf(p["member"]);sibling=bytes.fromhex(p["sibling"])
         root=branch(own,sibling) if idx==0 else branch(sibling,own)
-        need(root==result["manifest"]["member_root"],"ERR_BATCH_MEMBER_ROOT")
-        return p["member"]
-    except (ValueError,KeyError,TypeError,IndexError,RecursionError):
+        need(type(claimed) is dict and claimed.get("member_root")==root,"ERR_BATCH_MEMBER_ROOT")
+    except (ValueError,TypeError,RecursionError):
         raise cv.ViewRefused("ERR_BATCH_MEMBER") from None
+    result=verify(raw,commitment,context)
+    need(cv.canonical(member_proof(result,idx))==proof,"ERR_BATCH_MEMBER_REPLAY")
+    return result["members"][idx]
 
 def replay_anchors(raw,commitment,context,records,contexts,terminal_pin,*,network,minimum):
     return anchors._replay_verified(records,contexts,terminal_pin,network,minimum,commitment,

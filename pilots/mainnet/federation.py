@@ -188,7 +188,15 @@ def admit_round(roster_raw,prior_state_raw,round_raw,updates,*,roster_pin,exclus
                 prior_state_pin,round_pin,expected_model_pin,now):
     roster,keys,coordinator=load_roster(roster_raw,roster_pin,exclusions_raw,exclusions_pin,now)
     prior=load_state(prior_state_raw,prior_state_pin,roster,roster_pin)
+    return _admit(roster, keys, coordinator, roster_pin, prior, prior_state_pin, round_raw,
+                  round_pin, expected_model_pin, updates, now)
+
+
+def _admit(roster, keys, coordinator, roster_pin, prior, prior_state_pin, round_raw,
+           round_pin, expected_model_pin, updates, now, previous_ready=None):
     r=load_round(round_raw,round_pin,roster,roster_pin,prior,prior_state_pin,coordinator,expected_model_pin,now)
+    if previous_ready is not None:
+        need(r["opens_at"] > previous_ready, "ERR_FED_ROUND_NOT_READY")
     need(type(updates) is list and roster["minimum_contributors"]<=len(updates)<=len(keys),"ERR_FED_QUORUM")
     accepted={}
     for raw in updates:
@@ -241,19 +249,22 @@ def replay_rounds(roster_raw,roster_pin,exclusions_raw,exclusions_pin,rounds,ter
              and all(type(u) is bytes and 0<len(u)<=MAX_UPDATE for u in item.updates),"ERR_FED_HISTORY_SIZE")
         total+=len(item.raw)+sum(map(len,item.updates))
         need(total<=16*1024*1024,"ERR_FED_HISTORY_SIZE")
-    state=genesis_state(roster_raw,roster_pin,exclusions_raw,exclusions_pin,now=rounds[0].closed_at)
+    # The roster is immutable over this request. Each signed round still
+    # checks its own time policy, roster validity, cursor and model pin.
+    roster, keys, coordinator = load_roster(roster_raw, roster_pin, exclusions_raw,
+                                            exclusions_pin, rounds[0].closed_at)
+    state = initial(roster, roster_pin)
+    state_pin = cv.sha(cv.canonical(state))
     heads=[]
     previous_ready = None
     for item in rounds:
-        result=admit_round(roster_raw,state,item.raw,item.updates,roster_pin=roster_pin,
-              exclusions_raw=exclusions_raw,exclusions_pin=exclusions_pin,prior_state_pin=cv.sha(state),
-              round_pin=item.pin,expected_model_pin=item.model_pin,now=item.closed_at)
-        if previous_ready is not None:
-            plan = cv.closed(item.raw, MAX_ROUND, ROUND_ENV)["body"]
-            need(plan["opens_at"] > previous_ready, "ERR_FED_ROUND_NOT_READY")
+        need(cv.strict_int(item.closed_at, roster["valid_from"], roster["valid_until"]), "ERR_FED_TIME")
+        result = _admit(roster, keys, coordinator, roster_pin, state, state_pin, item.raw,
+                        item.pin, item.model_pin, item.updates, item.closed_at, previous_ready)
         previous_ready = item.closed_at
-        state=cv.canonical(result["state"]);heads.append(result["receipt_head"])
-    need(cv.sha(state)==terminal_state_pin,"ERR_FED_TERMINAL_STATE_PIN")
+        state, state_pin = result["state"], result["state_sha256"]
+        heads.append(result["receipt_head"])
+    need(state_pin==terminal_state_pin,"ERR_FED_TERMINAL_STATE_PIN")
     return {**result,"replayed_rounds":len(rounds),"receipt_heads":heads}
 
 

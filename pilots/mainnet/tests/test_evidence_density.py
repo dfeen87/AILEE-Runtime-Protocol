@@ -55,3 +55,31 @@ def test_swapped_peer_or_altered_pin_cannot_produce_batch(context):
 
 def test_native_selection_substitution_refuses(context,samples):
     with pytest.raises(cv.ViewRefused):d.build(replace(context,capsule=replace(context.capsule,selected=samples[0])))
+
+
+def test_compact_replay_scope_and_independent_native_pins(context, monkeypatch):
+    from pilots.mainnet import upstream, anchor_set
+    from collections import Counter
+    calls = Counter()
+    for module, name in [(upstream, "verify_intent"), (anchor_set, "_proof")]:
+        original = getattr(module, name)
+        def counted(*args, _name=name, _fn=original, **kw):
+            calls[_name] += 1
+            return _fn(*args, **kw)
+        monkeypatch.setattr(module, name, counted)
+    result = d.build(context)
+    assert calls == {"verify_intent": 1, "_proof": 9}
+    proof = d.member_proof(result, 0)
+    with pytest.raises(cv.ViewRefused):
+        d.verify_member(cv.canonical(result["manifest"]), result["commitment"],
+                        cv.canonical({**proof, "sibling": "ab"*32}), context)
+    assert calls == {"verify_intent": 1, "_proof": 9}
+    # Identical proof and context require fresh verification on another call.
+    assert d.verify_member(cv.canonical(result["manifest"]), result["commitment"],
+                           cv.canonical(proof), context) == result["members"][0]
+    assert calls == {"verify_intent": 2, "_proof": 18}
+    c = context.capsule
+    wrong = replace(c.binaries, verifier_sha256="ff"*32)
+    with pytest.raises(cv.ViewRefused):
+        d.build(replace(context, capsule=replace(c, binaries=wrong)))
+    assert calls["verify_intent"] == 3

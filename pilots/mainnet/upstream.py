@@ -8,10 +8,12 @@ wallet, Bitcoin signature, broadcast, settlement or execution authority.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 import sys
+from types import MappingProxyType
+from typing import Mapping
 
 from pilots.bridge import contract as bc, evidence, single_add
 from pilots.bridge.native import Binaries, parse
@@ -188,6 +190,36 @@ def verify_intent(raw,commitment,bridge,admin,binaries,**pins):
     need(cv.canonical(out["intent"])==raw and out["commitment"]==commitment,
          "ERR_UPSTREAM_INTENT_REPLAY")
     return out
+
+
+@dataclass(frozen=True)
+class _IntentReplay:
+    """One verification request, bound to the exact immutable source bytes.
+
+    No caller supplies a result. A new public call always reopens and
+    authenticates both executables through the owning bridge verifier.
+    """
+    raw: bytes
+    commitment: str
+    bridge: BridgeMaterial
+    admin: AdminMaterial
+    binaries: Binaries
+    pins: Mapping[str, int | str]
+    _result: dict | None = field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        # Snapshot the operator's scalar policy before any native work.
+        object.__setattr__(self, "pins", MappingProxyType(dict(self.pins)))
+
+    @property
+    def verified(self):
+        # The request stays on one synchronous call stack. No shared lock
+        # or global cache can delay another receiver or retain its evidence.
+        if self._result is None:
+            result = verify_intent(self.raw, self.commitment, self.bridge, self.admin,
+                                   self.binaries, **self.pins)
+            object.__setattr__(self, "_result", result)
+        return self._result
 
 
 def read_bridge(root):

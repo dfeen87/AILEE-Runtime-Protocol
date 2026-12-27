@@ -179,12 +179,20 @@ def extension(older,newer):
 
 def build_capsule(context):
     need(type(context) is CapsuleContext,"ERR_CAPSULE_CONTEXT")
+    return _build_capsule(context, _intent_request(context))
+
+
+def _intent_request(context):
+    return u._IntentReplay(context.upstream_intent, context.upstream_commitment, context.bridge,
+                           context.admin, context.binaries, context.pins)
+
+
+def _build_capsule(context, request):
     native=inspect_sample(context.selected,context.scope)
     chosen=native["selected"]
     need(native["mode"]=="SIMULATED" and chosen is not None and native["selection_persisted"] and native["snapshot_metadata_verified"]
          and not native["quarantined"],"ERR_CAPSULE_SELECTION")
-    prior=u.verify_intent(context.upstream_intent,context.upstream_commitment,
-                          context.bridge,context.admin,context.binaries,**context.pins)
+    prior=request.verified
     hb=prior["intent"]["heartbeat"]
     cps=native["checkpoints"][:chosen["checkpoint_count"]]
     # Exact signed bridge evidence covers ONLY its fixed epoch, not the

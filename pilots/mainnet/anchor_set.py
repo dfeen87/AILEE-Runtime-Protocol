@@ -244,20 +244,27 @@ def _replay_verified(records,contexts,terminal_pin,network,minimum,commitment,bi
              "ERR_ANCHOR_CURSOR")
         previous=hash_domain(RECORD_DOMAIN,raw);hashes.append(previous);parsed.append(r)
     need(previous==terminal_pin,"ERR_ANCHOR_TERMINAL_PIN")
-    intent=verify_material()
-    need(intent["commitment"]==commitment and intent["qualification_only"] is True
-         and intent["settlement_verified"] is False,"ERR_ANCHOR_INTENT")
-    known={};last_anchor={};orphaned_txids=set();prior_active=None;out=[]
+    # Resolve the bounded receiver-selected contexts once before launching
+    # native processes. Consume those same verified views during replay.
+    views=[]
     for rec,context in zip(parsed,contexts,strict=True):
         view=_snapshot(context)
         need(rec["view_sha256"]==(None if view is None else view.digest),"ERR_ANCHOR_VIEW_PIN")
         if view is None:
             need(not rec["candidates"],"ERR_ANCHOR_UNAVAILABLE")
+        else:
+            need(view.network==network,"ERR_ANCHOR_NETWORK")
+        views.append(view)
+    intent=verify_material()
+    need(intent["commitment"]==commitment and intent["qualification_only"] is True
+         and intent["settlement_verified"] is False,"ERR_ANCHOR_INTENT")
+    known={};last_anchor={};orphaned_txids=set();prior_active=None;out=[]
+    for rec,view in zip(parsed,views,strict=True):
+        if view is None:
             out.append({"generation":rec["generation"],"status":"unavailable","qualified_commitment_count":0,
                         "qualified_txids":[],"orphaned_anchors":[],"candidates":{
                             tx:{"status":"unavailable","inclusion_verified":False} for tx in sorted(known)}})
             continue
-        need(view.network==network,"ERR_ANCHOR_NETWORK")
         active=view.hashes
         if prior_active is not None:
             overlap=set(active)&set(prior_active)

@@ -98,7 +98,16 @@ def _unpack(package):
 def verify_exchange(package,contexts,expected_peer,expected_head,trust,trust_sha256,
                     raw_intent,commitment,bridge,admin,binaries,*,
                     retained_sequence=0,retained_body_digest="0"*64,**pins):
+    request = u._IntentReplay(raw_intent, commitment, bridge, admin, binaries, pins)
+    return _verify_exchange(package, contexts, expected_peer, expected_head, trust, trust_sha256,
+                            request, retained_sequence, retained_body_digest)
+
+
+def _verify_exchange(package, contexts, expected_peer, expected_head, trust, trust_sha256,
+                     request, retained_sequence, retained_body_digest):
     doc,keys=load_trust(trust,trust_sha256)
+    raw_intent, commitment = request.raw, request.commitment
+    admin, pins = request.admin, request.pins
     need(type(raw_intent) is bytes and 0<len(raw_intent)<=u.MAX_INTENT
          and doc["intent_sha256"]==cv.sha(raw_intent) and doc["commitment"]==commitment
          and cv.source_id(expected_peer) and expected_peer in keys and ad.digest_pin(expected_head),
@@ -127,8 +136,8 @@ def verify_exchange(package,contexts,expected_peer,expected_head,trust,trust_sha
     # The signature endorses a journal record; it is not proof of Bitcoin
     # inclusion or independently replayed execution. Re-run the full owning
     # gate with receiver-selected view contexts, never adopt peer trust pins.
-    result=anchors.replay(records,contexts,signed[-1]["record_sha256"],doc["network"],
-            doc["minimum_confirmations"],raw_intent,commitment,bridge,admin,binaries,**pins)
+    result=anchors._replay_verified(records,contexts,signed[-1]["record_sha256"],doc["network"],
+            doc["minimum_confirmations"],commitment,request.binaries,lambda: request.verified)
     return {"version":"ailee-mainnet-peer-exchange-result/1","peer_id":expected_peer,
             "head_body_digest":previous,"body_digests":digests,"journal":result,
             "exchange_sha256":cv.sha(package),"signature_chain_verified":True,"journal_replayed":True,
@@ -157,13 +166,20 @@ def reconcile(a_package,a_contexts,a_head,b_package,b_contexts,b_head,trust,trus
               raw_intent,commitment,bridge,admin,binaries,*,
               a_retained_sequence=0,a_retained_body_digest="0"*64,
               b_retained_sequence=0,b_retained_body_digest="0"*64,**pins):
+    request = u._IntentReplay(raw_intent, commitment, bridge, admin, binaries, pins)
+    return _reconcile(a_package, a_contexts, a_head, b_package, b_contexts, b_head, trust, trust_sha256,
+                      request, a_retained_sequence, a_retained_body_digest,
+                      b_retained_sequence, b_retained_body_digest)
+
+
+def _reconcile(a_package, a_contexts, a_head, b_package, b_contexts, b_head, trust, trust_sha256,
+               request, a_retained_sequence=0, a_retained_body_digest="0"*64,
+               b_retained_sequence=0, b_retained_body_digest="0"*64):
     doc,_=load_trust(trust,trust_sha256)
-    a=verify_exchange(a_package,a_contexts,doc["a"]["peer_id"],a_head,trust,trust_sha256,
-                      raw_intent,commitment,bridge,admin,binaries,
-                      retained_sequence=a_retained_sequence,retained_body_digest=a_retained_body_digest,**pins)
-    b=verify_exchange(b_package,b_contexts,doc["b"]["peer_id"],b_head,trust,trust_sha256,
-                      raw_intent,commitment,bridge,admin,binaries,
-                      retained_sequence=b_retained_sequence,retained_body_digest=b_retained_body_digest,**pins)
+    a=_verify_exchange(a_package,a_contexts,doc["a"]["peer_id"],a_head,trust,trust_sha256,
+                       request,a_retained_sequence,a_retained_body_digest)
+    b=_verify_exchange(b_package,b_contexts,doc["b"]["peer_id"],b_head,trust,trust_sha256,
+                       request,b_retained_sequence,b_retained_body_digest)
     va=anchors._snapshot(a_contexts[-1]);vb=anchors._snapshot(b_contexts[-1])
     common=None
     if va is None or vb is None:
