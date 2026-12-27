@@ -23,6 +23,7 @@ on:
       - 'requirements.txt'
       - 'pyproject.toml'
       - 'scripts/install_regtest_bitcoin_core.sh'
+      - 'scripts/install_ci_rocksdb_macos.sh'
       - '.github/workflows/dual-clock-v50.yml'
   workflow_dispatch:
     inputs:
@@ -68,7 +69,8 @@ jobs:
       - name: macOS native dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install pkg-config openssl@3 jsoncpp yaml-cpp rocksdb zeromq secp256k1
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install pkg-config openssl@3 jsoncpp yaml-cpp zeromq secp256k1 gflags lz4 snappy zstd
+          bash scripts/install_ci_rocksdb_macos.sh
       - name: Qualify V50A–M and frozen evidence
         shell: bash
         env:
@@ -104,6 +106,10 @@ jobs:
           export V50_CONTINUITY_CLOCK="$RUN_ROOT/build/ailee_dual_clock"
           export BRIDGE_CLOCK="$V50_CONTINUITY_CLOCK"
           export BRIDGE_CLOCK_SHA256="$(hashfile "$BRIDGE_CLOCK")"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$(pkg-config --modversion rocksdb)" = '10.10.1'
+            otool -L "$BRIDGE_CLOCK" | grep -F 'librocksdb.10.dylib'
+          fi
           python -B -m pytest -o addopts='' -q -p no:cacheprovider \
             --basetemp="$RUN_ROOT/v50" --junitxml="$RUN_ROOT/v50-qualification.xml" pilots/mainnet/tests
           python - "$RUN_ROOT/v50-qualification.xml" <<'PY'
