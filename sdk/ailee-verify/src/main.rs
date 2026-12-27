@@ -17,6 +17,8 @@ use ailee_verify::graph::{
 };
 use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics};
 
+mod evidence_query;
+
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 fn read_cli_file(path: &Path) -> ailee_verify::error::Result<Vec<u8>> {
@@ -33,6 +35,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Run bounded read-only SQL over a freshly verified local evidence source.
+    /// Example: query --sql "SELECT * FROM verification_fields" -- verify-custody-transitions [pins...]
+    Query {
+        #[arg(long)]
+        sql: String,
+        /// A supported existing verification command and its independent pins, after --.
+        #[arg(last = true, required = true, num_args = 1..)]
+        verification: Vec<String>,
+    },
     /// Run all frozen conformance/v1 fixtures
     Conformance {
         #[arg(long)]
@@ -489,9 +500,9 @@ fn run_verify_wire(
     }))
 }
 
-fn main() {
-    let cli = Cli::parse();
-    let res = match cli.cmd {
+fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
+    match cmd {
+        Commands::Query { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "nested query denied")),
         Commands::Conformance {
             conformance_dir,
             output,
@@ -596,8 +607,36 @@ fn main() {
                 verify_federated_round_bundle(&doc)
             })
         }
-    };
+    }
+}
 
+fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value> {
+    evidence_query::validate_sql(sql)?;
+    let name = args.first().cloned().ok_or_else(|| VerifyError::new("ERR_QUERY_SOURCE", "missing verification command"))?;
+    // Exclude conformance (can write output), wire (can return rejection reports),
+    // and all unrelated commands. Only native verification results enter the projection.
+    need(matches!(name.as_str(),
+        "verify-custody-transitions" | "verify-custody-chain" |
+        "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
+        "verify-history-interchange" | "verify-operator-history" |
+        "verify-execution-replay" | "verify-execution-assertions" |
+        "verify-dual-clock" | "verify-compact-evidence-pair"
+    ), "ERR_QUERY_SOURCE", "unsupported verification command")?;
+    let cmd = Cli::try_parse_from(std::iter::once("ailee-verify".to_owned()).chain(args))
+        .map_err(|e| VerifyError::new("ERR_QUERY_SOURCE", e.to_string()))?.cmd;
+    let (report, rows) = match cmd {
+        Commands::VerifyCustodyTransitions { evidence, target_sha256, pins } =>
+            ailee_verify::custody::verify_custody_transitions_with_rows(&evidence, &pins, &target_sha256)?,
+        other => (run_verification(other)?, Vec::new()),
+    };
+    evidence_query::query(&name, report, rows, sql)
+}
+
+fn main() {
+    let res = match Cli::parse().cmd {
+        Commands::Query { sql, verification } => run_query(&sql, verification),
+        cmd => run_verification(cmd),
+    };
     match res {
         Ok(val) => {
             println!("{}", serde_json::to_string_pretty(&val).unwrap());

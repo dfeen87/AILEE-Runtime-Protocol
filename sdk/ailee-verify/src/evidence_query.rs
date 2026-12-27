@@ -1,0 +1,369 @@
+//! Research-only query projection. No user-selected database, file or extension
+//! is opened by SQLite; only in-memory rows from successful native verification.
+use ailee_verify::error::{need, Result, VerifyError};
+use rusqlite::{
+    config::DbConfig,
+    fallible_iterator::FallibleIterator,
+    hooks::{AuthAction, AuthContext, Authorization},
+    limits::Limit,
+    params,
+    types::{Value as SqlValue, ValueRef},
+    Batch, Connection,
+};
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+const MAX_SQL: usize = 8192;
+const MAX_ROWS: usize = 1000;
+const MAX_FIELDS: usize = 4096;
+const MAX_VALUE: usize = 65536;
+const MAX_OUTPUT: usize = 1048576;
+const ERR: &str = "ERR_EVIDENCE_QUERY";
+fn db_err(e: rusqlite::Error) -> VerifyError {
+    VerifyError::new(ERR, e.to_string())
+}
+
+pub fn validate_sql(sql: &str) -> Result<()> {
+    need(
+        !sql.trim().is_empty() && sql.len() <= MAX_SQL && !sql.contains('\0'),
+        ERR,
+        "SQL must be nonempty, NUL-free and at most 8192 bytes",
+    )
+}
+
+fn sql_value(v: &Value) -> SqlValue {
+    match v {
+        Value::Null => SqlValue::Null,
+        Value::Bool(b) => SqlValue::Integer(i64::from(*b)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                SqlValue::Integer(i)
+            } else if n.is_u64() {
+                // SQLite cannot represent unsigned integers above i64::MAX exactly.
+                SqlValue::Text(n.to_string())
+            } else {
+                SqlValue::Real(n.as_f64().expect("JSON finite number"))
+            }
+        }
+        Value::String(s) => SqlValue::Text(s.clone()),
+        _ => SqlValue::Text(v.to_string()),
+    }
+}
+
+fn flatten(db: &Connection, v: &Value, path: &str, count: &mut usize) -> Result<()> {
+    match v {
+        Value::Object(m) if !m.is_empty() => {
+            for (key, child) in m {
+                let p = format!("{}/{}", path, key.replace('~', "~0").replace('/', "~1"));
+                flatten(db, child, &p, count)?;
+            }
+        }
+        Value::Array(a) if !a.is_empty() => {
+            for (i, child) in a.iter().enumerate() {
+                flatten(db, child, &format!("{path}/{i}"), count)?;
+            }
+        }
+        _ => {
+            *count += 1;
+            let raw = v.to_string();
+            need(
+                *count <= MAX_FIELDS && path.len() <= 1024 && raw.len() <= MAX_VALUE,
+                ERR,
+                "verified report exceeds projection budget",
+            )?;
+            let kind = match v {
+                Value::Null => "null",
+                Value::Bool(_) => "boolean",
+                Value::Number(n) if n.as_i64().is_some() => "integer",
+                Value::Number(n) if n.is_u64() => "unsigned_integer_text",
+                Value::Number(_) => "real",
+                Value::String(_) => "text",
+                Value::Array(_) => "empty_array",
+                Value::Object(_) => "empty_object",
+            };
+            db.execute(
+                "INSERT INTO verification_fields VALUES (?,?,?,?)",
+                params![path, kind, sql_value(v), raw],
+            )
+            .map_err(db_err)?;
+        }
+    }
+    Ok(())
+}
+
+fn auth(ctx: AuthContext<'_>) -> Authorization {
+    use AuthAction::*;
+    let allow = match ctx.action {
+        Select => true,
+        Read {
+            table_name,
+            column_name,
+        } => {
+            (ctx.database_name == Some("main") ||
+            // SQLite's synthetic table reference for COUNT(*) has no database name.
+            (ctx.database_name.is_none() && column_name.is_empty()))
+                && matches!(
+                    table_name,
+                    "verification_fields"
+                        | "custody_transitions"
+                        | "anchors"
+                        | "execution_histories"
+                )
+        }
+        Function { function_name } => matches!(
+            function_name,
+            "count"
+                | "sum"
+                | "avg"
+                | "total"
+                | "min"
+                | "max"
+                | "abs"
+                | "round"
+                | "coalesce"
+                | "ifnull"
+                | "nullif"
+                | "length"
+                | "lower"
+                | "upper"
+                | "substr"
+                | "substring"
+                | "trim"
+                | "ltrim"
+                | "rtrim"
+                | "typeof"
+                | "like"
+                | "glob"
+        ),
+        // No attachment, pragma, transactions, recursive CTEs, extension or
+        // virtual-table access, side effects, arbitrary functions, or schema reads.
+        _ => false,
+    };
+    if allow {
+        Authorization::Allow
+    } else {
+        Authorization::Deny
+    }
+}
+
+fn project_anchor(db: &Connection, report: &Value, label: &str) -> Result<()> {
+    let field = |name: &str| sql_value(&report[name]);
+    let commitment = report
+        .get("commitment")
+        .unwrap_or(&report["commitment_hex"]);
+    let tip = report
+        .get("tip_hash")
+        .unwrap_or(&report["trusted_tip_hash"]);
+    db.execute(
+        "INSERT INTO anchors VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        params![
+            label,
+            field("network"),
+            sql_value(commitment),
+            field("txid"),
+            field("anchor_block_hash"),
+            sql_value(tip),
+            field("anchor_height"),
+            field("confirmations"),
+            field("confirmation_qualified"),
+            field("mainnet_anchored"),
+            field("status"),
+            field("bitcoin_finality_verified"),
+            0_i64
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Result<Value> {
+    validate_sql(sql)?;
+    need(
+        report.is_object() && report.to_string().len() <= MAX_OUTPUT,
+        ERR,
+        "verified report too large or not an object",
+    )?;
+    let mut db = Connection::open_in_memory().map_err(db_err)?;
+    for (setting, value) in [
+        (DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true),
+        (DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false),
+        (DbConfig::SQLITE_DBCONFIG_DQS_DML, false),
+        (DbConfig::SQLITE_DBCONFIG_DQS_DDL, false),
+        (DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false),
+        (DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false),
+    ] {
+        need(
+            db.set_db_config(setting, value).map_err(db_err)? == value,
+            ERR,
+            "SQLite configuration not enforced",
+        )?;
+    }
+    // The CLI owns this SQLite process. Limit SQLite heap globally (including
+    // intermediate sorts); this is not an OS process-memory guarantee.
+    let heap: i64 = db
+        .query_row("PRAGMA hard_heap_limit=33554432", [], |r| r.get(0))
+        .map_err(db_err)?;
+    need(
+        heap > 0 && heap <= 33554432,
+        ERR,
+        "SQLite heap limit not enforced",
+    )?;
+    db.execute_batch("PRAGMA temp_store=MEMORY;
+        CREATE TABLE verification_fields(path TEXT PRIMARY KEY, value_type TEXT NOT NULL, value, value_json TEXT NOT NULL);
+        CREATE TABLE custody_transitions(seq INTEGER PRIMARY KEY, transition TEXT, peer_generation INTEGER,
+            generation_changed INTEGER, round INTEGER, attempts_consumed INTEGER, accepted_version INTEGER,
+            record_digest TEXT, predecessor_digest TEXT, prior_state_sha256 TEXT, new_state_sha256 TEXT,
+            transition_semantics_verified INTEGER, operational_authority INTEGER);
+        CREATE TABLE anchors(label TEXT PRIMARY KEY, network TEXT, commitment TEXT, txid TEXT,
+            anchor_block_hash TEXT, tip_hash TEXT, anchor_height INTEGER, confirmations INTEGER,
+            confirmation_qualified INTEGER, mainnet_anchored INTEGER, status TEXT, bitcoin_finality_verified INTEGER,
+            operational_authority INTEGER);
+        CREATE TABLE execution_histories(history_id TEXT, profile TEXT, assessment TEXT, record_count INTEGER,
+            head TEXT, executor_kid TEXT, replay_verified INTEGER, historical_execution_verified INTEGER,
+            operational_authority INTEGER);").map_err(db_err)?;
+    flatten(&db, &report, "", &mut 0)?;
+    for row in &custody {
+        let v = |name: &str| sql_value(&row[name]);
+        db.execute(
+            "INSERT INTO custody_transitions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                v("seq"),
+                v("transition"),
+                v("peer_generation"),
+                v("generation_changed"),
+                v("round"),
+                v("attempts_consumed"),
+                v("accepted_version"),
+                v("record_digest"),
+                v("predecessor_digest"),
+                v("prior_state_sha256"),
+                v("new_state_sha256"),
+                v("transition_semantics_verified"),
+                v("operational_authority")
+            ],
+        )
+        .map_err(db_err)?;
+    }
+    match source {
+        "verify-bitcoin-anchor" | "verify-bridge-anchor" => project_anchor(&db, &report, "anchor")?,
+        "verify-bridge-pair-anchors" => {
+            project_anchor(&db, &report["a"], "a")?;
+            project_anchor(&db, &report["b"], "b")?;
+        }
+        "verify-execution-replay"
+        | "verify-execution-assertions"
+        | "verify-operator-history"
+        | "verify-history-interchange" => {
+            let v = |name: &str| sql_value(&report[name]);
+            // Only project a row when the report actually supplies its history ID.
+            if report["history_id"].is_string() {
+                db.execute(
+                    "INSERT INTO execution_histories VALUES (?,?,?,?,?,?,?,?,?)",
+                    params![
+                        v("history_id"),
+                        v("profile"),
+                        v("assessment"),
+                        v("count"),
+                        v("head"),
+                        v("executor_kid"),
+                        v("replay_verified"),
+                        v("historical_execution_verified"),
+                        0_i64
+                    ],
+                )
+                .map_err(db_err)?;
+            }
+        }
+        _ => {}
+    }
+    db.execute_batch("PRAGMA query_only=ON;").map_err(db_err)?;
+    for (limit, n) in [
+        (Limit::SQLITE_LIMIT_LENGTH, 262144),
+        (Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL as i32),
+        (Limit::SQLITE_LIMIT_COLUMN, 64),
+        (Limit::SQLITE_LIMIT_EXPR_DEPTH, 32),
+        (Limit::SQLITE_LIMIT_COMPOUND_SELECT, 8),
+        (Limit::SQLITE_LIMIT_VDBE_OP, 20000),
+        (Limit::SQLITE_LIMIT_FUNCTION_ARG, 16),
+        (Limit::SQLITE_LIMIT_ATTACHED, 0),
+        (Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 1024),
+        (Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 0),
+        (Limit::SQLITE_LIMIT_TRIGGER_DEPTH, 0),
+        (Limit::SQLITE_LIMIT_WORKER_THREADS, 0),
+    ] {
+        db.set_limit(limit, n).map_err(db_err)?;
+    }
+    db.authorizer(Some(auth)).map_err(db_err)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut calls = 0_u32;
+    db.progress_handler(
+        1000,
+        Some(move || {
+            calls += 1;
+            calls >= 1000 || Instant::now() >= deadline
+        }),
+    );
+    // Batch iteration parses at most two statements without recursively parsing
+    // attacker-controlled tails. No statement is stepped before checking the tail.
+    let mut batch = Batch::new(&db, sql);
+    let mut stmt = batch
+        .next()
+        .map_err(db_err)?
+        .ok_or_else(|| VerifyError::new(ERR, "no SQL statement"))?;
+    need(
+        batch.next().map_err(db_err)?.is_none(),
+        ERR,
+        "multiple statements denied",
+    )?;
+    need(
+        stmt.readonly() && stmt.column_count() > 0 && stmt.is_explain() == 0,
+        ERR,
+        "one read-only result query required",
+    )?;
+    let columns: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
+    let width = columns.len();
+    let mut rows = stmt.query([]).map_err(db_err)?;
+    let mut output: Vec<Vec<Value>> = Vec::new();
+    let mut bytes = serde_json::to_vec(&columns)
+        .map_err(|_| VerifyError::new(ERR, "column encoding"))?
+        .len();
+    while let Some(row) = rows.next().map_err(db_err)? {
+        need(
+            output.len() < MAX_ROWS && Instant::now() < deadline,
+            ERR,
+            "query result budget exceeded",
+        )?;
+        let mut out = Vec::with_capacity(width);
+        for i in 0..width {
+            let value = match row.get_ref(i).map_err(db_err)? {
+                ValueRef::Null => Value::Null,
+                ValueRef::Integer(i) => json!(i),
+                ValueRef::Real(f) => {
+                    need(f.is_finite(), ERR, "non-finite SQL result")?;
+                    json!(f)
+                }
+                ValueRef::Text(s) => {
+                    need(s.len() <= MAX_VALUE, ERR, "SQL cell too large")?;
+                    json!(std::str::from_utf8(s)
+                        .map_err(|_| VerifyError::new(ERR, "non-UTF8 SQL result"))?)
+                }
+                ValueRef::Blob(_) => return Err(VerifyError::new(ERR, "BLOB result unsupported")),
+            };
+            bytes += value.to_string().len() + 1;
+            need(
+                bytes <= MAX_OUTPUT,
+                ERR,
+                "query output byte budget exceeded",
+            )?;
+            out.push(value);
+        }
+        output.push(out);
+    }
+    need(Instant::now() < deadline, ERR, "query time budget exceeded")?;
+    Ok(json!({
+        "version": "ailee-evidence-query/1", "source_verifier": source,
+        "verification": report,
+        "query_result_is_derived_not_proof": true, "operational_authority": false,
+        "columns": columns, "rows": output, "row_count": output.len(),
+    }))
+}

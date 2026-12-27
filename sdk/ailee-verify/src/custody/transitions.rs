@@ -448,6 +448,14 @@ fn replay(t: &Trace, target_pin: &str) -> Result<()> {
 
 /// Verify the entire v1 language or return an error. No live state is consulted.
 pub fn verify_custody_transitions(path: &Path, pins: &CustodyPins, target: &str) -> Result<Value> {
+    verify_custody_transitions_with_rows(path, pins, target).map(|(report, _)| report)
+}
+
+/// Project the exact authenticated and replayed receipt objects, without a
+/// second read of the input path. The existing report is unchanged.
+pub fn verify_custody_transitions_with_rows(
+    path: &Path, pins: &CustodyPins, target: &str,
+) -> Result<(Value, Vec<Value>)> {
     validate_pins(pins)?;
     check(
         pins.retained_seq == 1
@@ -493,5 +501,18 @@ pub fn verify_custody_transitions(path: &Path, pins: &CustodyPins, target: &str)
     ] {
         out[field] = json!(false);
     }
-    Ok(out)
+    let rows = trace.receipts.iter().enumerate().map(|(i, receipt)| {
+        let r = &receipt.record;
+        json!({
+            "seq": r.seq, "transition": r.transition, "peer_generation": r.peer_generation,
+            "generation_changed": (i > 0).then(|| trace.receipts[i - 1].record.peer_generation != r.peer_generation),
+            "round": r.round, "attempts_consumed": r.attempts_consumed,
+            "accepted_version": r.new_accepted_head.version,
+            "record_digest": receipt.record_digest,
+            "predecessor_digest": r.predecessor_digest,
+            "prior_state_sha256": r.prior_state_sha256, "new_state_sha256": r.new_state_sha256,
+            "transition_semantics_verified": true, "operational_authority": false
+        })
+    }).collect();
+    Ok((out, rows))
 }
