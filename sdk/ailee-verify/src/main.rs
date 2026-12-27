@@ -127,6 +127,18 @@ enum Commands {
         #[arg(long)]
         minimum_confirmations: u64,
     },
+    /// Verify both compact evidence member paths against an independent manifest commitment; not execution replay.
+    VerifyCompactEvidencePair {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long = "member-0")]
+        member_0: PathBuf,
+        #[arg(long = "member-1")]
+        member_1: PathBuf,
+        /// Domain-separated batch commitment obtained outside the supplied files.
+        #[arg(long)]
+        commitment: String,
+    },
     /// Verify Paper 1 dual-clock epochs, ObservationJournal hash chain, and CheckpointStateMachine invariants
     VerifyDualClock {
         #[arg(long)]
@@ -538,6 +550,9 @@ fn main() {
         }
         Commands::VerifyBridgePairAnchors { a_attachment, a_commitment, b_attachment, b_commitment, tip, tip_sha256, minimum_confirmations } => {
             ailee_verify::bridge::verify_bridge_pair_anchors(&a_attachment, &a_commitment, &b_attachment, &b_commitment, &tip, &tip_sha256, minimum_confirmations)
+        }
+        Commands::VerifyCompactEvidencePair { manifest, member_0, member_1, commitment } => {
+            ailee_verify::compact_evidence::verify_compact_evidence_pair(&manifest, &member_0, &member_1, &commitment)
         }
         Commands::VerifyDualClock { bundle, trusted_mainnet_tip, minimum_confirmations } => {
             read_cli_file(&bundle).and_then(|raw| {
