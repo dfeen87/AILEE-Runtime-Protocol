@@ -1,8 +1,42 @@
-# `ailee-verify` (`v1.4.0`)
+# `ailee-verify` (`v1.5.0`)
 
 Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## What's new in 1.5.0
+
+Version 1.5.0 is the documentation and package-discovery update accompanying
+[AILEE Runtime Protocol v50.0.0](https://github.com/dfeen87/AILEE-Runtime-Protocol/pull/284).
+It positions the standalone Rust verifier within AILEE's Bitcoin-anchored
+dual-clock architecture: continuous off-chain computation, independently
+replayable execution histories, cryptographic authority and custody evidence,
+and externally anchored checkpoint ordering.
+
+The wider v50 runtime adds cumulative heartbeat continuity, multi-peer
+reconciliation, reorganization-aware anchoring, compact evidence commitments,
+fee-aware scheduling and governed federated learning. Its independent review
+qualified 296 runtime pilot tests and reduced local compact reconstruction
+and federated replay latency by 44.26% and 52.48%, respectively. These
+measurements apply to the **runtime pilot**, not this Rust executable.
+
+The standalone verifier remains the offline trust boundary for supported
+Wire Spec v1 messages, portable histories, signed custody chains, bounded
+execution replay, Bitcoin checkpoint proofs and deterministic federated
+round evidence. This release preserves the complete 1.4.0 verification
+implementation, CLI contracts, dependency versions and frozen conformance
+vectors; no new v50 evidence formats or native verification commands are
+introduced. Full v50 continuity, compact multi-history evidence and governed
+federation replay remain with the separately qualified runtime tools.
+Mainnet observation is read-only in v50, transaction qualification is
+isolated regtest, and learned fee models remain shadow-only.
+
+See the [v50 technical qualification](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/0dc9ab0/docs/V50_LOCAL_QUALIFICATION.md)
+for architecture, evidence and qualification boundaries.
+
+**Technical topics:** AILEE, Bitcoin, cryptography, verification, verifiable
+histories, deterministic CBOR, Ed25519, ML-DSA, transparency, and
+cryptographic continuity.
 
 ## What's new in 1.4.0
 
@@ -30,7 +64,7 @@ during verification, or an account. Installation needs Cargo and access to
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.4.0 --locked
+cargo install ailee-verify --version 1.5.0 --locked
 ailee-verify --version
 ailee-verify --help
 ```
@@ -41,10 +75,11 @@ To build from the repository instead, from its root:
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
-The verifier has its own release numbering; 1.4.0 is additive and does not
-change Runtime Protocol 49.0.0, the frozen Wire Spec v1, the v48 operator
-artifact pin to 1.2.0, or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier requires a
-separately authorized and qualified configuration change.
+The verifier has its own release numbering. Version 1.5.0 updates package
+documentation and discovery metadata; it does not change Runtime Protocol
+50.0.0, the frozen Wire Spec v1, the v48 operator artifact pin to 1.2.0,
+or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier
+requires a separately authorized and qualified configuration change.
 
 ## CLI Usage
 

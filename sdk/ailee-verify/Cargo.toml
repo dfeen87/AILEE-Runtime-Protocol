@@ -1,14 +1,14 @@
 [package]
 name = "ailee-verify"
 # Tracks frozen spec/v1 compatibility independently of repo releases; additive verifier features use minor releases.
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 license = "MIT"
 description = "Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs."
 readme = "README.md"
 repository = "https://github.com/dfeen87/AILEE-Runtime-Protocol"
 homepage = "https://github.com/dfeen87/AILEE-Runtime-Protocol"
-keywords = ["ailee", "cbor", "ed25519", "ml-dsa", "transparency"]
+keywords = ["ailee", "bitcoin", "cryptography", "verification", "verifiable-history"]
 categories = ["cryptography", "command-line-utilities"]
 
 [[bin]]
