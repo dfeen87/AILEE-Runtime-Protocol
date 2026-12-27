@@ -149,10 +149,11 @@ jobs:
           import xml.etree.ElementTree as ET
           from collections import Counter
           tests = list(ET.parse(sys.argv[1]).getroot().iter('testcase'))
-          assert len(tests) >= 81, f'Incomplete V51 suite: {len(tests)}'
+          assert len(tests) >= 82, f'Incomplete V51 suite: {len(tests)}'
           assert not any(child.tag in {'skipped', 'failure', 'error'} for test in tests for child in test)
           names = Counter((test.get('classname', '').split('.')[-1], test.get('name')) for test in tests)
           for case in [('test_authority', 'test_isolated_operator_path'),
+                       ('test_efficiency', 'test_frozen_portable_workload_pins_and_mutation'),
                        ('test_efficiency', 'test_existing_density_gate_can_opt_in'),
                        ('test_scheduler', 'test_real_core_operator_path')]:
               assert names[case] == 1, f'Missing or duplicate required V51 case: {case}'

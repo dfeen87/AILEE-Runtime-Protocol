@@ -9,7 +9,7 @@ The V51 candidate adds three bounded operational pilot increments:
 passed locally alongside the 296 V50, 140 V49 and 161 V48 regressions.
 Require those gates, frozen conformance, native clock, Observatory UI,
 metadata consistency and protected contract integrity on the versioned head.
-The existing dual-clock workflow executes the operations suite with pinned
+The existing dual-clock workflow executes the operations suite (82 cases including the portable-input mutation test) with pinned
 disposable Linux regtest Core; its macOS job retains the V50 native and
 offline regression gates. The Mac V51 experiments are recorded separately.
 

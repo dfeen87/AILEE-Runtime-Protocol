@@ -12,6 +12,28 @@ from pilots.mainnet.tests.test_observatory import capsule_context, samples, cloc
 from pilots.mainnet.tests.test_upstream import bridge, binaries
 
 
+def test_frozen_portable_workload_pins_and_mutation(tmp_path, monkeypatch):
+    import base64
+    from pilots.operations import benchmark as b
+
+    original = b.frozen_selection()
+    assert cv.sha(original.raw) == b.NATIVE_SAMPLE_PIN
+    assert cv.sha(original.snapshot_meta) == b.NATIVE_META_PIN
+    for name in ("paired-native-sample.b64", "paired-native-meta.b64"):
+        (tmp_path / name).write_bytes((b.FIXTURE / name).read_bytes())
+    monkeypatch.setattr(b, "FIXTURE", tmp_path)
+    for name in ("paired-native-sample.b64", "paired-native-meta.b64"):
+        path = tmp_path / name
+        data = path.read_bytes()
+        raw = bytearray(base64.b64decode(data[:-1], validate=True))
+        raw[0] ^= 1
+        path.write_bytes(base64.b64encode(raw) + b"\n")
+        with pytest.raises(cv.ViewRefused, match="ERR_WORKLOAD_PIN"):
+            b.frozen_selection()
+        path.write_bytes(data)
+    assert b.frozen_selection() == original
+
+
 def test_baseline_entry_point():
     result = subprocess.run([sys.executable, "-B", "-m", "pilots.operations.benchmark", "--baseline",
                              "--rounds", "1"], capture_output=True, timeout=180)

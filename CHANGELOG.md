@@ -21,7 +21,8 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
   bounded opt-in scheduling based on locally selected read-only node
   observations, hysteresis, queue/deadline bounds and safe baseline fallback.
 - Local causal shadow forecasting with no dispatch or spending authority.
-- Hosted Linux qualification of the 81 new operations tests, including
+- Hosted Linux qualification of the operations tests (82 including the
+  portable pinned-input mutation regression), including
   isolated Core regtest gates, alongside the existing V50 matrix and earlier
   protected regression workflows.
 

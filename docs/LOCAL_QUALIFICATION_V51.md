@@ -38,6 +38,25 @@ and proof hashes is `24c2bf819c2b08267c1631031f84b16e867d3eb747db7c0a79afe637dfa
 The canonical result digest is
 `9a7ed0c7cdbddbe11fbebd4af36b56bed481defc8e0f87266aac3c6f3d3f730b`.
 
+### Cross-platform benchmark fixture
+
+The first hosted Linux V51 gate exposed a platform-dependent regenerated
+workload digest. The original predeclared input and output digests above
+remain unchanged. Both benchmark entry points now load the exact synthetic
+native selection and snapshot metadata from
+`pilots/operations/fixtures/paired-native-sample.b64` and
+`paired-native-meta.b64`. Base64 preserves the original unmodified JsonCpp
+bytes, including whitespace; decoded SHA-256 pins are
+`4c84f70a546ad851868e7603d79a9efb44ab2f47d20d1ad93a01c3ce4c15adf3` and
+`b72857bcfd59508a02769b0d95222d9a6bbe2223d4cecf796e5c844c0b1ef0d6`.
+The frozen evidence is independently checked for exact size, digest,
+selection semantics and snapshot metadata binding before reconstructing
+the two-member workload. It is not a cached verdict. All pinned native
+history, custody, heartbeat and member-proof replays still execute
+on the current qualified executables for each request. The separate
+live synthetic selection, regtest and paired-density gates continue to
+exercise fresh native state. A mutation test rejects either altered fixture.
+
 One completed, byte-matched pair earns four replayed execution records. A
 repeat request verifies them anew. Repeated records are not distinct new
 executions. Replaying the batch twice in one request earns no extra credit.

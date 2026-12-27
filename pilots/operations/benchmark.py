@@ -1,5 +1,7 @@
 """Paired offline v50J workload. One batch of four verified records per request."""
 import argparse
+import base64
+import binascii
 from collections import Counter
 import json
 import math
@@ -9,27 +11,53 @@ from pathlib import Path
 import platform
 import resource
 import sys
-import tempfile
 import time
 
 from pilots.bridge.native import Binaries
-from pilots.mainnet import chain_view as cv, evidence_density as d, upstream, observatory, fee_policy
+from pilots.mainnet import chain_view as cv, evidence_density as d, upstream, observatory
 from pilots.mainnet.tests.qualify_peer_exchange import load, EXCHANGE
 from pilots.mainnet.tests.test_anchor_set import step
 from . import metrics
-from .qualify_authority import INTENT, ROOT, SCOPE, native
+from .qualify_authority import INTENT, ROOT, SCOPE
 
 SPAWN = multiprocessing.get_context("spawn")
 INPUT = "24c2bf819c2b08267c1631031f84b16e867d3eb747db7c0a79afe637dfa76ca7"
 OUTPUT = "9a7ed0c7cdbddbe11fbebd4af36b56bed481defc8e0f87266aac3c6f3d3f730b"
 
+# Preserve the original 51B synthetic workload byte-for-byte across platforms.
+# JsonCpp rendering and snapshot component serialization can differ by build.
+# The fixture is evidence, not a cached verifier verdict or new trust root.
+FIXTURE = Path(__file__).resolve().parent / "fixtures"
+NATIVE_SAMPLE_PIN = "4c84f70a546ad851868e7603d79a9efb44ab2f47d20d1ad93a01c3ce4c15adf3"
+NATIVE_META_PIN = "b72857bcfd59508a02769b0d95222d9a6bbe2223d4cecf796e5c844c0b1ef0d6"
+
+
+def _fixture_bytes(path, expected_size, pin):
+    encoded_size = 4 * ((expected_size + 2) // 3) + 1
+    try:
+        with path.open("rb") as stream:
+            encoded = stream.read(encoded_size + 1)
+        cv.require(len(encoded) == encoded_size and encoded.endswith(b"\n"), "ERR_WORKLOAD_PIN")
+        raw = base64.b64decode(encoded[:-1], validate=True)
+    except (OSError, ValueError, binascii.Error):
+        raise cv.ViewRefused("ERR_WORKLOAD_PIN") from None
+    cv.require(len(raw) == expected_size and cv.sha(raw) == pin, "ERR_WORKLOAD_PIN")
+    return raw
+
+
+def frozen_selection():
+    raw = _fixture_bytes(FIXTURE / "paired-native-sample.b64", 12581, NATIVE_SAMPLE_PIN)
+    meta = _fixture_bytes(FIXTURE / "paired-native-meta.b64", 1115, NATIVE_META_PIN)
+    selected = observatory.NativeSample(raw, NATIVE_SAMPLE_PIN, 120, meta)
+    state = observatory.inspect_sample(selected, SCOPE)
+    cv.require(state["selected"] is not None and state["selection_persisted"]
+               and state["snapshot_metadata_verified"], "ERR_WORKLOAD_PIN")
+    return selected
+
 
 def workload():
     binaries = Binaries(*(os.environ["BRIDGE_"+k] for k in ("CLOCK", "CLOCK_SHA256", "VERIFY", "VERIFY_SHA256")))
-    nonce = "ab"*32
-    quote = fee_policy.quote_bytes(cv.canonical({k: 1 for k in fee_policy.FIELDS}), nonce, 120)
-    with tempfile.TemporaryDirectory(prefix="ailee-measure-") as tmp:
-        selected = native(Path(tmp)/"native", binaries, quote, nonce, 120)
+    selected = frozen_selection()
     raw = (INTENT/"pins.json").read_bytes()
     cv.require(cv.sha(raw) == "983f76b074759803245cfb3daed744285ca6b20e46076323b4346b4d243fec99", "ERR_PINS")
     pins = json.loads(raw)
