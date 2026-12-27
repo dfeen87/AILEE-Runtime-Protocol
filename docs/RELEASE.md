@@ -1,6 +1,25 @@
 # Release Process (Draft)
 
-## Release candidate: 50.0.0
+## Release candidate: 51.0.0
+
+The V51 candidate adds three bounded operational pilot increments:
+[operator authority](OPERATOR_AUTHORITY_V51A.md),
+[request-local verification efficiency](LOCAL_QUALIFICATION_V51.md), and
+[opt-in node feedback](LOCAL_FEEDBACK_V51C.md). All 81 new operations tests
+passed locally alongside the 296 V50, 140 V49 and 161 V48 regressions.
+Require those gates, frozen conformance, native clock, Observatory UI,
+metadata consistency and protected contract integrity on the versioned head.
+The existing dual-clock workflow executes the operations suite (82 cases including the portable-input mutation test) with pinned
+disposable Linux regtest Core; its macOS job retains the V50 native and
+offline regression gates. The Mac V51 experiments are recorded separately.
+
+Mainnet submission is disabled, the observed node performance gain is
+unestablished, energy attribution unavailable, and learning remains in
+shadow mode. No production node control or model deployment is authorized.
+The released verifier and SDK remain independently versioned. Merge, tag,
+registry publication and deployment remain separate author-controlled steps.
+
+## Historical release candidate: 50.0.0
 
 The V50 candidate contains bounded public mainnet observation, exact
 independent evidence replay, native cumulative continuity, fee-aware

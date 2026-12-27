@@ -96,7 +96,7 @@ def member_proof(result,index):
     return {"version":"ailee-compact-evidence-member-proof/1","commitment":result["commitment"],
             "index":index,"member":result["members"][index],"sibling":leaf(result["members"][1-index]).hex()}
 
-def verify_member(raw,commitment,proof,context):
+def _member_index(raw,commitment,proof):
     need(type(proof) is bytes and 0<len(proof)<=MAX_MEMBER_PROOF,"ERR_BATCH_MEMBER_SIZE")
     # A bad membership path needs no native work. A matching one still
     # requires exact independent replay of both histories and peer journals.
@@ -113,9 +113,31 @@ def verify_member(raw,commitment,proof,context):
         need(type(claimed) is dict and claimed.get("member_root")==root,"ERR_BATCH_MEMBER_ROOT")
     except (ValueError,TypeError,RecursionError):
         raise cv.ViewRefused("ERR_BATCH_MEMBER") from None
+    return idx
+
+
+def verify_member(raw,commitment,proof,context):
+    idx = _member_index(raw,commitment,proof)
     result=verify(raw,commitment,context)
     need(cv.canonical(member_proof(result,idx))==proof,"ERR_BATCH_MEMBER_REPLAY")
     return result["members"][idx]
+
+
+def verify_pair(raw, commitment, proofs, context):
+    """Opt-in exact two-member request, in canonical index order.
+
+    Validate both paths before launching any native work. Replay the entire
+    pinned batch once for this invocation. Neither a partial result nor a
+    trusted verdict is accepted from (or cached for) another request.
+    """
+    need(type(proofs) is tuple and len(proofs) == 2, "ERR_BATCH_PAIR")
+    for index, proof in enumerate(proofs):
+        need(_member_index(raw, commitment, proof) == index, "ERR_BATCH_PAIR_ORDER")
+    result = verify(raw, commitment, context)
+    for index, proof in enumerate(proofs):
+        need(cv.canonical(member_proof(result, index)) == proof, "ERR_BATCH_MEMBER_REPLAY")
+    return tuple(result["members"])
+
 
 def replay_anchors(raw,commitment,context,records,contexts,terminal_pin,*,network,minimum):
     return anchors._replay_verified(records,contexts,terminal_pin,network,minimum,commitment,

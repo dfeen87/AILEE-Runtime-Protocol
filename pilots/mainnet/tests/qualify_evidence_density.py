@@ -3,6 +3,7 @@
 Only the disposable isolated regtest wallet creates a transaction. The
 complete proof is replayed after the wallet and Core are destroyed.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,11 @@ from pilots.mainnet.tests.test_anchor_set import step
 
 SCOPE="49"*32
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--paired-members", action="store_true",
+                        help="verify both exact member paths in one request-local replay")
+    args_cli = parser.parse_args(argv)
     binary=Binaries(*(os.environ[k] for k in ("BRIDGE_CLOCK","BRIDGE_CLOCK_SHA256","BRIDGE_VERIFY","BRIDGE_VERIFY_SHA256")))
     native=os.environ["V50_CONTINUITY_CLOCK"]
     assert cv.sha(Path(native).read_bytes())==binary.clock_sha256 and Path(native).resolve()==Path(binary.clock).resolve()
@@ -78,9 +83,16 @@ def main():
         report=d.replay_anchors(manifest,digest,context,records,contexts,previous,network="regtest",minimum=3)
         assert [x["qualified_commitment_count"] for x in report["observations"]]==[1,0,1]
         assert report["observations"][1]["orphaned_anchors"][0]["txid"]==txid
-        for i in range(2):
-            member=d.verify_member(manifest,digest,cv.canonical(d.member_proof(result,i)),context)
-            assert member==result["members"][i]
+        extra = {}
+        if args_cli.paired_members:
+            proofs = tuple(cv.canonical(d.member_proof(result, i)) for i in range(2))
+            members = d.verify_pair(manifest, digest, proofs, context)
+            cv.require(members == tuple(result["members"]), "ERR_BATCH_MEMBERS")
+            extra["paired_members"] = True
+        else:
+            for i in range(2):
+                member=d.verify_member(manifest,digest,cv.canonical(d.member_proof(result,i)),context)
+                assert member==result["members"][i]
         print("V50J_COMPACT_EVIDENCE_DENSITY_GATE_PASS",json.dumps({"commitment":digest,"network":"regtest",
               "actual_legacy_transaction_vbytes":size,"commitment_payload_bytes":32,"transaction_count":1,
               "distinct_replayed_histories":m["distinct_replayed_histories"],
@@ -88,7 +100,7 @@ def main():
               "selected_native_checkpoint_count":m["selected_native_checkpoint_count"],
               "local_only_checkpoint_count":m["local_only_checkpoint_count"],
               "peer_reconciliation_status":m["reconciliation_status"],"peer_reconciliation_required":m["reconciliation_required"],
-              "qualified_counts":[1,0,1],"mainnet_anchored":False,"independent_administration_proven":False},
+              "qualified_counts":[1,0,1],"mainnet_anchored":False,"independent_administration_proven":False, **extra},
               sort_keys=True),flush=True)
 
 if __name__=="__main__":main()

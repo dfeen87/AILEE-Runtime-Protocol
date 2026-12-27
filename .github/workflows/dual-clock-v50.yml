@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'pilots/mainnet/**'
+      - 'pilots/operations/**'
       - 'pilots/bridge/**'
       - 'pilots/interchange/**'
       - 'pilots/network/**'
@@ -19,6 +20,7 @@ on:
       - 'tests/test_observatory_v50.cjs'
       - 'web/observatory_v50/**'
       - 'docs/*V50*.md'
+      - 'docs/*V51*.md'
       - 'CMakeLists.txt'
       - 'requirements.txt'
       - 'pyproject.toml'
@@ -118,7 +120,7 @@ jobs:
           import sys
           import xml.etree.ElementTree as ET
           tests = list(ET.parse(sys.argv[1]).getroot().iter('testcase'))
-          assert len(tests) >= 248, f'Incomplete V50 suite: {len(tests)}'
+          assert len(tests) >= 296, f'Incomplete V50 suite: {len(tests)}'
           assert not any(child.tag in {'skipped','failure','error'} for test in tests for child in test)
           print(f'V50_OFFLINE_QUALIFICATION_PASS {len(tests)} tests, zero skips')
           PY
@@ -137,6 +139,26 @@ jobs:
             python -B -m pilots.mainnet.tests.qualify_rbf
             python -B -m pilots.mainnet.tests.qualify_observatory
             python -B -m pilots.mainnet.tests.qualify_evidence_density
+            # V51 operations gates: isolated, pinned Core only; no live wallet or
+            # network writes. Linux lacks calibrated energy telemetry, so the
+            # controller must preserve its baseline fallback without fake readings.
+            AILEE_REQUIRE_REGTEST=1 python -B -m pytest -o addopts='' -q -p no:cacheprovider \
+              --basetemp="$RUN_ROOT/v51" --junitxml="$RUN_ROOT/v51-qualification.xml" pilots/operations/tests
+            python - "$RUN_ROOT/v51-qualification.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          tests = list(ET.parse(sys.argv[1]).getroot().iter('testcase'))
+          assert len(tests) >= 82, f'Incomplete V51 suite: {len(tests)}'
+          assert not any(child.tag in {'skipped', 'failure', 'error'} for test in tests for child in test)
+          names = Counter((test.get('classname', '').split('.')[-1], test.get('name')) for test in tests)
+          for case in [('test_authority', 'test_isolated_operator_path'),
+                       ('test_efficiency', 'test_frozen_portable_workload_pins_and_mutation'),
+                       ('test_efficiency', 'test_existing_density_gate_can_opt_in'),
+                       ('test_scheduler', 'test_real_core_operator_path')]:
+              assert names[case] == 1, f'Missing or duplicate required V51 case: {case}'
+          print(f'V51_OPERATIONS_QUALIFICATION_PASS {len(tests)} tests, zero skips')
+          PY
             if [[ "$PUBLIC_DATA_GATE" == true ]]; then
               # Optional external read-only data; default PR qualification is
               # deterministic/offline and is not a live provider availability check.
