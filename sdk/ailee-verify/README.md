@@ -1,8 +1,31 @@
-# `ailee-verify` (`v1.5.0`)
+# `ailee-verify` (`v1.6.0`)
 
 Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## What's new in 1.6.0
+
+Version 1.6.0 adds `verify-compact-evidence-pair`, a standalone native Rust
+verifier for the exact bounded two-member compact evidence format introduced
+in the V50J pilot and used in V51's efficient paired verification path.
+
+Supply a canonical batch manifest, both indexed member proofs and the
+domain-separated commitment obtained independently of the evidence. The
+command checks the manifest pin, strict closed schemas, member ordering,
+context binding, distinct history identities and evidence digests, declared
+counts, both leaf hashes, both reciprocal sibling paths and the exact
+Merkle root. It works entirely offline without Python or Node.
+
+**Trust boundary:** successful verification establishes membership of two
+distinct history summaries in a caller-pinned batch, not that their
+claimed execution records were replayed, their custody receipts or peer
+journals verified, or their native continuity, Bitcoin inclusion, settlement,
+freshness or operational authority established. Full V51 evidence replay
+remains in the runtime tools. The public fixture uses the exact original
+V51 benchmark input, exported without changing the commitment.
+
+See [the 1.6.0 verifier qualification](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/docs/VERIFIER_1_6_RELEASE.md).
 
 ## What's new in 1.5.0
 
@@ -64,7 +87,7 @@ during verification, or an account. Installation needs Cargo and access to
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.5.0 --locked
+cargo install ailee-verify --version 1.6.0 --locked
 ailee-verify --version
 ailee-verify --help
 ```
@@ -75,9 +98,9 @@ To build from the repository instead, from its root:
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
-The verifier has its own release numbering. Version 1.5.0 updates package
-documentation and discovery metadata; it does not change Runtime Protocol
-50.0.0, the frozen Wire Spec v1, the v48 operator artifact pin to 1.2.0,
+The verifier has its own release numbering. Version 1.6.0 adds offline
+compact pair membership verification without changing Runtime Protocol
+51.0.0, the frozen Wire Spec v1, the v48 operator artifact pin to 1.2.0,
 or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier
 requires a separately authorized and qualified configuration change.
 
@@ -98,6 +121,7 @@ appears in the evidence being verified.
 | `verify-bitcoin-anchor` | Offline Bitcoin JSON proof | Internal evidence consistency; conditional inclusion with independent tip |
 | `verify-bridge-anchor` | v49 regtest attachment + independently pinned commitment/tip | Conditional inclusion and confirmation depth, not live chain selection |
 | `verify-bridge-pair-anchors` | Two v49 attachments + distinct commitment pins + common tip | Conditional paired inclusion and block order, not execution order |
+| `verify-compact-evidence-pair` | Compact manifest + member proofs at indices 0 and 1 + independent commitment | Exact two-member cryptographic membership and declared count consistency, not execution replay or Bitcoin inclusion |
 | `verify-dual-clock` | Dual-clock JSON bundle | Observation journal and checkpoint consistency; conditional Bitcoin inclusion |
 | `verify-federated-round` | Federated round JSON | Deterministic aggregation, model-hash and accounting consistency |
 | `verify-execution-assertions` | Synthetic signed history CBOR | Signed assertions, not execution replay |
@@ -182,6 +206,40 @@ rather than proof of actual private training.
 Without an independently obtained trusted mainnet block hash, `verified: true` means only that the supplied evidence is internally consistent; `mainnet_anchored` is false. For conditional mainnet inclusion, obtain a recent block hash independently from a fully validating mainnet node and pass it in display byte order via `--trusted-mainnet-tip`. The final supplied header must match that pin, all supplied targets must respect the mainnet PoW limit, and `--minimum-confirmations` sets a verifier-controlled minimum. This does not independently validate Bitcoin consensus, chain selection, or pin freshness. Retarget boundary checks require a supplied start height and are not complete Bitcoin consensus validation.
 
 For OP_RETURN, the txid-bound script must be exactly `OP_RETURN PUSH32 commitment`. For ARP's canonical single-leaf Taproot commitment, provide `taproot_internal_key_hex` (32-byte x-only internal key); optionally provide `taproot_metadata_hash_hex` for the AnchorCommitTxBuilder root/metadata leaf, otherwise the AmbientAI epoch leaf is used. The verifier recomputes the BIP341 output key and matches it to a txid-bound output. A witness item alone or a caller-asserted output key is not proof of the commitment. Witness-only evidence and arbitrary script trees are not supported by this proof format.
+
+### Native compact evidence pair membership (1.6.0)
+
+Use the independently retained batch commitment, not a digest copied from
+the evidence publisher. The three input files must be canonical compact
+ASCII JSON (no trailing newline), each at most 16,384 bytes. Both indexed
+proofs must refer to the same exact manifest, with reciprocal siblings
+and distinct ordered history identities.
+
+```sh
+ailee-verify verify-compact-evidence-pair \
+  --manifest ./manifest.json \
+  --member-0 ./member-0.json --member-1 ./member-1.json \
+  --commitment "$INDEPENDENT_BATCH_COMMITMENT"
+```
+
+For a reproducible public synthetic V51 fixture, run from the repository root:
+
+```sh
+V=sdk/ailee-verify/tests/fixtures/compact-evidence-pair-v1
+ailee-verify verify-compact-evidence-pair \
+  --manifest "$V/manifest.json" \
+  --member-0 "$V/member-0.json" --member-1 "$V/member-1.json" \
+  --commitment bed7877f6523a93174e47ebc5088b5c7f31ae1d8caff16dcea9a56758df24979
+```
+
+Expected: `pair_membership_verified: true`,
+`manifest_commitment_matched: true`, two members and
+`declared_execution_record_count: 4`. This number is a declaration committed
+in the manifest, not four records independently replayed by this command.
+All execution, custody, peer reconciliation, native continuity,
+Bitcoin inclusion, finality, freshness, and authority verdicts remain false.
+Malformed inputs, incorrect pins or either failed path exit nonzero with
+no affirmative JSON verdict. The fixture is not operational trust material.
 
 ### Native v49 regtest checkpoint proofs (1.4.0)
 

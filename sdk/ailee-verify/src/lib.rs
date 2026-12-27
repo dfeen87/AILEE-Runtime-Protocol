@@ -1,6 +1,7 @@
 pub mod bitcoin;
 pub mod bridge;
 pub mod cbor;
+pub mod compact_evidence;
 pub mod conformance;
 pub mod crypto;
 pub mod custody;
