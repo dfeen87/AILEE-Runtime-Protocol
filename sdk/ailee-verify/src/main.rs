@@ -38,6 +38,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Compare baseline, fixed FIFO and research adaptive caching on explicit synthetic mixed traces.
+    BenchmarkWebEfficiency {
+        #[arg(long, value_enum, default_value = "mixed")]
+        scenario: web_compute::efficiency::Scenario,
+        #[arg(long, default_value_t = 65536)]
+        body_bytes: u32,
+        #[arg(long, default_value_t = 6)]
+        rounds: u32,
+        #[arg(long, default_value_t = 2)]
+        repetitions: u32,
+    },
+    /// Integrate a bounded, operator-supplied power-meter pair bound to exact benchmark windows.
+    AssessWebEnergy {
+        #[arg(long)]
+        benchmark: PathBuf,
+        #[arg(long)]
+        meter: PathBuf,
+    },
     /// Compute a closed deterministic byte profile for a checked offline web snapshot.
     ComputeWeb {
         #[arg(long)]
@@ -576,6 +594,10 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::BenchmarkWebEfficiency { scenario, body_bytes, rounds, repetitions } =>
+            web_compute::efficiency::benchmark(scenario,body_bytes,rounds,repetitions),
+        Commands::AssessWebEnergy { benchmark, meter } =>
+            web_compute::efficiency::assess_energy(&benchmark,&meter),
         Commands::ComputeWeb { snapshot, expected_sha256, chunk_bytes } =>
             web_compute::compute_snapshot(&snapshot,expected_sha256.as_deref(),chunk_bytes),
         Commands::VerifyWebComputation { snapshot, receipt, expected_sha256, chunk_bytes } =>

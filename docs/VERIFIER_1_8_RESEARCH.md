@@ -606,3 +606,181 @@ paired benchmark accounting and exact computation-anchor binding.
 All released versions and lockfile dependency versions are unchanged;
 only an existing crate feature is enabled for CPU timing. Subsequent
 adversarial independent and cross-platform reviews are still required.
+
+## 1.8E — mixed-trace resource efficiency and power-evidence assessment
+
+This phase investigates whether a bounded cache admission policy can avoid
+unnecessary computation under repeated work and content churn. It does not
+modify a Bitcoin node, consume or transmit funds, manage the host's power
+settings, provide electrical power, or promote an adaptive production
+policy. Energy conservation remains distinct from physical energy
+generation/harvesting. The ordinary 1.8D explorer retains its fixed FIFO
+cache; the adaptive policy is an explicitly selected research experiment.
+
+### Research CLI
+
+```bash
+BIN=sdk/ailee-verify/target/release/ailee-verify
+"$BIN" benchmark-web-efficiency --scenario mixed --body-bytes 262144 \
+  --rounds 6 --repetitions 4 > mixed-benchmark.json
+"$BIN" benchmark-web-efficiency --scenario repeated --body-bytes 262144
+"$BIN" benchmark-web-efficiency --scenario unique --body-bytes 262144
+"$BIN" benchmark-web-efficiency --scenario changed --body-bytes 262144
+"$BIN" assess-web-energy --benchmark mixed-benchmark.json --meter meter-pair.json
+```
+
+The benchmark constructs a deterministic synthetic content corpus, not
+web captures. No network requests or invented TLS observations are
+involved. Each content has a unique four-byte ID prefix and a bounded
+deterministic byte sequence; lengths vary among the selected maximum,
+one quarter and one sixteenth (minimum 64 bytes). Four traces are fixed:
+64 repeated requests, 64 unique requests, 128 hot/churn requests, and 80
+content/parameter-changing requests. Every request uses the exact 1.8D
+byte profile and typed content-bound receipt; all arms compare each
+complete output with the same computed reference. Ordered request and
+output trace commitments bind the fixed per-trace sequence, while
+repetition count and scenario are retained separately.
+
+Bounds: at most 262144 bytes per synthetic body, 1–6 rounds, 1–64 trace
+repetitions per arm per round, 4 GiB worst-case total logical input
+work across arms, and a 120-second per-arm deadline. Generate corpus
+and references outside measured intervals. Each trace repetition starts
+with an empty cache. Each round rotates baseline, FIFO and adaptive
+execution order so six rounds balance ordinal positions.
+
+### Three strategy arms
+
+- Baseline evaluates every request.
+- Fixed FIFO reuses exact locally evaluated content receipts using the
+  existing bounded 16-entry cache.
+- Research adaptive admits a locally evaluated result only upon the
+  second sighting of its exact request key; initial misses enter a
+  bounded 32-key FIFO ghost list without result data. Resident results
+  are limited to 16 and touched LRU on hit. Exact request descriptors
+  are checked alongside request digests. A ghost hit never authorizes
+  reuse until a full evaluation occurs. Ghosts and resident results
+  are volatile, with deterministic eviction.
+
+Record completed requests, full evaluations, cache hits/admissions,
+resident and ghost evictions, probation bypasses, and logical input
+bytes processed. An independent job-ID/parameter counter oracle
+reconstructs the expected exact counters for each strategy. Any
+runtime output or counter mismatch refuses the result. Sample wall and
+supported process CPU time; retain local UTC nanosecond window markers
+and check their consistency with monotonic duration. Timings are local
+measurements, not authenticated historic execution claims or direct
+energy readings. No adaptive policy is automatically activated.
+
+### Battery-powered local qualification
+
+The following six-round, four-repetition experiment ran on one Mac
+with maximum synthetic body size 262144 bytes. The host reported
+Battery Power immediately before and after each of the four scenarios.
+All complete outputs matched in each arm. Times in milliseconds:
+
+| Scenario | Requests each | Evaluations baseline / FIFO / adaptive | CPU ms baseline / FIFO / adaptive |
+|---|---:|---|---|
+| Repeated | 1536 | 1536 / 24 / 48 | 999.490 / 19.249 / 35.175 |
+| Unique | 1536 | 1536 / 1536 / 1536 | 449.374 / 450.781 / 447.292 |
+| Hot/churn mixed | 3072 | 3072 / 1920 / 1728 | 1014.700 / 594.934 / 524.322 |
+| Content/parameter change | 1920 | 1920 / 888 / 864 | 943.514 / 290.280 / 276.803 |
+
+Raw per-round records and power-source labels are retained in
+`docs/VERIFIER_1_8E_BENCHMARK.json`. The mixed trace's adaptive strategy
+removed 1344 full evaluations relative to recomputation, 192 relative
+to fixed FIFO, and all 1536 resident FIFO evictions. Measured process
+CPU time was about 48.3% lower than recomputation and 11.9% lower than
+FIFO in this local mixed workload. Fixed FIFO was better on the pure
+repeated trace; unique work avoided zero evaluations and the small CPU
+differences are not evidence of a universal improvement. Changed-input
+work retained exact output correctness. These are deliberate positive
+and negative workload controls, not an extrapolation to all web, AI or
+Bitcoin workloads. No matched AC-versus-battery experiment was recorded.
+The Mac's battery supplied its electricity; Bitcoin provided no power.
+
+The available `powermetrics` command required superuser access and no
+privilege escalation was attempted. Battery source labels are not power
+readings. No joules, energy savings, actual node responsiveness benefit,
+network-wide improvement or physical energy harvesting were measured.
+
+### Meter evidence contract and integration
+
+An operator may externally record power samples during the exact
+benchmark arm windows. The optional `assess-web-energy` command checks
+their arithmetic and association against the retained benchmark; it
+does not authenticate the meter, verify its calibration, establish
+actual execution or independently validate clock alignment. No
+raw meter claim may replace the CPU/elapsed measures or establish
+energy in the absence of supplied evidence.
+
+The meter file is a closed JSON object with these fields:
+
+- `version`: `ailee-web-energy-meter-pair/1`.
+- `benchmark_sha256`: SHA-256 of the exact benchmark JSON file bytes,
+  not a new serialization or an arbitrary external digest.
+- `round`: the same valid benchmark round for baseline and comparison.
+- `meter_id` and `calibration_reference`: explicit printable identifiers
+  (1–128 bytes each); these remain operator claims.
+- `scope`: `whole_system_input` or `cpu_package`. Never compare different
+  scopes.
+- `provenance`: `operator_supplied_meter` for supplied readings or
+  `synthetic_test` for test-only numeric examples.
+- `time_resolution_ns`: positive declared temporal resolution.
+- `max_sample_gap_ns`: at least resolution and at most one second.
+- `baseline` and `comparison`: objects containing `strategy` (baseline
+  and FIFO/adaptive respectively), exact `window_start_unix_ns` and
+  `window_end_unix_ns` from the corresponding sample, and `readings`.
+  Each reading is `{"offset_ns": INTEGER, "power_microwatts": INTEGER}`.
+  Offsets are operator-aligned to the measured monotonic duration; the
+  UTC markers assist matching but are not trusted clock attestations.
+
+Require three to 4096 readings per arm, strictly increasing offsets,
+zero first offset and last offset exactly equal to the arm's wall_ns,
+every gap bounded by declared resolution/maximum gap, interval at least
+ten times the declared temporal resolution, and power within 0–1000 W.
+Incomplete coverage, bound violations, mismatched windows/strategies,
+forged report counters and mismatched trace digests are refused.
+The importer reconstructs the fixed synthetic trace and checks all
+counts, rotation, timings' local-clock consistency, and aggregate
+arithmetic; it cannot establish that the reported times or power samples
+actually occurred.
+
+Use bounded integer trapezoidal integration:
+
+```text
+E_µJ = round_half_up( Σ (P_i + P_{i+1}) * (t_{i+1} - t_i) / (2 * 10^9) )
+difference_µJ = baseline_E_µJ - comparison_E_µJ
+```
+
+Here P is in microwatts and t in nanoseconds. A positive difference
+represents less integrated energy in the claimed pair, negative means
+more. Treat data as operator-supplied, scope-specific arithmetic only;
+for synthetic provenance it is explicitly synthetic. Calibrated actual
+measurement requires suitable hardware/instrumentation, adequate
+interval length and alignment, controlled background/thermal conditions,
+and replicated independent observations. Do not estimate joules from
+CPU seconds alone. Whole-system and CPU-package power are separate
+measurement scopes and neither is automatically attributable to AILEE.
+
+### Next gate
+
+Review the URL/DNS/TLS/SQL/snapshot/explorer/receipt/cache and meter trust
+boundaries as one independent adversarial pass before versioning or
+publishing. Keep adaptive admission experimental until the mixed-workload
+tradeoffs are independently reproduced. If calibrated instrument readings
+become available, repeat sufficiently long controlled pairs and report
+actual integrated energy with measurement uncertainty. No current
+feature supplies electricity to a computer.
+
+### 1.8E local gates
+
+125/125 Rust tests in each build mode, zero build warnings,
+43/43 frozen conformance vectors, 131 package-listed files. Seven
+new test groups cover the repeated-only and unique-only negative
+controls, mixed hot/churn policy and rotation, changes to content and
+chunk parameters, resource budgets, exact meter integration and
+negative differences, malformed/forged reports and meter windows,
+and a known varying-power trapezoid integral. Tests use synthetic
+meter readings, not measured power. Runtime metadata remains 51.0.0,
+verifier release version remains 1.7.0, and dependency lockfile is
+unchanged. No hosted or independent review yet.

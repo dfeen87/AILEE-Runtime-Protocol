@@ -11,6 +11,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, hint::black_box, path::Path, time::Instant};
 
+pub mod efficiency;
+
 const ERR: &str = "ERR_WEB_COMPUTATION";
 const VERSION: &str = "ailee-web-computation-receipt/1";
 const WORKLOAD: &str = "ailee-web-byte-profile/1";
@@ -125,8 +127,10 @@ impl VerifiedReceipt {
     }
 }
 fn request(capture: &WebCapture, chunk: u32) -> Result<Request> {
+    request_content(capture.content(), chunk)
+}
+fn request_content((bytes, hash): (&[u8], &str), chunk: u32) -> Result<Request> {
     validate_chunk(chunk)?;
-    let (bytes, hash) = capture.content();
     need(
         bytes.len() <= MAX_BODY
             && hash.len() == 64
@@ -224,7 +228,10 @@ fn receipt_hash(req: &str, res: &str) -> Result<String> {
     )))
 }
 fn compute_for(capture: &WebCapture, r: Request) -> Result<VerifiedReceipt> {
-    let result = profile(capture.content().0, r.chunk_bytes)?;
+    compute_content(capture.content().0, r)
+}
+fn compute_content(bytes: &[u8], r: Request) -> Result<VerifiedReceipt> {
+    let result = profile(bytes, r.chunk_bytes)?;
     let request_sha256 = request_hash(&r)?;
     let result_sha256 = hash_json(b"ailee-web-compute/1/result\0", &result)?;
     let receipt_sha256 = receipt_hash(&request_sha256, &result_sha256)?;
@@ -271,6 +278,8 @@ pub(crate) struct Cache {
     entries: VecDeque<VerifiedReceipt>,
     evaluations: u64,
     hits: u64,
+    admissions: u64,
+    evictions: u64,
 }
 impl Cache {
     fn admit(&mut self, receipt: VerifiedReceipt) {
@@ -278,15 +287,24 @@ impl Cache {
             .retain(|old| old.0.request_sha256 != receipt.0.request_sha256);
         if self.entries.len() >= CACHE_CAP {
             self.entries.pop_front();
+            self.evictions += 1;
         }
         self.entries.push_back(receipt);
+        self.admissions += 1;
     }
     pub(crate) fn get_or_compute(
         &mut self,
         capture: &WebCapture,
         chunk: u32,
     ) -> Result<(VerifiedReceipt, bool)> {
-        let r = request(capture, chunk)?;
+        self.get_or_compute_content(capture.content(), chunk)
+    }
+    fn get_or_compute_content(
+        &mut self,
+        content: (&[u8], &str),
+        chunk: u32,
+    ) -> Result<(VerifiedReceipt, bool)> {
+        let r = request_content(content, chunk)?;
         let key = request_hash(&r)?;
         if let Some(existing) = self.entries.iter().find(|v| v.0.request_sha256 == key) {
             need(
@@ -297,7 +315,7 @@ impl Cache {
             self.hits += 1;
             return Ok((existing.clone(), true));
         }
-        let fresh = compute_for(capture, r)?;
+        let fresh = compute_content(content.0, r)?;
         self.evaluations += 1;
         self.admit(fresh.clone());
         Ok((fresh, false))
