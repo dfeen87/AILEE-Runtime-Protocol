@@ -6,12 +6,9 @@ use ailee_verify::{
     files::read_bounded,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use reqwest::{
-    dns::{Addrs, Name, Resolve, Resolving},
-    header::{
-        HeaderMap, HeaderName, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
-    },
-    tls::TlsInfo,
+use http::header::{
+    HeaderMap, HeaderName, HeaderValue, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, TRAILER,
+    TRANSFER_ENCODING,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +18,8 @@ use std::{
     sync::{mpsc, Arc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
 use url::{Host, Url};
 
 const PROFILE: &str = "ailee-web-observation/1";
@@ -29,7 +28,7 @@ const MAX_URL: usize = 2048;
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 32768;
 const MAX_DNS_ANSWERS: usize = 32;
-const MAX_SNAPSHOT: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_SNAPSHOT: u64 = 2 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(12);
 const DNS_DEADLINE: Duration = Duration::from_secs(3);
 const ERR: &str = "ERR_WEB_OBSERVATION";
@@ -53,6 +52,27 @@ fn url_policy(input: &str) -> Result<Url> {
         ERR,
         "userinfo or missing authority",
     )?;
+    // Reject ambiguous encodings before the URL parser normalizes them away.
+    need(
+        authority
+            .split_once(':')
+            .is_none_or(|(_, port)| port == "443")
+            || authority.starts_with('['),
+        ERR,
+        "noncanonical HTTPS port",
+    )?;
+    for (i, _) in input.match_indices('%') {
+        let byte = input
+            .get(i + 1..i + 3)
+            .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|s| u8::from_str_radix(s, 16).ok())
+            .ok_or_else(|| error("invalid path escape"))?;
+        need(
+            !byte.is_ascii_control() && byte != b'\\',
+            ERR,
+            "unsafe path escape",
+        )?;
+    }
     let url = Url::parse(input).map_err(|_| error("invalid URL"))?;
     need(
         url.scheme() == "https"
@@ -177,22 +197,34 @@ fn checked_answers(addrs: Vec<SocketAddr>) -> Result<Vec<SocketAddr>> {
     Ok(unique)
 }
 
-fn resolve_public(host: &str, left: Duration) -> Result<Vec<SocketAddr>> {
+fn resolve_public(host: &str, deadline: Instant) -> Result<Vec<SocketAddr>> {
+    let end = deadline.min(Instant::now() + DNS_DEADLINE);
     let host = format!("{host}.");
     let (tx, rx) = mpsc::sync_channel(1);
-    // An OS resolver may block. Only one bounded resolver thread is started
-    // per CLI invocation; the main thread does not wait indefinitely for it.
+    // A blocking OS lookup may outlive the wait. Do not accumulate detached
+    // workers across repeated explorer actions.
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    need(
+        !PENDING.swap(true, Ordering::AcqRel),
+        ERR,
+        "previous DNS lookup still pending",
+    )?;
     std::thread::Builder::new()
         .name("ailee-dns".into())
         .spawn(move || {
             let a = (host.as_str(), 443)
                 .to_socket_addrs()
                 .map(|it| it.take(MAX_DNS_ANSWERS + 1).collect::<Vec<_>>());
+            PENDING.store(false, Ordering::Release);
             let _ = tx.send(a);
         })
-        .map_err(|_| error("cannot start DNS lookup"))?;
+        .map_err(|_| {
+            PENDING.store(false, Ordering::Release);
+            error("cannot start DNS lookup")
+        })?;
     let addrs = rx
-        .recv_timeout(left.min(DNS_DEADLINE))
+        .recv_timeout(end.saturating_duration_since(Instant::now()))
         .map_err(|_| error("DNS resolution deadline exceeded"))?
         .map_err(|_| error("DNS resolution failed"))?;
     checked_answers(addrs)
@@ -203,16 +235,10 @@ struct PinnedResolver {
     host: String,
     addresses: Vec<SocketAddr>,
 }
-impl Resolve for PinnedResolver {
-    fn resolve(&self, name: Name) -> Resolving {
-        let matches = name.as_str() == self.host;
-        let addresses = self.addresses.clone();
-        Box::pin(async move {
-            if !matches {
-                return Err(std::io::Error::other("unapproved DNS host").into());
-            }
-            Ok(Box::new(addresses.into_iter()) as Addrs)
-        })
+impl PinnedResolver {
+    fn resolve(&self, host: &str) -> Result<&[SocketAddr]> {
+        need(host == self.host, ERR, "unapproved DNS host")?;
+        Ok(&self.addresses)
     }
 }
 
@@ -249,7 +275,7 @@ fn required_option<'de, D: serde::Deserializer<'de>>(
 fn is_redirect(status: u16) -> bool {
     matches!(status, 300 | 301 | 302 | 303 | 305 | 307 | 308)
 }
-fn lower_digest(s: &str) -> bool {
+pub(crate) fn lower_digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
 }
 
@@ -275,22 +301,13 @@ fn validate_observation(o: &Observation) -> Result<()> {
             && (200..=599).contains(&o.status_code)
             && o.media_type.as_deref().is_none_or(safe_media_type)
             && o.body_bytes <= MAX_BODY
+            && (!matches!(o.status_code, 204 | 205 | 304) || o.body_bytes == 0)
             && lower_digest(&o.body_sha256)
             && lower_digest(&o.tls_leaf_certificate_sha256)
             && o.redirect_not_followed == is_redirect(o.status_code),
         ERR,
         "unsupported or malformed observation",
     )
-}
-
-fn append_bounded(body: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
-    need(
-        bytes.len() <= MAX_BODY.saturating_sub(body.len()),
-        ERR,
-        "response body exceeds 1 MiB",
-    )?;
-    body.extend_from_slice(bytes);
-    Ok(())
 }
 
 fn one_header(headers: &HeaderMap, name: HeaderName) -> Result<Option<String>> {
@@ -333,10 +350,18 @@ fn validate_headers(headers: &HeaderMap) -> Result<(Option<String>, Option<usize
         "unsupported content type",
     )?;
     need(
-        !(headers.contains_key(CONTENT_LENGTH)
-            && headers.contains_key(reqwest::header::TRANSFER_ENCODING)),
+        !(headers.contains_key(CONTENT_LENGTH) && headers.contains_key(TRANSFER_ENCODING)),
         ERR,
         "ambiguous response framing",
+    )?;
+    let transfer = one_header(headers, TRANSFER_ENCODING)?;
+    need(
+        transfer
+            .as_deref()
+            .is_none_or(|s| s.eq_ignore_ascii_case("chunked"))
+            && !headers.contains_key(TRAILER),
+        ERR,
+        "unsupported transfer coding or trailer",
     )?;
     let length = one_header(headers, CONTENT_LENGTH)?
         .map(|s| {
@@ -370,73 +395,207 @@ fn tls_config() -> Result<rustls::ClientConfig> {
     .with_no_client_auth())
 }
 
-fn make_client(
-    host: String,
-    addresses: Vec<SocketAddr>,
-    left: Duration,
+// Inspect framing before any client can normalize conflicting fields away.
+// One origin-form request per authenticated socket. No proxy, pooling, redirect,
+// decompression, credentials, retry after sending, or secondary DNS lookup.
+struct Response {
+    status: u16,
+    media: Option<String>,
+    body: Vec<u8>,
+}
+
+async fn line(reader: &mut (impl AsyncBufRead + Unpin), budget: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take(budget as u64)
+        .read_until(b'\n', &mut bytes)
+        .await
+        .map_err(|_| error("response framing read failed"))?;
+    need(
+        bytes.ends_with(b"\r\n") && !bytes[..bytes.len() - 2].contains(&b'\r'),
+        ERR,
+        "incomplete or oversized HTTP line",
+    )?;
+    Ok(bytes)
+}
+
+async fn read_response(input: impl tokio::io::AsyncRead + Unpin) -> Result<Response> {
+    let mut reader = BufReader::new(input);
+    let mut head = Vec::new();
+    loop {
+        let part = line(&mut reader, MAX_HEADER_BYTES - head.len()).await?;
+        head.extend_from_slice(&part);
+        if part == b"\r\n" {
+            break;
+        }
+    }
+    let mut fields = [httparse::EMPTY_HEADER; 100];
+    let mut parsed = httparse::Response::new(&mut fields);
+    need(
+        parsed.parse(&head) == Ok(httparse::Status::Complete(head.len()))
+            && parsed.version == Some(1),
+        ERR,
+        "malformed HTTP/1.1 response",
+    )?;
+    let status = parsed.code.ok_or_else(|| error("missing HTTP status"))?;
+    need(
+        (200..=599).contains(&status),
+        ERR,
+        "expected final HTTP response",
+    )?;
+    let mut headers = HeaderMap::new();
+    for field in parsed.headers.iter() {
+        headers.append(
+            HeaderName::from_bytes(field.name.as_bytes()).map_err(|_| error("invalid field"))?,
+            HeaderValue::from_bytes(field.value).map_err(|_| error("invalid field value"))?,
+        );
+    }
+    let (media, length) = validate_headers(&headers)?;
+    let chunked = headers.contains_key(TRANSFER_ENCODING);
+    let mut body = Vec::new();
+    let incomplete = |_| error("HTTPS response incomplete");
+    if matches!(status, 204 | 304) {
+        // A 304 may describe the selected representation's length.
+        need(
+            !chunked && (status == 304 || length.is_none()),
+            ERR,
+            "unexpected no-content framing",
+        )?;
+    } else if let Some(n) = length {
+        body.resize(n, 0);
+        reader.read_exact(&mut body).await.map_err(incomplete)?;
+    } else {
+        need(chunked, ERR, "close-delimited response refused")?;
+        let mut count = 0;
+        loop {
+            // Restrict chunk framing as well as decoded bytes. No extensions or trailers.
+            let size = line(&mut reader, 18).await?;
+            let digits = &size[..size.len() - 2];
+            need(
+                !digits.is_empty() && digits.iter().all(u8::is_ascii_hexdigit),
+                ERR,
+                "invalid chunk size",
+            )?;
+            let n = std::str::from_utf8(digits)
+                .ok()
+                .and_then(|s| usize::from_str_radix(s, 16).ok())
+                .ok_or_else(|| error("chunk size overflow"))?;
+            if n == 0 {
+                need(
+                    line(&mut reader, 2).await? == b"\r\n",
+                    ERR,
+                    "unexpected trailer",
+                )?;
+                break;
+            }
+            count += 1;
+            let offset = body.len();
+            need(
+                count <= 8192 && n <= MAX_BODY - offset,
+                ERR,
+                "chunk count or response body exceeds bound",
+            )?;
+            body.resize(offset + n, 0);
+            reader
+                .read_exact(&mut body[offset..])
+                .await
+                .map_err(incomplete)?;
+            need(
+                line(&mut reader, 2).await? == b"\r\n",
+                ERR,
+                "missing chunk terminator",
+            )?;
+        }
+    }
+    need(
+        status != 205 || body.is_empty(),
+        ERR,
+        "unexpected reset content body",
+    )?;
+    Ok(Response {
+        status,
+        media,
+        body,
+    })
+}
+
+async fn exchange(
+    url: &Url,
+    pins: &PinnedResolver,
     tls: rustls::ClientConfig,
-) -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        .https_only(true)
-        .http1_only()
-        .tls_info(true)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .referer(false)
-        .retry(reqwest::retry::never())
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        .no_zstd()
-        .pool_max_idle_per_host(0)
-        .connect_timeout(left.min(Duration::from_secs(5)))
-        .timeout(left)
-        .dns_resolver(PinnedResolver {
-            host,
-            addresses: addresses.clone(),
-        })
-        .build()
-        .map_err(|_| error("HTTPS client configuration failed"))
+    deadline: Instant,
+) -> Result<(SocketAddr, String, Response)> {
+    let host = url.host_str().ok_or_else(|| error("missing host"))?;
+    let addresses = pins.resolve(host)?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .map_err(|_| error("invalid TLS hostname"))?;
+    let connect_end = deadline.min(Instant::now() + Duration::from_secs(5));
+    let (remote, mut stream) = tokio::time::timeout_at(connect_end.into(), async {
+        let socket = TcpStream::connect(addresses)
+            .await
+            .map_err(|_| error("HTTPS connect failed"))?;
+        let remote = socket
+            .peer_addr()
+            .map_err(|_| error("remote address unavailable"))?;
+        need(
+            addresses.contains(&remote),
+            ERR,
+            "unapproved connected peer",
+        )?;
+        let stream = tokio_rustls::TlsConnector::from(Arc::new(tls))
+            .connect(name, socket)
+            .await
+            .map_err(|_| error("TLS authentication failed"))?;
+        Ok::<_, VerifyError>((remote, stream))
+    })
+    .await
+    .map_err(|_| error("HTTPS connect timeout"))??;
+    let leaf = stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|chain| chain.first())
+        .ok_or_else(|| error("TLS peer certificate unavailable"))?;
+    let fingerprint = sha256_hex(leaf.as_ref());
+    let request=format!("GET {} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: ailee-verify-web-observation/1\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",url.path());
+    need(
+        Instant::now() < deadline,
+        ERR,
+        "observation deadline exceeded",
+    )?;
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .map_err(|_| error("HTTPS request failed"))?;
+    stream
+        .flush()
+        .await
+        .map_err(|_| error("HTTPS flush failed"))?;
+    Ok((remote, fingerprint, read_response(stream).await?))
 }
 
 async fn fetch(
     url: Url,
     addresses: Vec<SocketAddr>,
-    left: Duration,
+    deadline: Instant,
 ) -> Result<(Observation, Vec<u8>)> {
     let host = url
         .host_str()
         .ok_or_else(|| error("missing host"))?
         .to_owned();
-    let client = make_client(host, addresses.clone(), left, tls_config()?)?;
-    let response = client
-        .get(url.clone())
-        .header(ACCEPT_ENCODING, "identity")
-        .header(
-            reqwest::header::USER_AGENT,
-            "ailee-verify-web-observation/1",
-        )
-        .send()
-        .await
-        .map_err(|_| error("HTTPS request failed or timed out"))?;
-    need(response.url() == &url, ERR, "unexpected response URL")?;
-    let remote = response
-        .remote_addr()
-        .ok_or_else(|| error("remote address unavailable"))?;
-    need(
-        public_ip(remote.ip()) && addresses.contains(&remote),
-        ERR,
-        "connection did not use an approved destination",
-    )?;
-    let leaf = response
-        .extensions()
-        .get::<TlsInfo>()
-        .and_then(TlsInfo::peer_certificate)
-        .ok_or_else(|| error("TLS peer certificate unavailable"))?;
-    let tls_leaf_certificate_sha256 = sha256_hex(leaf);
-    let status_code = response.status().as_u16();
-    let (media_type, body) = read_response(response).await?;
+    let pins = PinnedResolver {
+        host,
+        addresses: checked_answers(addresses)?,
+    };
+    let (
+        remote,
+        tls_leaf_certificate_sha256,
+        Response {
+            status: status_code,
+            media: media_type,
+            body,
+        },
+    ) = exchange(&url, &pins, tls_config()?, deadline).await?;
     let observed_at_unix_seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| error("local observation clock unavailable"))?
@@ -455,24 +614,6 @@ async fn fetch(
     };
     validate_observation(&observation)?;
     Ok((observation, body))
-}
-
-async fn read_response(mut response: reqwest::Response) -> Result<(Option<String>, Vec<u8>)> {
-    let (media_type, length) = validate_headers(response.headers())?;
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| error("HTTPS response incomplete"))?
-    {
-        append_bounded(&mut body, &chunk)?;
-    }
-    need(
-        length.is_none_or(|n| n == body.len()),
-        ERR,
-        "content length mismatch",
-    )?;
-    Ok((media_type, body))
 }
 
 fn report(o: &Observation, live: bool, pin: Option<&str>) -> Result<Value> {
@@ -541,26 +682,23 @@ pub fn inspect_url(input: &str, include_snapshot: bool) -> Result<Value> {
 }
 
 pub(crate) fn capture_url(input: &str) -> Result<WebCapture> {
-    let start = Instant::now();
+    let deadline = Instant::now() + DEADLINE;
     let url = url_policy(input)?;
     let answers = resolve_public(
         url.host_str().ok_or_else(|| error("missing host"))?,
-        DEADLINE,
+        deadline,
     )?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| error("network runtime unavailable"))?;
-    let left = DEADLINE
-        .checked_sub(start.elapsed())
-        .ok_or_else(|| error("observation deadline exceeded"))?;
     let (o, body) = runtime.block_on(async {
-        tokio::time::timeout(left, fetch(url, answers, left))
+        tokio::time::timeout_at(deadline.into(), fetch(url, answers, deadline))
             .await
             .map_err(|_| error("observation deadline exceeded"))?
     })?;
     need(
-        start.elapsed() <= DEADLINE,
+        Instant::now() < deadline,
         ERR,
         "observation deadline exceeded",
     )?;
@@ -580,8 +718,17 @@ pub fn inspect_snapshot(path: &Path, pin: Option<&str>) -> Result<Value> {
 pub(crate) fn load_snapshot(path: &Path, pin: Option<&str>) -> Result<WebCapture> {
     let bytes = read_bounded(path, MAX_SNAPSHOT, false)
         .map_err(|_| error("cannot read bounded snapshot"))?;
+    snapshot_bytes(&bytes, pin)
+}
+
+pub(crate) fn snapshot_bytes(bytes: &[u8], pin: Option<&str>) -> Result<WebCapture> {
+    need(
+        bytes.len() as u64 <= MAX_SNAPSHOT,
+        ERR,
+        "snapshot exceeds bound",
+    )?;
     let snapshot: Snapshot =
-        serde_json::from_slice(&bytes).map_err(|_| error("invalid snapshot schema"))?;
+        crate::web_io::named(bytes).ok_or_else(|| error("invalid snapshot schema"))?;
     need(
         snapshot.version == SNAPSHOT,
         ERR,
@@ -749,18 +896,8 @@ mod tests {
             host: "example.org".into(),
             addresses: vec![a],
         };
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        assert_eq!(
-            rt.block_on(r.resolve("example.org".parse().unwrap()))
-                .unwrap()
-                .collect::<Vec<_>>(),
-            vec![a]
-        );
-        assert!(rt
-            .block_on(r.resolve("other.example.org".parse().unwrap()))
-            .is_err());
+        assert_eq!(r.resolve("example.org").unwrap(), &[a]);
+        assert!(r.resolve("other.example.org").is_err());
     }
     #[test]
     fn response_limits_and_ambiguous_headers() {
@@ -781,10 +918,41 @@ mod tests {
             validate_headers(&headers).unwrap(),
             (Some("text/plain".into()), Some(3))
         );
-        let mut body = vec![0; MAX_BODY - 1];
-        append_bounded(&mut body, &[1]).unwrap();
-        assert!(append_bounded(&mut body, &[1]).is_err());
-        assert_eq!(body.len(), MAX_BODY);
+        headers.insert(CONTENT_LENGTH, MAX_BODY.to_string().parse().unwrap());
+        assert!(validate_headers(&headers).is_ok());
+    }
+
+    #[test]
+    fn bounded_chunk_framing_and_body_limits() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let check = |body: &[u8]| {
+            let mut msg = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+            msg.extend_from_slice(body);
+            rt.block_on(read_response(msg.as_slice()))
+        };
+        let mut exact = b"100000\r\n".to_vec();
+        exact.resize(exact.len() + MAX_BODY, 0);
+        exact.extend_from_slice(b"\r\n0\r\n\r\n");
+        assert_eq!(check(&exact).unwrap().body.len(), MAX_BODY);
+        for bad in [
+            b"100001\r\n".as_slice(),
+            b"ffffffffffffffff\r\n",
+            b"0\r\nx: y\r\n\r\n",
+            b"1;x=y\r\nx\r\n0\r\n\r\n",
+            b"2\r\nx\r\n0\r\n\r\n",
+        ] {
+            assert!(check(bad).is_err());
+        }
+        let mut many = b"1\r\na\r\n".repeat(8193);
+        many.extend_from_slice(b"0\r\n\r\n");
+        assert!(check(&many).is_err());
+        let oversized = format!(
+            "HTTP/1.1 200 OK\r\nX: {}\r\nContent-Length: 0\r\n\r\n",
+            "a".repeat(MAX_HEADER_BYTES)
+        );
+        assert!(rt.block_on(read_response(oversized.as_bytes())).is_err());
     }
     #[allow(deprecated)]
     fn tls_case(host: &str, wire: &'static [u8], drip: bool) -> Result<(u16, Vec<u8>)> {
@@ -889,24 +1057,19 @@ mod tests {
             } else {
                 Duration::from_secs(3)
             };
-            let client = make_client(host.into(), vec![addr], left, config).unwrap();
-            let resp = client
-                .get(format!("https://{host}:{}/", addr.port()))
-                .send()
-                .await
-                .map_err(|_| error("request rejected"))?;
-            assert_eq!(resp.remote_addr(), Some(addr));
-            assert_eq!(
-                resp.extensions()
-                    .get::<TlsInfo>()
-                    .unwrap()
-                    .peer_certificate()
-                    .unwrap(),
-                leaf
-            );
-            let status = resp.status().as_u16();
-            let (_, body) = read_response(resp).await?;
-            Ok((status, body))
+            let deadline = Instant::now() + left;
+            let url = Url::parse(&format!("https://{host}/")).unwrap();
+            let pins = PinnedResolver {
+                host: host.into(),
+                addresses: vec![addr],
+            };
+            let (remote, hash, resp) =
+                tokio::time::timeout_at(deadline.into(), exchange(&url, &pins, config, deadline))
+                    .await
+                    .map_err(|_| error("deadline exceeded"))??;
+            assert_eq!(remote, addr);
+            assert_eq!(hash, sha256_hex(leaf));
+            Ok((resp.status, resp.body))
         });
         assert_eq!(server.join().unwrap(), host == "web-observation.test");
         result
@@ -962,16 +1125,8 @@ mod tests {
             host: "web-observation.test".into(),
             addresses: checked_answers(vec![v6]).unwrap(),
         };
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
         for _ in 0..3 {
-            assert_eq!(
-                rt.block_on(r.resolve("web-observation.test".parse().unwrap()))
-                    .unwrap()
-                    .collect::<Vec<_>>(),
-                vec![v6]
-            );
+            assert_eq!(r.resolve("web-observation.test").unwrap(), &[v6]);
         }
     }
     #[test]

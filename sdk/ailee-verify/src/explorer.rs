@@ -6,13 +6,11 @@ use crate::{
     web_observation::{self, WebCapture},
 };
 use ailee_verify::{
-    bitcoin::verify_bitcoin_anchor_with_trusted_tip,
     error::{need, Result, VerifyError},
     files::read_bounded,
 };
 use serde_json::{json, Value};
 use std::{
-    fs::OpenOptions,
     io::{BufRead, Read, Write},
     path::Path,
 };
@@ -22,7 +20,6 @@ const FATAL: &str = "ERR_EVIDENCE_EXPLORER_INPUT";
 const MAX_LINE: usize = 8192;
 const MAX_ACTIONS: usize = 128;
 const MAX_EXPORT: usize = 2 * 1024 * 1024;
-const MAX_PROOF: u64 = 16 * 1024 * 1024;
 
 const MENU: &str = "\nAILEE WEB EVIDENCE EXPLORER\n\
 1. Observe a public HTTPS URL (one explicit GET)\n\
@@ -55,13 +52,18 @@ fn write_line(out: &mut impl Write, s: &str) -> Result<()> {
 /// Terminal-safe text. In particular, never emit raw escapes, C1 controls,
 /// Unicode direction controls, or other untrusted terminal sequences.
 /// Exported JSON retains its proper original encoding.
-fn terminal_text(s: &str) -> String {
+pub(crate) fn terminal_text(s: &str) -> String {
     let mut safe = String::with_capacity(s.len());
     for c in s.chars() {
         if c == '\n' || (c.is_ascii() && !c.is_ascii_control()) {
             safe.push(c);
         } else {
-            safe.extend(c.escape_unicode());
+            // Use JSON escapes, including UTF-16 surrogate pairs. Rust's
+            // \u{...} syntax would invalidate machine-readable SQL output.
+            use std::fmt::Write as _;
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                write!(safe, "\\u{unit:04x}").expect("writing to String");
+            }
         }
     }
     safe
@@ -130,20 +132,7 @@ fn export_new(path: &Path, value: &Value) -> Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value).map_err(|_| err("cannot encode export"))?;
     bytes.push(b'\n');
     need(bytes.len() <= MAX_EXPORT, ERR, "export exceeds bound")?;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|_| err("cannot create new export (existing files are never overwritten)"))?;
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| err("export incomplete; check the explicitly chosen output path"))?;
-    Ok(())
+    crate::web_io::create_new(path, &bytes, ERR)
 }
 
 #[derive(Default)]
@@ -344,62 +333,6 @@ fn show_anchor(out: &mut impl Write, r: &Value) -> Result<()> {
     write_line(out,"Historical capture, historical time, website truth and dual-clock execution: NOT VERIFIED. Operational authority: NONE.")
 }
 
-fn bind_anchor(
-    c: &WebCapture,
-    computation: Option<&VerifiedReceipt>,
-    target: &str,
-    path: &Path,
-    tip: Option<&str>,
-    minimum: u64,
-) -> Result<Value> {
-    let report = c.report();
-    let expected = match target {
-        "body" => report["observation"]["body_sha256"]
-            .as_str()
-            .ok_or_else(|| err("missing body digest"))?,
-        "observation" => report["observation_sha256"]
-            .as_str()
-            .ok_or_else(|| err("missing observation digest"))?,
-        "computation" => {
-            let receipt = computation.ok_or_else(|| err("no current evaluated computation"))?;
-            need(
-                receipt.matches_capture(c),
-                ERR,
-                "computation does not match current capture",
-            )?;
-            receipt.digest()
-        }
-        _ => return Err(err("unknown anchor binding target")),
-    };
-    let bytes = read_bounded(path, MAX_PROOF, false)
-        .map_err(|_| err("cannot read bounded anchor proof"))?;
-    let doc: Value =
-        serde_json::from_slice(&bytes).map_err(|_| err("invalid Bitcoin proof JSON"))?;
-    let proof = verify_bitcoin_anchor_with_trusted_tip(&doc, tip, minimum)?;
-    need(
-        proof["verified"] == true && proof["commitment_hex"] == expected,
-        ERR,
-        "proof commitment does not match selected evidence digest",
-    )?;
-    // The verifier checked the same commitment bytes. This does not bind the
-    // body to a publisher or establish any order on the local execution clock.
-    Ok(json!({
-        "version": "ailee-web-anchor-binding/1",
-        "assessment": if proof["mainnet_anchored"] == true { "digest_inclusion_at_caller_pinned_mainnet_tip" }
-            else { "digest_inclusion_in_supplied_unqualified_chain" },
-        "binding_target": target,
-        "expected_digest": expected,
-        "current_observation_sha256": report["observation_sha256"],
-        "digest_binding_verified": true,
-        "native_anchor_verification": proof,
-        "historical_capture_authenticated": false,
-        "website_truth_verified": false,
-        "historical_time_verified": false,
-        "dual_clock_execution_history_verified": false,
-        "operational_authority": false,
-    }))
-}
-
 fn chunk_choice(s: &str) -> Result<u32> {
     let chunk = if s.is_empty() {
         web_compute::DEFAULT_CHUNK
@@ -501,6 +434,9 @@ fn action(
             state.capture()?;
             write_line(out,"No automatic Bitcoin lookup, transaction or signing. Supply your own proof and independently obtained tip.")?;
             let target = ask!("Bind proof to [1] response body digest, [2] observation digest, [3] evaluated computation receipt digest (blank cancels): ", 16);
+            if !target.is_empty() {
+                state.anchor = None;
+            }
             let target = match target.as_str() {
                 "1" => "body",
                 "2" => "observation",
@@ -530,12 +466,13 @@ fn action(
                 ERR,
                 "confirmations must be 1–10000",
             )?;
-            state.anchor = None;
-            let anchor = bind_anchor(
+            let bytes = read_bounded(Path::new(&path), crate::web_anchor::MAX_PROOF, false)
+                .map_err(|_| err("cannot read bounded anchor proof"))?;
+            let anchor = crate::web_anchor::bind_anchor(
                 state.capture()?,
                 state.computation.as_ref().map(|(r, _)| r),
                 target,
-                Path::new(&path),
+                &bytes,
                 optional_pin(&tip),
                 minimum,
             )?;
@@ -584,11 +521,9 @@ fn action(
         }
         "11" => {
             state.capture()?;
-            let chunk = chunk_choice(&ask!(
-                "Chunk bytes (power of two 256–65536, blank = 4096): ",
-                8
-            ))?;
+            let selection = ask!("Chunk bytes (power of two 256–65536, blank = 4096): ", 8);
             state.clear_computation();
+            let chunk = chunk_choice(&selection)?;
             let capture = state
                 .current
                 .as_ref()
@@ -609,11 +544,9 @@ fn action(
                 return Ok(true);
             }
             path_check(&path)?;
-            let chunk = chunk_choice(&ask!(
-                "Independently selected chunk bytes (blank = 4096): ",
-                8
-            ))?;
+            let selection = ask!("Independently selected chunk bytes (blank = 4096): ", 8);
             state.clear_computation();
+            let chunk = chunk_choice(&selection)?;
             let capture = state
                 .current
                 .as_ref()

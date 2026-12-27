@@ -18,7 +18,7 @@ const VERSION: &str = "ailee-web-computation-receipt/1";
 const WORKLOAD: &str = "ailee-web-byte-profile/1";
 const POLICY: &str = "ailee-web-byte-profile/1;max-body=1048576;chunk=power-of-two-256..65536;histogram=256-byte-values;ascii-printable=32..126;ascii-whitespace=9,10,11,12,13,32;lf=10;nul=0;utf8=strict;tree=sha256-indexed-len-leaves-ordered-pair-duplicate-last-empty-domain;root=body-length-chunk-size-leaf-count-tree;no-network,no-code-execution,no-authority";
 const MAX_BODY: usize = 1024 * 1024;
-const MAX_RECEIPT: u64 = 32768;
+pub(crate) const MAX_RECEIPT: u64 = 32768;
 const CACHE_CAP: usize = 16;
 pub const DEFAULT_CHUNK: u32 = 4096;
 
@@ -250,11 +250,24 @@ pub(crate) fn compute(capture: &WebCapture, chunk: u32) -> Result<VerifiedReceip
 }
 
 pub(crate) fn replay(capture: &WebCapture, path: &Path, chunk: u32) -> Result<VerifiedReceipt> {
-    let expected = request(capture, chunk)?;
     let bytes = read_bounded(path, MAX_RECEIPT, false)
         .map_err(|_| error("cannot read bounded computation receipt"))?;
-    let supplied: Receipt = serde_json::from_slice(&bytes)
-        .map_err(|_| error("closed computation receipt schema required"))?;
+    replay_bytes(capture, &bytes, chunk)
+}
+
+pub(crate) fn replay_bytes(
+    capture: &WebCapture,
+    bytes: &[u8],
+    chunk: u32,
+) -> Result<VerifiedReceipt> {
+    let expected = request(capture, chunk)?;
+    need(
+        bytes.len() as u64 <= MAX_RECEIPT,
+        ERR,
+        "receipt exceeds bound",
+    )?;
+    let supplied: Receipt = crate::web_io::named(bytes)
+        .ok_or_else(|| error("closed computation receipt schema required"))?;
     need(
         supplied.version == VERSION
             && supplied.request == expected

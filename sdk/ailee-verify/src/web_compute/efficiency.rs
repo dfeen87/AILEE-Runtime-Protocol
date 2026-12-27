@@ -358,8 +358,8 @@ struct Sample {
 }
 fn sample(t: &Trace, strategy: Strategy, round: u32, reps: u32) -> Result<Sample> {
     let mut total = Counters::default();
-    let start = unix_ns()?;
     let cpu = process_cpu_ns();
+    let start = unix_ns()?;
     let wall = Instant::now();
     for _ in 0..reps {
         let mut fixed = Cache::default();
@@ -407,10 +407,10 @@ fn sample(t: &Trace, strategy: Strategy, round: u32, reps: u32) -> Result<Sample
         total.add(&c)?;
     }
     let wall_ns = u64::try_from(wall.elapsed().as_nanos()).map_err(|_| err("timing overflow"))?;
+    let end = unix_ns()?;
     let cpu = cpu
         .zip(process_cpu_ns())
         .and_then(|(a, b)| b.checked_sub(a));
-    let end = unix_ns()?;
     need(
         total == expected_counts(t, strategy, reps)?,
         ERR,
@@ -438,7 +438,12 @@ fn validate_window(s: &Sample) -> Result<()> {
         s.wall_ns > 0
             && s.wall_ns <= MAX_WINDOW_NS
             && delta > 0
-            && delta.abs_diff(s.wall_ns) <= 1_000_000u64.max(s.wall_ns / 100),
+            && s.window_start_unix_ns > 0
+            // Tolerate clock granularity, but never allow a tiny arm's UTC
+            // interval to disappear inside a fixed millisecond of slack.
+            && delta.abs_diff(s.wall_ns) <= (s.wall_ns / 100).max(10_000).min(s.wall_ns/10)
+            // One synchronous worker. Allow for sampling overhead.
+            && s.process_cpu_ns.is_none_or(|cpu|cpu<=s.wall_ns+1_000_000u64.max(s.wall_ns/100)),
         ERR,
         "inconsistent benchmark window clocks",
     )
@@ -472,7 +477,8 @@ fn totals(samples: &[Sample]) -> Result<Vec<Total>> {
                 t.process_cpu_ns = t
                     .process_cpu_ns
                     .zip(s.process_cpu_ns)
-                    .and_then(|(a, b)| a.checked_add(b));
+                    .map(|(a, b)| a.checked_add(b).ok_or_else(|| err("CPU total overflow")))
+                    .transpose()?;
             }
             Ok(t)
         })
@@ -511,12 +517,11 @@ pub fn benchmark(scenario: Scenario, body: u32, rounds: u32, reps: u32) -> Resul
         // Rotate order each round; six rounds gives each strategy two turns
         // in each position. Recreate both cache types each trace repetition.
         for i in 0..3 {
-            samples.push(sample(
-                &t,
-                STRATEGIES[(i + round as usize) % 3],
-                round + 1,
-                reps,
-            )?);
+            let current = sample(&t, STRATEGIES[(i + round as usize) % 3], round + 1, reps)?;
+            if let Some(previous) = samples.last() {
+                check_sequence(previous, &current)?;
+            }
+            samples.push(current);
         }
     }
     let total = totals(&samples)?;
@@ -542,6 +547,15 @@ pub fn benchmark(scenario: Scenario, body: u32, rounds: u32, reps: u32) -> Resul
         totals: total,
     })
     .map_err(|_| err("benchmark serialization failed"))
+}
+
+fn check_sequence(previous: &Sample, current: &Sample) -> Result<()> {
+    need(
+        current.window_start_unix_ns >= previous.window_end_unix_ns
+            && previous.process_cpu_ns.is_some() == current.process_cpu_ns.is_some(),
+        ERR,
+        "overlapping windows or inconsistent CPU timing availability",
+    )
 }
 
 fn validate_report(r: &Benchmark) -> Result<()> {
@@ -578,20 +592,20 @@ fn validate_report(r: &Benchmark) -> Result<()> {
         ERR,
         "benchmark trace differs from reconstructed workload",
     )?;
-    let mut last_end = 0;
     for (i, s) in r.samples.iter().enumerate() {
         let round = (i / 3) as u32;
         need(
             s.round == round + 1
                 && s.strategy == STRATEGIES[(i % 3 + round as usize) % 3]
                 && s.output_trace_sha256 == t.output_trace_sha256
-                && s.window_start_unix_ns >= last_end
                 && s.counters == expected_counts(&t, s.strategy, r.repetitions_per_arm)?,
             ERR,
             "benchmark sample differs from trace/order oracle",
         )?;
         validate_window(s)?;
-        last_end = s.window_end_unix_ns;
+        if i > 0 {
+            check_sequence(&r.samples[i - 1], s)?;
+        }
     }
     need(
         r.totals == totals(&r.samples)?,
@@ -615,13 +629,13 @@ enum Provenance {
     SyntheticTest,
     OperatorSuppliedMeter,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Reading {
     offset_ns: u64,
     power_microwatts: u64,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct MeterWindow {
     strategy: Strategy,
@@ -629,7 +643,7 @@ struct MeterWindow {
     window_end_unix_ns: u64,
     readings: Vec<Reading>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct MeterPair {
     version: String,
@@ -645,7 +659,7 @@ struct MeterPair {
     comparison: MeterWindow,
 }
 fn printable(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+    !s.trim().is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
 }
 fn integrate(window: &MeterWindow, s: &Sample, res: u64, max_gap: u64) -> Result<u64> {
     need(
@@ -702,13 +716,13 @@ fn integrate(window: &MeterWindow, s: &Sample, res: u64, max_gap: u64) -> Result
 pub fn assess_energy(benchmark_path: &Path, meter_path: &Path) -> Result<Value> {
     let bench_bytes = read_bounded(benchmark_path, MAX_REPORT, false)
         .map_err(|_| err("cannot read bounded benchmark report"))?;
-    let report: Benchmark = serde_json::from_slice(&bench_bytes)
-        .map_err(|_| err("closed benchmark report required"))?;
+    let report: Benchmark = crate::web_io::named(&bench_bytes)
+        .ok_or_else(|| err("closed benchmark report required"))?;
     validate_report(&report)?;
     let meter_bytes = read_bounded(meter_path, MAX_METER, false)
         .map_err(|_| err("cannot read bounded meter evidence"))?;
-    let m: MeterPair = serde_json::from_slice(&meter_bytes)
-        .map_err(|_| err("closed meter pair schema required"))?;
+    let m: MeterPair = crate::web_io::named(&meter_bytes)
+        .ok_or_else(|| err("closed meter pair schema required"))?;
     let hash = sha256_hex(&bench_bytes);
     need(
         m.version == METER_FORMAT
@@ -749,7 +763,7 @@ pub fn assess_energy(benchmark_path: &Path, meter_path: &Path) -> Result<Value> 
     Ok(json!({
         "version":"ailee-web-energy-assessment/1","assessment":if m.provenance==Provenance::SyntheticTest{
             "synthetic_meter_arithmetic_only"}else{"operator_supplied_meter_arithmetic_only"},
-        "benchmark_sha256":hash,"request_trace_sha256":report.request_trace_sha256,"output_trace_sha256":report.output_trace_sha256,
+        "benchmark_sha256":hash,"meter_sha256":sha256_hex(&meter_bytes),"request_trace_sha256":report.request_trace_sha256,"output_trace_sha256":report.output_trace_sha256,
         "round":m.round,"meter_id":m.meter_id,"calibration_reference":m.calibration_reference,"scope":m.scope,"provenance":m.provenance,
         "comparison_strategy":m.comparison.strategy,"completed_requests_each":a.counters.requests_completed,
         "baseline_integrated_microjoules":ea,"comparison_integrated_microjoules":eb,

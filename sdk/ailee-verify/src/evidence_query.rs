@@ -269,7 +269,7 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
             utf8_valid INTEGER, result_sha256 TEXT, local_deterministic_output_matched INTEGER,
             original_remote_execution_verified INTEGER, bitcoin_anchor_verified INTEGER, operational_authority INTEGER);
         CREATE TABLE byte_histogram(byte_value INTEGER PRIMARY KEY, byte_count INTEGER NOT NULL);
-        CREATE TABLE web_evidence(observation_role TEXT PRIMARY KEY, url TEXT, observed_at_unix_seconds INTEGER, remote_ip TEXT,
+        CREATE TABLE web_evidence(observation_role TEXT PRIMARY KEY, url TEXT, observed_at_unix_seconds, remote_ip TEXT,
             status_code INTEGER, media_type TEXT, body_bytes INTEGER, body_sha256 TEXT,
             tls_leaf_certificate_sha256 TEXT, redirect_not_followed INTEGER, observation_sha256 TEXT,
             assessment TEXT, live_https_peer_authenticated INTEGER, independent_content_digest_matched INTEGER,
@@ -407,6 +407,8 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         (Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL as i32),
         (Limit::SQLITE_LIMIT_COLUMN, 64),
         (Limit::SQLITE_LIMIT_EXPR_DEPTH, 32),
+        (Limit::SQLITE_LIMIT_PARSER_DEPTH, 128),
+        (Limit::SQLITE_LIMIT_CTES, 8),
         (Limit::SQLITE_LIMIT_COMPOUND_SELECT, 8),
         (Limit::SQLITE_LIMIT_VDBE_OP, 20000),
         (Limit::SQLITE_LIMIT_FUNCTION_ARG, 16),
@@ -417,6 +419,11 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         (Limit::SQLITE_LIMIT_WORKER_THREADS, 0),
     ] {
         db.set_limit(limit, n).map_err(db_err)?;
+        need(
+            db.limit(limit).map_err(db_err)? <= n,
+            ERR,
+            "SQL limit not enforced",
+        )?;
     }
     db.authorizer(Some(auth)).map_err(db_err)?;
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -450,7 +457,7 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
     let width = columns.len();
     let mut rows = stmt.query([]).map_err(db_err)?;
     let mut output: Vec<Vec<Value>> = Vec::new();
-    let mut bytes = serde_json::to_vec(&columns)
+    let mut bytes = 2 + serde_json::to_vec(&columns)
         .map_err(|_| VerifyError::new(ERR, "column encoding"))?
         .len();
     while let Some(row) = rows.next().map_err(db_err)? {
@@ -459,6 +466,7 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
             ERR,
             "query result budget exceeded",
         )?;
+        bytes += 3;
         let mut out = Vec::with_capacity(width);
         for i in 0..width {
             let value = match row.get_ref(i).map_err(db_err)? {

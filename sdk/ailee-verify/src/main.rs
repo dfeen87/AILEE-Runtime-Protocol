@@ -21,6 +21,8 @@ mod evidence_query;
 mod explorer;
 mod web_observation;
 mod web_compute;
+mod web_io;
+mod web_anchor;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -669,8 +671,7 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         ),
         Commands::VerifyBitcoinAnchor { bundle, trusted_mainnet_tip, minimum_confirmations } => {
             read_cli_file(&bundle).and_then(|raw| {
-                let doc: Value = serde_json::from_slice(&raw)
-                    .map_err(|e| VerifyError::new("ERR_SCHEMA", e.to_string()))?;
+                let doc = web_anchor::native_document(&raw)?;
                 verify_bitcoin_anchor_with_trusted_tip(&doc, trusted_mainnet_tip.as_deref(), minimum_confirmations)
             })
         }
@@ -744,14 +745,21 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
 }
 
 fn main() {
-    let res = match Cli::parse().cmd {
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        if e.use_stderr() {
+            eprintln!("{}", explorer::terminal_text(&e.to_string()));
+            std::process::exit(e.exit_code());
+        }
+        e.exit()
+    });
+    let res = match cli.cmd {
         Commands::Explore { url, snapshot, expected_sha256 } => {
             let result = explorer::run(
                 url.as_deref(), snapshot.as_deref(), expected_sha256.as_deref(),
                 &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
             );
             if let Err(err) = result {
-                eprintln!("{err}");
+                eprintln!("{}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
                 std::process::exit(1);
             }
             return;
@@ -761,10 +769,10 @@ fn main() {
     };
     match res {
         Ok(val) => {
-            println!("{}", serde_json::to_string_pretty(&val).unwrap());
+            println!("{}", explorer::terminal_text(&serde_json::to_string_pretty(&val).unwrap()));
         }
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
             std::process::exit(1);
         }
     }
