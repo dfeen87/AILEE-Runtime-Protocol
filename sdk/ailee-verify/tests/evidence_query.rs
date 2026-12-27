@@ -253,3 +253,40 @@ fn interchange_query_replays_but_does_not_claim_historical_execution() {
         .into();
     rejected(query("SELECT 1", &args));
 }
+
+#[test]
+fn review_parser_and_cte_budgets_apply_before_stepping() {
+    let args = custody_args();
+    rejected(query(
+        &format!("SELECT {}1{}", "(".repeat(350), ")".repeat(350)),
+        &args,
+    ));
+    let names = (0..40)
+        .map(|i| format!("q{i} AS (SELECT {i})"))
+        .collect::<Vec<_>>();
+    rejected(query(
+        &format!("WITH {} SELECT * FROM q0", names.join(",")),
+        &args,
+    ));
+    for sql in [
+        "SELECT count(*) FROM main.sqlite_schema",
+        "SELECT count(*) FROM temp.sqlite_master",
+        "SELECT * FROM pragma_table_info('anchors')",
+        "SELECT sql FROM sqlite_temp_schema",
+        "SELECT writefile('forbidden','x')",
+        "SELECT 1; /* tail */ PRAGMA database_list",
+        "WITH q AS (SELECT * FROM sqlite_master) SELECT * FROM q",
+    ] {
+        rejected(query(sql, &args));
+    }
+}
+#[test]
+fn review_query_errors_cannot_emit_raw_terminal_sequences() {
+    let output = query(
+        "SELECT \"\u{1b}[31m\u{202e}\" FROM custody_transitions",
+        &custody_args(),
+    );
+    assert!(!output.status.success());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(!message.contains(['\u{1b}', '\u{202e}']));
+}

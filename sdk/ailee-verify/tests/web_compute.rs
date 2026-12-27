@@ -410,3 +410,29 @@ fn cache_capacity_evicts_old_verified_content_and_never_uses_stale_result() {
         1
     );
 }
+
+#[test]
+fn review_receipt_requires_named_request_and_no_escaped_duplicates() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("receipt.json");
+    let mut r = read(&golden());
+    std::fs::write(
+        &p,
+        r.to_string().replace(
+            "\"chunk_bytes\":",
+            r#""chunk_\u0062ytes":512,"chunk_bytes":"#,
+        ),
+    )
+    .unwrap();
+    reject(verify(&snapshot(), &p, "256"));
+    let req = &r["request"];
+    r["request"] = json!([
+        req["workload"],
+        req["policy_sha256"],
+        req["body_sha256"],
+        req["body_bytes"],
+        req["chunk_bytes"]
+    ]);
+    std::fs::write(&p, r.to_string()).unwrap();
+    reject(verify(&snapshot(), &p, "256"));
+}

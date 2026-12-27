@@ -410,7 +410,7 @@ async fn fetch(
         .ok_or_else(|| error("missing host"))?
         .to_owned();
     let client = make_client(host, addresses.clone(), left, tls_config()?)?;
-    let mut response = client
+    let response = client
         .get(url.clone())
         .header(ACCEPT_ENCODING, "identity")
         .header(
@@ -436,20 +436,7 @@ async fn fetch(
         .ok_or_else(|| error("TLS peer certificate unavailable"))?;
     let tls_leaf_certificate_sha256 = sha256_hex(leaf);
     let status_code = response.status().as_u16();
-    let (media_type, length) = validate_headers(response.headers())?;
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| error("HTTPS response incomplete"))?
-    {
-        append_bounded(&mut body, &chunk)?;
-    }
-    need(
-        length.is_none_or(|n| n == body.len()),
-        ERR,
-        "content length mismatch",
-    )?;
+    let (media_type, body) = read_response(response).await?;
     let observed_at_unix_seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| error("local observation clock unavailable"))?
@@ -468,6 +455,24 @@ async fn fetch(
     };
     validate_observation(&observation)?;
     Ok((observation, body))
+}
+
+async fn read_response(mut response: reqwest::Response) -> Result<(Option<String>, Vec<u8>)> {
+    let (media_type, length) = validate_headers(response.headers())?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| error("HTTPS response incomplete"))?
+    {
+        append_bounded(&mut body, &chunk)?;
+    }
+    need(
+        length.is_none_or(|n| n == body.len()),
+        ERR,
+        "content length mismatch",
+    )?;
+    Ok((media_type, body))
 }
 
 fn report(o: &Observation, live: bool, pin: Option<&str>) -> Result<Value> {
@@ -781,9 +786,8 @@ mod tests {
         assert!(append_bounded(&mut body, &[1]).is_err());
         assert_eq!(body.len(), MAX_BODY);
     }
-    #[test]
     #[allow(deprecated)]
-    fn actual_tls_client_does_not_follow_redirect_or_accept_wrong_hostname() {
+    fn tls_case(host: &str, wire: &'static [u8], drip: bool) -> Result<(u16, Vec<u8>)> {
         use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
         use std::{
             io::{Read, Write},
@@ -803,101 +807,204 @@ mod tests {
             }
         }
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        for host in ["web-observation.test", "wrong.web-observation.test"] {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            assert!(!public_ip(addr.ip()));
-            assert!(url_policy(&format!("https://{host}:{}", addr.port())).is_err());
-            let server = rustls::ServerConfig::builder_with_provider(provider.clone())
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert!(!public_ip(addr.ip()));
+        assert!(url_policy(&format!("https://{host}:{}", addr.port())).is_err());
+        let server = rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(leaf.to_vec())],
+                PrivatePkcs8KeyDer::from(key.to_vec()).into(),
+            )
+            .unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(3);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < end =>
+                    {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(e) => panic!("local TLS accept: {e}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut tls = rustls::StreamOwned::new(
+                rustls::ServerConnection::new(Arc::new(server)).unwrap(),
+                stream,
+            );
+            let mut request = Vec::new();
+            let mut buf = [0; 1024];
+            while request.len() < 8192 && !request.ends_with(b"\r\n\r\n") {
+                match tls.read(&mut buf) {
+                    Ok(0) | Err(_) => return false,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            if !request.starts_with(b"GET / HTTP/1.1") {
+                return false;
+            }
+            if drip {
+                for chunk in wire.chunks(8) {
+                    if tls.write_all(chunk).is_err() {
+                        return true;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            } else {
+                let _ = tls.write_all(wire);
+            }
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+            true
+        });
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(CertificateDer::from(ca.to_vec())).unwrap();
+        let config =
+            rustls::ClientConfig::builder_with_details(provider.clone(), Arc::new(FixtureTime))
                 .with_safe_default_protocol_versions()
                 .unwrap()
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![CertificateDer::from(leaf.to_vec())],
-                    PrivatePkcs8KeyDer::from(key.to_vec()).into(),
-                )
-                .unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let server = std::thread::spawn(move || {
-                let end = Instant::now() + Duration::from_secs(3);
-                let stream = loop {
-                    match listener.accept() {
-                        Ok((s, _)) => break s,
-                        Err(e)
-                            if e.kind() == std::io::ErrorKind::WouldBlock
-                                && Instant::now() < end =>
-                        {
-                            std::thread::sleep(Duration::from_millis(5))
-                        }
-                        Err(e) => panic!("local TLS accept: {e}"),
-                    }
-                };
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                stream
-                    .set_write_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                let mut tls = rustls::StreamOwned::new(
-                    rustls::ServerConnection::new(Arc::new(server)).unwrap(),
-                    stream,
-                );
-                let mut request = Vec::new();
-                let mut buf = [0; 1024];
-                while request.len() < 8192 && !request.ends_with(b"\r\n\r\n") {
-                    match tls.read(&mut buf) {
-                        Ok(0) | Err(_) => return false,
-                        Ok(n) => request.extend_from_slice(&buf[..n]),
-                    }
-                }
-                if !request.starts_with(b"GET / HTTP/1.1") {
-                    return false;
-                }
-                tls.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://not-permitted.invalid/\r\nContent-Length: 2\r\nConnection: close\r\n\r\ngo").unwrap();
-                tls.conn.send_close_notify();
-                tls.flush().unwrap();
-                true
-            });
-            let mut roots = rustls::RootCertStore::empty();
-            roots.add(CertificateDer::from(ca.to_vec())).unwrap();
-            let config =
-                rustls::ClientConfig::builder_with_details(provider.clone(), Arc::new(FixtureTime))
-                    .with_safe_default_protocol_versions()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = rt.block_on(async {
+            let left = if drip {
+                Duration::from_millis(160)
+            } else {
+                Duration::from_secs(3)
+            };
+            let client = make_client(host.into(), vec![addr], left, config).unwrap();
+            let resp = client
+                .get(format!("https://{host}:{}/", addr.port()))
+                .send()
+                .await
+                .map_err(|_| error("request rejected"))?;
+            assert_eq!(resp.remote_addr(), Some(addr));
+            assert_eq!(
+                resp.extensions()
+                    .get::<TlsInfo>()
                     .unwrap()
-                    .with_root_certificates(roots)
-                    .with_no_client_auth();
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            let result = rt.block_on(async {
-                let client =
-                    make_client(host.into(), vec![addr], Duration::from_secs(3), config).unwrap();
-                let resp = client
-                    .get(format!("https://{host}:{}/", addr.port()))
-                    .send()
-                    .await;
-                if host == "web-observation.test" {
-                    let resp = resp.unwrap();
-                    assert_eq!(resp.status().as_u16(), 302);
-                    assert_eq!(resp.remote_addr(), Some(addr));
-                    assert_eq!(
-                        resp.extensions()
-                            .get::<TlsInfo>()
-                            .unwrap()
-                            .peer_certificate()
-                            .unwrap(),
-                        leaf
-                    );
-                    assert_eq!(resp.bytes().await.unwrap().as_ref(), b"go");
-                    true
-                } else {
-                    assert!(resp.is_err());
-                    false
-                }
-            });
-            assert_eq!(server.join().unwrap(), result);
+                    .peer_certificate()
+                    .unwrap(),
+                leaf
+            );
+            let status = resp.status().as_u16();
+            let (_, body) = read_response(resp).await?;
+            Ok((status, body))
+        });
+        assert_eq!(server.join().unwrap(), host == "web-observation.test");
+        result
+    }
+    #[test]
+    fn actual_tls_client_does_not_follow_redirect_or_accept_wrong_hostname() {
+        let wire=b"HTTP/1.1 302 Found\r\nLocation: https://not-permitted.invalid/\r\nContent-Length: 2\r\nConnection: close\r\n\r\ngo";
+        assert_eq!(
+            tls_case("web-observation.test", wire, false).unwrap(),
+            (302, b"go".to_vec())
+        );
+        assert!(tls_case("wrong.web-observation.test", wire, false).is_err());
+    }
+
+    #[test]
+    fn review_ambiguous_port_and_malformed_path_escapes() {
+        for bad in [
+            "https://example.org:/",
+            "https://example.org:00443/",
+            "https://example.org/%",
+            "https://example.org/%XZ",
+            "https://example.org/%0d%0a",
+            "https://example.org/%5C",
+        ] {
+            assert!(url_policy(bad).is_err(), "{bad}");
         }
+        assert_eq!(
+            url_policy("https://EXAMPLE.org:443/a%20b")
+                .unwrap()
+                .as_str(),
+            "https://example.org/a%20b"
+        );
+    }
+    #[test]
+    fn review_pinned_resolver_cannot_change_answers_or_mix_ranges() {
+        let v6 = "[2606:4700:4700::1111]:443".parse().unwrap();
+        for bad in [
+            "[::ffff:808:808]:443",
+            "[2002:808:808::1]:443",
+            "[3fff:fff::1]:443",
+            "[2620:4f:8000::1]:443",
+            "[64:ff9b:1::1]:443",
+            "192.88.99.2:443",
+            "100.127.255.255:443",
+            "198.18.0.1:443",
+        ] {
+            assert!(
+                checked_answers(vec![v6, bad.parse().unwrap()]).is_err(),
+                "{bad}"
+            );
+        }
+        let r = PinnedResolver {
+            host: "web-observation.test".into(),
+            addresses: checked_answers(vec![v6]).unwrap(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                rt.block_on(r.resolve("web-observation.test".parse().unwrap()))
+                    .unwrap()
+                    .collect::<Vec<_>>(),
+                vec![v6]
+            );
+        }
+    }
+    #[test]
+    fn review_tls_rejects_additional_codings_close_delimiting_and_truncation() {
+        let check = |wire| tls_case("web-observation.test", wire, false);
+        assert_eq!(
+            check(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")
+                .unwrap()
+                .1,
+            b"ok"
+        );
+        let cases: &[&[u8]]=&[
+          b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+          b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+          b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n0\r\n\r\n",
+          b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok",
+          b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nok",
+          b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nok",
+          b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n",
+          b"HTTP/1.1 204 No Content\r\nContent-Length: 2\r\n\r\nok",
+          b"HTTP/1.1 205 Reset Content\r\nContent-Length: 2\r\n\r\nok",
+          b"HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n",
+        ];
+        let accepted = cases
+            .iter()
+            .enumerate()
+            .filter_map(|(i, w)| check(w).is_ok().then_some(i))
+            .collect::<Vec<_>>();
+        assert!(accepted.is_empty(), "accepted cases {accepted:?}");
+    }
+    #[test]
+    fn review_tls_drip_does_not_renew_absolute_deadline() {
+        let wire=b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n1234567812345678123456781234567812345678123456781234567812345678";
+        assert!(tls_case("web-observation.test", wire, true).is_err());
     }
 }

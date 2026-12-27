@@ -297,3 +297,87 @@ fn comparison_distinguishes_claimed_changes_from_verified_continuity() {
     args[4] = p.to_string_lossy().into();
     reject(cli().args(&args).output().unwrap());
 }
+
+#[test]
+fn review_snapshot_requires_named_objects_even_when_digests_match() {
+    let s = sample();
+    reject(inspect_modified(&json!([
+        s["version"],
+        s["observation"],
+        s["observation_sha256"],
+        s["body_base64"]
+    ])));
+    let mut s = sample();
+    let o = &s["observation"];
+    s["observation"] = json!([
+        o["profile"],
+        o["url"],
+        o["observed_at_unix_seconds"],
+        o["remote_ip"],
+        o["status_code"],
+        o["media_type"],
+        o["body_bytes"],
+        o["body_sha256"],
+        o["tls_leaf_certificate_sha256"],
+        o["redirect_not_followed"]
+    ]);
+    reject(inspect_modified(&s));
+}
+
+#[test]
+fn review_snapshot_rejects_impossible_body_even_with_rehashed_metadata() {
+    for status in [204, 205, 304] {
+        let mut s = sample();
+        s["observation"]["status_code"] = json!(status);
+        rehash(&mut s);
+        reject(inspect_modified(&s));
+    }
+}
+
+#[test]
+fn review_malformed_body_encoding_and_escaped_duplicate_are_refused() {
+    for encoded in ["YQ", "YQ==\n", "YR==", "YQ__", "YQ==="] {
+        let mut s = sample();
+        s["observation"]["body_bytes"] = json!(1);
+        s["observation"]["body_sha256"] = json!(hex::encode(Sha256::digest(b"a")));
+        s["body_base64"] = json!(encoded);
+        rehash(&mut s);
+        reject(inspect_modified(&s));
+    }
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("duplicate");
+    std::fs::write(
+        &path,
+        sample().to_string().replace(
+            "\"status_code\":",
+            r#""status_cod\u0065":404,"status_code":"#,
+        ),
+    )
+    .unwrap();
+    reject(inspect(&path, None));
+}
+
+#[test]
+fn review_sql_does_not_round_claimed_seconds_to_float() {
+    let mut s = sample();
+    s["observation"]["observed_at_unix_seconds"] = json!(u64::MAX);
+    rehash(&mut s);
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("large");
+    std::fs::write(&path, s.to_string()).unwrap();
+    let r = accept(
+        cli()
+            .args([
+                "query",
+                "--sql",
+                "SELECT observed_at_unix_seconds FROM web_evidence",
+                "--",
+                "inspect-web-snapshot",
+                "--snapshot",
+            ])
+            .arg(path)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(r["rows"], json!([[u64::MAX.to_string()]]));
+}

@@ -346,3 +346,87 @@ fn computation_receipt_anchor_is_bound_and_workload_change_clears_it() {
         digest
     );
 }
+
+#[test]
+fn review_bad_parameter_does_not_reexport_old_result_or_binding() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("proof");
+    let r = d.path().join("assessment");
+    let hash = read(&fixture().with_file_name("byte-profile-256-receipt.json"))["receipt_sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    std::fs::write(&p, proof(&hash).0.to_string()).unwrap();
+    for bad in ["11\n257\n", "12\nmissing\nno\n"] {
+        let out = ok(run(
+            start(Some(&fixture())),
+            &format!(
+                "11\n256\n6\n3\n{}\n\n1\n{bad}9\n{}\nSAVE\n0\n",
+                p.display(),
+                r.display()
+            ),
+        ));
+        assert!(out.contains("digest_inclusion_in_supplied_unqualified_chain"));
+        assert!(out.contains("Refused:"));
+        assert!(read(&r)["content_computation_assessment"].is_null());
+        assert!(read(&r)["separate_anchor_assessment"].is_null());
+        std::fs::remove_file(&r).unwrap();
+    }
+}
+
+#[test]
+fn review_bad_minimum_or_target_invalidates_old_anchor() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("proof");
+    std::fs::write(&p, proof(PIN).0.to_string()).unwrap();
+    for (i, bad) in ["1\nfile\n\n0\n", "1\nfile\n\nNaN\n", "3\n", "x\n"]
+        .iter()
+        .enumerate()
+    {
+        let r = d.path().join(i.to_string());
+        let out = ok(run(
+            start(Some(&fixture())),
+            &format!(
+                "6\n1\n{}\n\n1\n6\n{bad}9\n{}\nSAVE\n0\n",
+                p.display(),
+                r.display()
+            ),
+        ));
+        assert!(out.contains("Refused:"));
+        assert!(read(&r)["separate_anchor_assessment"].is_null());
+    }
+}
+
+#[test]
+fn review_web_anchor_denies_duplicate_keys_and_embedded_trust() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("proof");
+    let raw = proof(PIN).0.to_string();
+    for extra in [
+        r#""commitment_\u0068ex":"00","#,
+        r#""trusted_mainnet_tip":"self","#,
+        r#""mainnet_anchored":true,"#,
+    ] {
+        std::fs::write(&p, raw.replacen('{', &format!("{{{extra}"), 1)).unwrap();
+        let out = ok(run(
+            start(Some(&fixture())),
+            &format!("6\n1\n{}\n\n1\n0\n", p.display()),
+        ));
+        assert!(out.contains("Refused:"));
+        assert!(!out.contains("digest_inclusion_in_supplied"));
+    }
+}
+
+#[test]
+fn review_terminal_safe_sql_remains_valid_json() {
+    let out = ok(run(
+        start(Some(&fixture())),
+        "8\nSELECT '\u{202e}\u{1f310}' AS operational_authority\n0\n",
+    ));
+    assert!(!out.contains('\u{202e}'));
+    let raw = out.split_once("{\n  \"columns\"").unwrap().1;
+    let raw = format!("{{\n  \"columns\"{}", raw.split_once("\n}").unwrap().0);
+    let report: Value = serde_json::from_str(&(raw + "\n}")).unwrap();
+    assert_eq!(report["rows"][0][0], "\u{202e}\u{1f310}");
+    assert_eq!(report["operational_authority"], false);
+}

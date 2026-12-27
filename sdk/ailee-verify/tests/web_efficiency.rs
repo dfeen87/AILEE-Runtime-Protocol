@@ -256,3 +256,63 @@ fn meter_wrong_digest_window_gaps_and_untrusted_benchmark_rejected() {
     save(&m, &v);
     reject(assess(&b, &m));
 }
+
+#[test]
+fn review_meter_denies_blank_identifiers_positional_readings_and_scope_overrides() {
+    let d = tempfile::tempdir().unwrap();
+    let b = d.path().join("bench");
+    let m = d.path().join("meter");
+    let report = accept(benchmark("unique", "64", "1", "1"));
+    let data = meter(&report, &save(&b, &report));
+    for (path, bad) in [
+        ("/baseline", json!("cpu_package")),
+        ("/meter_id", json!("  ")),
+        ("/calibration_reference", json!("  ")),
+        ("/baseline/readings/0", json!([0, 2000000])),
+    ] {
+        let mut v = data.clone();
+        if path == "/baseline" {
+            v["baseline"]["scope"] = bad;
+        } else {
+            *v.pointer_mut(path).unwrap() = bad;
+        }
+        save(&m, &v);
+        reject(assess(&b, &m));
+    }
+}
+
+#[test]
+fn review_impossible_cpu_totals_are_not_accepted_as_null_or_matching() {
+    let d = tempfile::tempdir().unwrap();
+    let b = d.path().join("bench");
+    let m = d.path().join("meter");
+    for rounds in ["1", "2"] {
+        let mut report = accept(benchmark("unique", "64", rounds, "1"));
+        report["samples"][0]["process_cpu_ns"] = json!(u64::MAX);
+        report["totals"][0]["process_cpu_ns"] = if rounds == "1" {
+            json!(u64::MAX)
+        } else {
+            Value::Null
+        };
+        save(&m, &meter(&report, &save(&b, &report)));
+        reject(assess(&b, &m));
+    }
+}
+
+#[test]
+fn review_short_arm_utc_collapse_is_not_clock_alignment() {
+    let d = tempfile::tempdir().unwrap();
+    let b = d.path().join("bench");
+    let m = d.path().join("meter");
+    let mut report = accept(benchmark("repeated", "64", "1", "1"));
+    let s = &mut report["samples"][1];
+    s["wall_ns"] = json!(900_000);
+    s["window_end_unix_ns"] = json!(s["window_start_unix_ns"].as_u64().unwrap() + 1);
+    s["process_cpu_ns"] = json!(800_000);
+    report["totals"][1]["wall_ns"] = json!(900_000);
+    report["totals"][1]["process_cpu_ns"] = json!(800_000);
+    let mut pair = meter(&report, &save(&b, &report));
+    pair["comparison"] = window(&report["samples"][1], 2_000_000);
+    save(&m, &pair);
+    reject(assess(&b, &m));
+}
