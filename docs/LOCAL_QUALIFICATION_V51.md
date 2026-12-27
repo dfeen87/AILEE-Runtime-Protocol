@@ -2,7 +2,8 @@
 
 Base `12d541ced4290ec6a89a733c93836dec3ef39db2` includes #284 and #285.
 V51A is `a089f9f9e697f9a544c50dbb9be22d68694a50a9`. V51B is the commit adding
-this report. Both are local review changes. Runtime version remains 50.0.0.
+this report. Both were local review changes measured before version reconciliation,
+when runtime metadata remained 50.0.0. The versioned candidate is 51.0.0.
 
 ## Where to review
 

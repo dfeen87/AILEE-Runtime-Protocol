@@ -14,7 +14,42 @@
 
 ---
 
-Current Version number: 50.0.0
+Current Version number: 51.0.0
+
+## v51.0.0 — Governed Node Operations & Verification Efficiency
+
+ARP 51 extends the dual-clock research runtime with bounded operational
+authority, efficient request-local proof reconstruction and an opt-in
+resource-scheduling pilot. Bitcoin validation and consensus are unchanged.
+
+- **51A — Governed anchoring:** exact, one-shot operator permits, fee ceilings,
+  durable attempt tracking, restart recovery, replacement and selective
+  reorganization evidence. Real transactions were exercised only on
+  disposable regtest; the mainnet submit path remains disabled.
+- **51B — Verification efficiency:** an explicit paired-proof path replays
+  one exact independently pinned context once per request while preserving
+  both complete member verdicts. In 24 matched requests per arm, elapsed
+  time fell 50.5%, measured foreground CPU time fell 52.5%, and native
+  subprocess launches halved. These are local workload measurements, not
+  measured energy savings or Bitcoin node throughput improvements.
+- **51C — Node feedback:** an experimental local scheduler uses bounded
+  read-only node and host observations to pace optional AILEE work;
+  explicit deadlines, bounded queues, fallback and heartbeat independence
+  remain intact. Eighteen isolated regtest trials (5,220 measured RPC
+  requests) established correctness and contention shifting, but did not
+  demonstrate better node responsiveness. The paired 51B comparison
+  baseline remains the default within the pilot; learned advice stays
+  shadow-only.
+
+**Qualification boundary:** 81 new local tests plus prior regression gates.
+No mainnet spend, production-node control, physical energy measurement,
+mainnet-wide efficiency, consensus change or model activation is claimed.
+The verifier and SDK retain their independent versions and frozen contracts.
+
+[Local qualification and benchmarks](docs/LOCAL_QUALIFICATION_V51.md) ·
+[Operator authority](docs/OPERATOR_AUTHORITY_V51A.md) ·
+[Node feedback](docs/LOCAL_FEEDBACK_V51C.md) ·
+[v51 release notes](CHANGELOG.md#v5100--governed-node-operations--verification-efficiency)
 
 ## v50.0.0 — Bitcoin-Anchored Continuity, Evidence Network & Federated Intelligence
 

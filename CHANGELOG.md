@@ -6,6 +6,46 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 
 ## [Unreleased]
 
+## v51.0.0 — Governed Node Operations & Verification Efficiency
+
+### Added
+
+- Separately authorized, bounded regtest anchor handoff with exact signed
+  transaction/commitment context, fee ceilings, durable attempt reservations,
+  one-shot permits, duplicate refusal, crash recovery and reorg reconciliation.
+  No mainnet submission is enabled.
+- Request-local paired compact evidence verification: share an independently
+  pinned replay context within one request and verify both exact member
+  proofs before emitting either verdict. No cross-request verdict cache.
+- Host telemetry with explicit provenance and unavailable-energy handling;
+  bounded opt-in scheduling based on locally selected read-only node
+  observations, hysteresis, queue/deadline bounds and safe baseline fallback.
+- Local causal shadow forecasting with no dispatch or spending authority.
+- Hosted Linux qualification of the 81 new operations tests, including
+  isolated Core regtest gates, alongside the existing V50 matrix and earlier
+  protected regression workflows.
+
+### Measured results and boundaries
+
+- 24 matched requests per arm, identical proof outputs: 50.5% less elapsed
+  time and 52.5% less measured foreground CPU time (22.029 to 10.469 CPU
+  seconds); subprocess launches reduced from 1,344 to 672.
+- 18 isolated regtest comparison trials and 5,220 measured RPC requests:
+  no demonstrated Bitcoin node-side responsiveness gain. Optional work
+  shifted away from busy periods; the paired 51B pilot baseline remains
+  the default, the original individual proof path remains available, and
+  the learned model is not activated.
+- All 81 v51, 296 v50, 140 v49 and 161 v48 local regression cases,
+  11 native dual-clock tests, six Observatory tests and 43 frozen
+  conformance vectors passed on the pre-version candidate with zero skips.
+
+Reliable workload energy was unavailable, so no joule, whole-node energy,
+mainnet performance or Bitcoin mining improvement is claimed. Public Bitcoin
+observation remains read-only; no live funds, production authorization or
+deployment qualified. Existing consensus, frozen wire contracts, standalone
+verifier and SDK releases remain unchanged. Exact versioned-head hosted gates
+are required before merge.
+
 ## v50.0.0 — Bitcoin-Anchored Continuity, Evidence Network & Federated Intelligence
 
 ### Added
