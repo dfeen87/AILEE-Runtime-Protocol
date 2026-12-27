@@ -6,6 +6,53 @@ Note: v1.1.0 was intentionally skipped to align versioning with capability bound
 
 ## [Unreleased]
 
+## v50.0.0 — Bitcoin-Anchored Continuity, Evidence Network & Federated Intelligence
+
+### Added
+
+- Bounded, read-only public mainnet observation with independently retained
+  header/observation pins, contextual proof-of-work and linkage checks,
+  subprocess isolation and failure-closed tip coherence.
+- Separately endorsed synthetic administration, exact native history/custody
+  replay, and domain-separated qualification commitments. One commitment
+  supports multiple candidate transaction IDs with append-only reorg evidence.
+- Signed peer-journal exchange, preserved fork evidence and explicit same-peer
+  equivocation detection, without selecting global truth from peer labels.
+- Actual native cumulative continuity root, outage coalescing, retained
+  snapshot and generation fencing; local Observatory panel separating
+  heartbeat/continuity health, pending age, and current versus historical
+  verified inclusion.
+- Deterministic integer fee/risk advisory using a bounded read-only public fee
+  quote, one retained selection and independent fee/risk limits.
+- Compact two-history evidence batch measured in an actual isolated Bitcoin
+  Core regtest: one 234-vByte transaction carrying a 32-byte commitment;
+  two independently replayed signed histories, four replay records,
+  and 14 native checkpoints (13 local-only). Inclusion 1→0→1.
+- Signed federated cohort and round admission, bounded transport, replay and
+  equivocation controls; deterministic equal-operator robust median with
+  coverage, whole-vector support, movement and model bounds.
+- Causal fixed-point shadow learning and actual historical benchmark: four
+  provider streams, eight local training rounds, 31 untouched decision
+  windows and 30 labels. All three strategies had equal modeled cost and
+  coverage; the federation did not beat the single learner, so activation
+  stays blocked and deterministic 50I remains unchanged.
+- Dedicated hosted V50 qualification workflow, including offline fixtures,
+  Linux isolated Core regtest and local process gates. Public-data probes
+  remain an explicitly optional manual workflow input.
+
+### Qualification boundary
+
+The local A–M gate passed 248 pilot tests, five Observatory tests, the
+native dual-clock and 43 frozen conformance vectors; the pre-version V50
+native candidate separately passed the complete 140-case V49 bridge suite
+without skips. Hosted exact-head qualification and independent hardening
+review remain required. No positive AILEE mainnet inclusion, real funds,
+production uptime, independent host administration, arbitrary operator
+scale, autonomous settlement/retirement, predictive superiority or active
+model is claimed. No change to Bitcoin consensus, released Rust verifier,
+SDK or frozen wire profile; tag, package publication, deployment and merge
+remain separate author-controlled actions.
+
 ## v49.0.0 — Bitcoin-Anchored Dual-Clock Execution Continuity
 
 ### Added

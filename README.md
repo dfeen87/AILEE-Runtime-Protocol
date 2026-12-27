@@ -14,7 +14,52 @@
 
 ---
 
-Current Version number: 49.0.0
+Current Version number: 50.0.0
+
+## v50.0.0 — Bitcoin-Anchored Continuity, Evidence Network & Federated Intelligence
+
+ARP 50 advances the dual-clock research architecture in three independently
+verifiable parts. The off-chain native heartbeat keeps producing a scoped
+cumulative continuity root during simulated external outages; Bitcoin
+observations and external anchoring evidence remain separate.
+
+- **Verification and anchoring (50A–F):** bounded live read-only mainnet
+  header observation through two public sources, separately endorsed
+  synthetic administrative roles, exact signed execution/custody replay,
+  one commitment with multiple candidate transaction IDs, and signed peer
+  reconciliation distinguishing historical Bitcoin view divergence from
+  peer equivocation.
+- **Continuity and fee efficiency (50G–J):** native cumulative checkpoints,
+  snapshot pins and local owner fencing, read-only Network Observatory lag
+  signals, bounded fee/risk advice, and a compact evidence capsule.
+  One actual isolated regtest transaction measured 234 vBytes, committing
+  two separately replayed signed histories, four replayed execution records
+  and 14 selected native checkpoints (13 local-only).
+- **Federated anchor intelligence (50K–M):** pinned cohort enrollment,
+  signed round admission and deterministic replay, equal-operator robust
+  aggregation and causal fixed-point shadow forecasting. A historical test
+  drive used four local provider streams over eight training rounds; the
+  held-out federated model did not outperform the single learner and was not
+  promoted. Deterministic 50I remains unchanged and authoritative as advice.
+
+**Qualification boundary:** local synthetic credentials and isolated regtest
+transactions, not independently administered hosts, positive live AILEE
+mainnet inclusion, production liveness, global non-equivocation or model
+activation. Public explorer observations are not full Bitcoin consensus
+verification. No wallet or signing authority is granted; recurring native
+selection retirement remains future work. Bitcoin consensus is unchanged.
+The released verifier/SDK versions and frozen v1 evidence are unchanged.
+
+[Qualification and remaining gates](docs/V50_LOCAL_QUALIFICATION.md) ·
+[Native continuity](docs/NATIVE_CUMULATIVE_CONTINUITY_V50G.md) ·
+[Local Observatory](web/observatory_v50/index.html) ·
+[Fee-aware advice](docs/FEE_ADVISORY_V50I.md) ·
+[Compact evidence](docs/COMPACT_EVIDENCE_V50J.md) ·
+[Federation admission](docs/FEDERATED_ANCHOR_INTELLIGENCE_V50K.md) ·
+[Robust aggregation](docs/FEDERATED_AGGREGATION_V50L.md) ·
+[Historical shadow benchmark](docs/FEDERATED_SHADOW_V50M.md) ·
+[v50 release notes](CHANGELOG.md#v5000--bitcoin-anchored-continuity-evidence-network--federated-intelligence)
+
 
 ## v49.0.0 — Bitcoin-Anchored Dual-Clock Execution Continuity
 

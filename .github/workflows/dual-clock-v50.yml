@@ -1,0 +1,144 @@
+name: Dual-clock v50 qualification
+
+on:
+  pull_request:
+    paths:
+      - 'pilots/mainnet/**'
+      - 'pilots/bridge/**'
+      - 'pilots/interchange/**'
+      - 'pilots/network/**'
+      - 'pilots/runtime_execution/**'
+      - 'pilots/execution_history/**'
+      - 'sdk/ailee-interop/**'
+      - 'sdk/ailee-verify/**'
+      - 'src/ailee/dual_clock/**'
+      - 'include/ailee/dual_clock/**'
+      - 'src/tools/ailee_dual_clock_cli.cpp'
+      - 'src/heartbeat/**'
+      - 'tests/test_dual_clock.cpp'
+      - 'tests/test_observatory_v50.cjs'
+      - 'web/observatory_v50/**'
+      - 'docs/*V50*.md'
+      - 'CMakeLists.txt'
+      - 'requirements.txt'
+      - 'pyproject.toml'
+      - 'scripts/install_regtest_bitcoin_core.sh'
+      - '.github/workflows/dual-clock-v50.yml'
+  workflow_dispatch:
+    inputs:
+      public_data_gate:
+        description: 'Also qualify live read-only public fee quotes and pinned historical excerpt (Linux)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  dual-clock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # Bind the released bridge verifier exactly as the v49 workflow.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7bd3f6c5b20b5d8f826ebb6b3d87db38481722d2
+          path: v49-verifier-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ pkg-config libssl-dev libcurl4-openssl-dev libzmq3-dev \
+            libjsoncpp-dev libyaml-cpp-dev librocksdb-dev zlib1g-dev libbz2-dev liblz4-dev libsnappy-dev libsecp256k1-dev
+      - name: macOS native dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install pkg-config openssl@3 jsoncpp yaml-cpp rocksdb zeromq secp256k1
+      - name: Qualify V50A–M and frozen evidence
+        shell: bash
+        env:
+          PUBLIC_DATA_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.public_data_gate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          RUN_ROOT="$(mktemp -d)"
+          RUN_ROOT="$(cd "$RUN_ROOT" && pwd -P)"
+          trap 'rm -rf "$RUN_ROOT"' EXIT
+          NODE_SOURCE="$(command -v node)"
+          mkdir -m 0700 "$RUN_ROOT/node-bin"
+          install -m 0500 "$NODE_SOURCE" "$RUN_ROOT/node-bin/node"
+          cmp "$NODE_SOURCE" "$RUN_ROOT/node-bin/node"
+          export PATH="$RUN_ROOT/node-bin:$PATH"
+          python -m venv "$RUN_ROOT/venv"
+          export PATH="$RUN_ROOT/venv/bin:$PATH"
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 AILEE_INTEROP_REQUIRE_HISTORY_TESTS=1
+          unset PYTHONPATH
+          python -m pip install -r requirements.txt 'sdk/ailee-interop[dev]'
+          rustup toolchain install 1.93.1 --profile minimal
+          cargo +1.93.1 install --locked --path v49-verifier-source/sdk/ailee-verify --root "$RUN_ROOT/offline"
+          export BRIDGE_VERIFY="$RUN_ROOT/offline/bin/ailee-verify"
+          test "$("$BRIDGE_VERIFY" --version)" = 'ailee-verify 1.3.0'
+          hashfile() { python -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+          export BRIDGE_VERIFY_SHA256="$(hashfile "$BRIDGE_VERIFY")"
+          BUILD_ARGS=(-DCMAKE_BUILD_TYPE=Release -DAILEE_USE_RUST_PROVER=OFF -DBUILD_TESTS=ON)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            BUILD_ARGS+=("-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)")
+          fi
+          cmake -S . -B "$RUN_ROOT/build" "${BUILD_ARGS[@]}"
+          cmake --build "$RUN_ROOT/build" --target ailee_dual_clock dual_clock_tests --parallel 2
+          export V50_CONTINUITY_CLOCK="$RUN_ROOT/build/ailee_dual_clock"
+          export BRIDGE_CLOCK="$V50_CONTINUITY_CLOCK"
+          export BRIDGE_CLOCK_SHA256="$(hashfile "$BRIDGE_CLOCK")"
+          python -B -m pytest -o addopts='' -q -p no:cacheprovider \
+            --basetemp="$RUN_ROOT/v50" --junitxml="$RUN_ROOT/v50-qualification.xml" pilots/mainnet/tests
+          python - "$RUN_ROOT/v50-qualification.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          tests = list(ET.parse(sys.argv[1]).getroot().iter('testcase'))
+          assert len(tests) >= 248, f'Incomplete V50 suite: {len(tests)}'
+          assert not any(child.tag in {'skipped','failure','error'} for test in tests for child in test)
+          print(f'V50_OFFLINE_QUALIFICATION_PASS {len(tests)} tests, zero skips')
+          PY
+          node --test tests/test_observatory_v50.cjs
+          ctest --test-dir "$RUN_ROOT/build" --no-tests=error --output-on-failure -R '^DualClockTests$'
+          env -i PATH='' "$BRIDGE_VERIFY" conformance --conformance-dir conformance/v1
+          python -B -m pilots.mainnet.tests.qualify_peer_exchange
+          python -B -m pilots.mainnet.tests.qualify_federation
+          python -B -m pilots.mainnet.tests.qualify_federated_aggregation
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # Pinned x86_64 Linux Core; no public listener or real wallet/funds.
+            ./scripts/install_regtest_bitcoin_core.sh "$RUN_ROOT/core"
+            export PATH="$RUN_ROOT/core:$PATH"
+            export CORE_DAEMON_SHA256="$(hashfile "$RUN_ROOT/core/bitcoind")"
+            export CORE_CLI_SHA256="$(hashfile "$RUN_ROOT/core/bitcoin-cli")"
+            python -B -m pilots.mainnet.tests.qualify_rbf
+            python -B -m pilots.mainnet.tests.qualify_observatory
+            python -B -m pilots.mainnet.tests.qualify_evidence_density
+            if [[ "$PUBLIC_DATA_GATE" == true ]]; then
+              # Optional external read-only data; default PR qualification is
+              # deterministic/offline and is not a live provider availability check.
+              python -B -m pilots.mainnet.tests.qualify_fee_policy
+              mkdir "$RUN_ROOT/fee-archive"
+              URL=https://pricing.bitcoin.block.xyz/benchmark_data_2025_jan_jun.zip
+              curl --proto '=https' --fail --silent --show-error --max-time 45 --max-filesize 2300000 \
+                --range 0-2200260 "$URL" -o "$RUN_ROOT/fee-archive/block-range"
+              curl --proto '=https' --fail --silent --show-error --max-time 45 --max-filesize 2100000 \
+                --range 2200202-4297353 "$URL" -o "$RUN_ROOT/fee-archive/provider-range"
+              python -B -m pilots.mainnet.tests.qualify_federated_shadow --archive-dir "$RUN_ROOT/fee-archive"
+            fi
+          fi

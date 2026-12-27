@@ -1,7 +1,7 @@
 # V50 local qualification and independent-review handoff
 
 V50 extends the dual-clock architecture without changing Bitcoin consensus.
-It is a **local candidate**, with version metadata deliberately left at 49.0.0.
+It is a **review candidate**, with release metadata reconciled to 50.0.0 after the A–M local phase gates.
 Do not infer production deployment or qualification from local green gates.
 
 | Phase | Capability and boundary |
