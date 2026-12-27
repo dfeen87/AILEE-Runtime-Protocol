@@ -430,3 +430,27 @@ fn review_terminal_safe_sql_remains_valid_json() {
     assert_eq!(report["rows"][0][0], "\u{202e}\u{1f310}");
     assert_eq!(report["operational_authority"], false);
 }
+
+#[test]
+fn review_direct_anchor_and_its_query_deny_duplicate_commitments() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("proof");
+    let raw = proof(PIN).0.to_string();
+    std::fs::write(
+        &p,
+        raw.replacen('{', r#"{"commitment_\u0068ex":"dead","#, 1),
+    )
+    .unwrap();
+    for source in [false, true] {
+        let mut cmd = cli();
+        if source {
+            cmd.args(["query", "--sql", "SELECT * FROM anchors", "--"]);
+        }
+        let o = cmd
+            .args(["verify-bitcoin-anchor", "--bundle"])
+            .arg(&p)
+            .output()
+            .unwrap();
+        assert!(!o.status.success() && o.stdout.is_empty());
+    }
+}

@@ -261,11 +261,15 @@ fn review_parser_and_cte_budgets_apply_before_stepping() {
         &format!("SELECT {}1{}", "(".repeat(350), ")".repeat(350)),
         &args,
     ));
-    let names = (0..40)
-        .map(|i| format!("q{i} AS (SELECT {i})"))
+    // The SQLite budget counts expanded CTEs. Unused declarations do not consume it.
+    let names = (1..20)
+        .map(|i| format!("q{i} AS (SELECT x FROM q{})", i - 1))
         .collect::<Vec<_>>();
     rejected(query(
-        &format!("WITH {} SELECT * FROM q0", names.join(",")),
+        &format!(
+            "WITH q0 AS (SELECT 0 x), {} SELECT * FROM q19",
+            names.join(",")
+        ),
         &args,
     ));
     for sql in [
@@ -289,4 +293,19 @@ fn review_query_errors_cannot_emit_raw_terminal_sequences() {
     assert!(!output.status.success());
     let message = String::from_utf8(output.stderr).unwrap();
     assert!(!message.contains(['\u{1b}', '\u{202e}']));
+}
+
+#[test]
+fn review_one_line_diagnostics_and_safe_usage_errors() {
+    let output = query("SELECT \"\nFAKE\"", &custody_args());
+    assert!(!output.status.success());
+    assert_eq!(String::from_utf8(output.stderr).unwrap().lines().count(), 1);
+    let o = cli()
+        .args(["explore", "--bad\u{1b}[31m\u{202e}"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(!String::from_utf8(o.stderr)
+        .unwrap()
+        .contains(['\u{1b}', '\u{202e}']));
 }

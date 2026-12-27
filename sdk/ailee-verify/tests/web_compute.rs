@@ -436,3 +436,40 @@ fn review_receipt_requires_named_request_and_no_escaped_duplicates() {
     std::fs::write(&p, r.to_string()).unwrap();
     reject(verify(&snapshot(), &p, "256"));
 }
+
+#[test]
+fn review_rejected_import_never_enters_cache_even_on_existing_hit() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("bad");
+    let dest = d.path().join("assessment");
+    let mut bad = read(&golden());
+    bad["result"]["byte_histogram"][1] = json!(777);
+    coherent_rehash(&mut bad);
+    std::fs::write(&p, bad.to_string()).unwrap();
+    let text = explore(
+        &snapshot(),
+        &format!(
+            "12\n{0}\n256\n11\n256\n12\n{0}\n256\n11\n256\n9\n{1}\nSAVE\n0\n",
+            p.display(),
+            dest.display()
+        ),
+    );
+    assert_eq!(text.matches("differs from deterministic replay").count(), 2);
+    assert_eq!(text.matches("Assessment: computed_here").count(), 1);
+    assert_eq!(
+        text.matches("Assessment: locally_verified_content_cache_hit")
+            .count(),
+        1
+    );
+    let r = read(&dest);
+    let a = &r["content_computation_assessment"];
+    assert_eq!(a["receipt"], read(&golden()));
+    for k in [
+        "operational_authority",
+        "independent_replay_performed_this_action",
+        "original_remote_execution_verified",
+        "bitcoin_anchor_verified",
+    ] {
+        assert_eq!(a[k], false);
+    }
+}
