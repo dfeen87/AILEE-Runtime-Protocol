@@ -32,9 +32,11 @@ Mainnet observation is read-only in v50, transaction qualification is
 isolated regtest, and learned fee models remain shadow-only.
 
 See the [v50 technical qualification](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/0dc9ab0/docs/V50_LOCAL_QUALIFICATION.md)
-for architecture, evidence and qualification boundaries. The crate's
-discovery keywords now emphasize Bitcoin, cryptography, verification and
-verifiable histories.
+for architecture, evidence and qualification boundaries.
+
+**Technical topics:** AILEE, Bitcoin, cryptography, verification, verifiable
+histories, deterministic CBOR, Ed25519, ML-DSA, transparency, and
+cryptographic continuity.
 
 ## What's new in 1.4.0
 
