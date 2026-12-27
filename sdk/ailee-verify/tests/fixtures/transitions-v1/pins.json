@@ -1,0 +1,12 @@
+{
+  "custodian_key": "04182431c25546a537827cd1717cf619253794656d5ee3688d58cdf47d106c71",
+  "custodian_id": "cust-c",
+  "run_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "peer_id": "a",
+  "enrollment_digest": "298c5335473b8efa6528e0732dce745f0145451c49a3d6df75e0f9da8a8d037a",
+  "retained_seq": 1,
+  "retained_digest": "f8a124b61adfa58cd3b98e8948feb414d71debfe9ebf1703a6f0ec8a0007e9f4",
+  "expected_head_seq": 11,
+  "expected_head_digest": "21dc05143fd316257874ac1d55b632024ec875bf6a49d73702984bf8ce4b027b",
+  "target_sha256": "97e316a4b797769151bf8a04a8105f9bc5dfc34beeacfeaacaa3de8598b6431d"
+}

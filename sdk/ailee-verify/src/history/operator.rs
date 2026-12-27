@@ -34,7 +34,10 @@ pub(super) struct Trust {
 
 impl Trust {
     pub(super) fn read(path: &Path, expected_hash: &str, history_id: &str) -> Result<Self> {
-        let pins = read_cbor(path, 1024)?;
+        Self::parse(read_cbor(path, 1024)?, expected_hash, history_id)
+    }
+
+    pub(super) fn parse(pins: Cbor, expected_hash: &str, history_id: &str) -> Result<Self> {
         need(
             hex::encode(sha256_bytes(&encode_cbor(&pins)?)) == expected_hash,
             TRUST,
