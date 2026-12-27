@@ -137,6 +137,7 @@ fn export_new(path: &Path, value: &Value) -> Result<()> {
 
 #[derive(Default)]
 struct Session {
+    offline_only: bool,
     current: Option<WebCapture>,
     comparison: Option<Value>,
     anchor: Option<Value>,
@@ -392,6 +393,11 @@ fn action(
     }
     match choice {
         "1" => {
+            need(
+                !state.offline_only,
+                ERR,
+                "network observation disabled in package explorer",
+            )?;
             let url = ask!("Public HTTPS URL (blank cancels): ", 2048);
             if url.is_empty() {
                 return Ok(true);
@@ -473,7 +479,10 @@ fn action(
                 state.computation.as_ref().map(|(r, _)| r),
                 target,
                 &bytes,
-                optional_pin(&tip),
+                optional_pin(&tip).map_or(
+                    crate::web_anchor::Tip::Unqualified,
+                    crate::web_anchor::Tip::Mainnet,
+                ),
                 minimum,
             )?;
             show_anchor(out, &anchor)?;
@@ -623,6 +632,36 @@ pub fn run(
         )?;
         state.replace(web_observation::load_snapshot(path, pin)?);
     }
+    session(state, input, out)
+}
+
+pub fn open_package(
+    package: crate::web_package::Verified,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    write_line(
+        out,
+        &format!("Offline package commitment matched: {}", package.commitment),
+    )?;
+    let mut cache = Cache::default();
+    cache.admit(package.receipt.clone());
+    let state = Session {
+        offline_only: true,
+        cache,
+        current: Some(package.capture),
+        computation: Some((package.receipt, "independently_replayed_here")),
+        anchor: package.anchor,
+        ..Session::default()
+    };
+    show_computation(out, &state.computation_report()?)?;
+    if let Some(anchor) = &state.anchor {
+        show_anchor(out, anchor)?;
+    }
+    session(state, input, out)
+}
+
+fn session(mut state: Session, input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
     write_line(
         out,
         "AILEE evidence explorer | Observed content is not verified truth.",
@@ -630,8 +669,16 @@ pub fn run(
     if let Some(c) = &state.current {
         show_summary(out, c)?;
     }
+    let menu = if state.offline_only {
+        MENU.replace(
+            "Observe a public HTTPS URL (one explicit GET)",
+            "Network observation disabled (offline package session)",
+        )
+    } else {
+        MENU.to_owned()
+    };
     for _ in 0..MAX_ACTIONS {
-        write_line(out, MENU)?;
+        write_line(out, &menu)?;
         if let Some(c) = &state.current {
             let status = terminal_text(
                 c.report()["observation"]["url"]

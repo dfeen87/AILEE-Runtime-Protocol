@@ -69,12 +69,19 @@ fn proof_document(bytes: &[u8]) -> Result<Value> {
     serde_json::to_value(p).map_err(|_| err("cannot encode anchor"))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Tip<'a> {
+    Unqualified,
+    Mainnet(&'a str),
+    Synthetic(&'a str),
+}
+
 pub(crate) fn bind_anchor(
     c: &WebCapture,
     computation: Option<&VerifiedReceipt>,
     target: &str,
     bytes: &[u8],
-    tip: Option<&str>,
+    tip: Tip<'_>,
     minimum: u64,
 ) -> Result<Value> {
     let report = c.report();
@@ -97,7 +104,31 @@ pub(crate) fn bind_anchor(
         _ => return Err(err("unknown anchor binding target")),
     };
     let doc = proof_document(bytes)?;
-    let proof = verify_bitcoin_anchor_with_trusted_tip(&doc, tip, minimum)?;
+    let mainnet = match tip {
+        Tip::Mainnet(t) => Some(t),
+        Tip::Unqualified => None,
+        Tip::Synthetic(t) => {
+            need(
+                doc["headers_hex"].as_array().is_some_and(|h| h.len() == 1),
+                ERR,
+                "expected a single synthetic header",
+            )?;
+            let raw = ailee_verify::crypto::decode_hex_exact(
+                doc["headers_hex"][0].as_str().unwrap_or(""),
+                Some(80),
+            )?;
+            let header = ailee_verify::bitcoin::parse_header(&raw)?;
+            let mut hash = header.hash_le;
+            hash.reverse();
+            need(
+                header.bits == 0x207fffff && hex::encode(hash) == t,
+                ERR,
+                "synthetic tip mismatch",
+            )?;
+            None
+        }
+    };
+    let proof = verify_bitcoin_anchor_with_trusted_tip(&doc, mainnet, minimum)?;
     need(
         proof["verified"] == true && proof["commitment_hex"] == expected,
         ERR,
@@ -108,7 +139,10 @@ pub(crate) fn bind_anchor(
     Ok(json!({
         "version": "ailee-web-anchor-binding/1",
         "assessment": if proof["mainnet_anchored"] == true { "digest_inclusion_at_caller_pinned_mainnet_tip" }
+            else if matches!(tip,Tip::Synthetic(_)) {"digest_inclusion_at_pinned_synthetic_tip_only"}
             else { "digest_inclusion_in_supplied_unqualified_chain" },
+        "synthetic_tip": match tip {Tip::Synthetic(t)=>Some(t),_=>None},
+        "bitcoin_finality_verified":false,
         "binding_target": target,
         "expected_digest": expected,
         "current_observation_sha256": report["observation_sha256"],

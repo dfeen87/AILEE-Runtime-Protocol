@@ -15,7 +15,7 @@ pub mod efficiency;
 
 const ERR: &str = "ERR_WEB_COMPUTATION";
 const VERSION: &str = "ailee-web-computation-receipt/1";
-const WORKLOAD: &str = "ailee-web-byte-profile/1";
+pub(crate) const WORKLOAD: &str = "ailee-web-byte-profile/1";
 const POLICY: &str = "ailee-web-byte-profile/1;max-body=1048576;chunk=power-of-two-256..65536;histogram=256-byte-values;ascii-printable=32..126;ascii-whitespace=9,10,11,12,13,32;lf=10;nul=0;utf8=strict;tree=sha256-indexed-len-leaves-ordered-pair-duplicate-last-empty-domain;root=body-length-chunk-size-leaf-count-tree;no-network,no-code-execution,no-authority";
 const MAX_BODY: usize = 1024 * 1024;
 pub(crate) const MAX_RECEIPT: u64 = 32768;
@@ -295,7 +295,7 @@ pub(crate) struct Cache {
     evictions: u64,
 }
 impl Cache {
-    fn admit(&mut self, receipt: VerifiedReceipt) {
+    pub(crate) fn admit(&mut self, receipt: VerifiedReceipt) {
         self.entries
             .retain(|old| old.0.request_sha256 != receipt.0.request_sha256);
         if self.entries.len() >= CACHE_CAP {

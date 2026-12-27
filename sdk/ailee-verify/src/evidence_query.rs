@@ -290,6 +290,7 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         source,
         "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots"
     );
+    let package = source == "verify-web-package";
     let computation = matches!(source, "verify-web-computation" | "local-web-computation");
     let projection = if web {
         Projection::Observation
@@ -299,7 +300,31 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         Projection::Native
     };
     flatten(&db, &report, "", &mut 0, projection)?;
-    if computation {
+    if package {
+        let observation = &report["computation_report"]["input_observation_report"];
+        flatten(&db, observation, "", &mut 0, Projection::Observation)?;
+        project_web(&db, observation, "single")?;
+        flatten(
+            &db,
+            &report["computation_report"],
+            "",
+            &mut 0,
+            Projection::Computation,
+        )?;
+        if let Some(binding) = report["separate_anchor_assessment"].as_object() {
+            project_anchor(
+                &db,
+                &binding["native_anchor_verification"],
+                binding["binding_target"].as_str().unwrap_or("anchor"),
+            )?;
+        }
+    }
+    if computation || package {
+        let report = if package {
+            &report["computation_report"]
+        } else {
+            &report
+        };
         let receipt = &report["receipt"];
         let req = |name: &str| sql_value(&receipt["request"][name]);
         let res = |name: &str| sql_value(&receipt["result"][name]);
@@ -494,7 +519,13 @@ pub fn query(source: &str, report: Value, custody: Vec<Value>, sql: &str) -> Res
         output.push(out);
     }
     need(Instant::now() < deadline, ERR, "query time budget exceeded")?;
-    if computation {
+    if package {
+        Ok(json!({
+            "version":"ailee-web-package-query/1","source_verifier":source,
+            "package_report":report,"query_result_is_derived_not_proof":true,"operational_authority":false,
+            "columns":columns,"rows":output,"row_count":output.len(),
+        }))
+    } else if computation {
         Ok(json!({
             "version":"ailee-web-computation-query/1","source_computation":source,
             "computation_report":report,"query_result_is_derived_not_proof":true,"operational_authority":false,

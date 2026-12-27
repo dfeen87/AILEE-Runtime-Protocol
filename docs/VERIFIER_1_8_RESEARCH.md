@@ -784,3 +784,12 @@ and a known varying-power trapezoid integral. Tests use synthetic
 meter readings, not measured power. Runtime metadata remains 51.0.0,
 verifier release version remains 1.7.0, and dependency lockfile is
 unchanged. No hosted or independent review yet.
+
+## Local follow-up review and 1.8F
+
+The [1.8A–E review](VERIFIER_1_8_REVIEW.md) describes the corrected
+transport, evidence, session, query and measurement boundaries. The
+[portable web evidence v1 profile](../sdk/ailee-verify/WEB_PACKAGE_V1.md)
+specifies the offline sender and recipient commands, exact byte framing,
+public fixture commitment, caller-selected pins and evidence limits.
+These additions leave release versions and frozen specifications unchanged.

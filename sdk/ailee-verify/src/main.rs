@@ -23,6 +23,7 @@ mod web_observation;
 mod web_compute;
 mod web_io;
 mod web_anchor;
+mod web_package;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -40,6 +41,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Export checked exact snapshot, receipt and optional proof bytes to a new offline package.
+    ExportWebPackage(web_package::Export),
+    /// Verify a portable package offline using caller-selected pins and workload.
+    VerifyWebPackage(web_package::Verify),
     /// Compare baseline, fixed FIFO and research adaptive caching on explicit synthetic mixed traces.
     BenchmarkWebEfficiency {
         #[arg(long, value_enum, default_value = "mixed")]
@@ -596,6 +601,11 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        Commands::ExportWebPackage(args) => web_package::export(args),
+        Commands::VerifyWebPackage(args) => {
+            need(!args.explore, "ERR_QUERY_SOURCE", "interactive mode is not a query source")?;
+            web_package::verify(&args)?.report()
+        }
         Commands::BenchmarkWebEfficiency { scenario, body_bytes, rounds, repetitions } =>
             web_compute::efficiency::benchmark(scenario,body_bytes,rounds,repetitions),
         Commands::AssessWebEnergy { benchmark, meter } =>
@@ -725,7 +735,7 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
     // Exclude conformance (can write output), wire (can return rejection reports),
     // and all unrelated commands. Only native verification or explicit web observations enter the projection.
     need(matches!(name.as_str(),
-        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" |
+        "inspect-url" | "inspect-web-snapshot" | "compare-web-snapshots" | "verify-web-computation" | "verify-web-package" |
         "verify-custody-transitions" | "verify-custody-chain" |
         "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
         "verify-history-interchange" | "verify-operator-history" |
@@ -753,6 +763,16 @@ fn main() {
         e.exit()
     });
     let res = match cli.cmd {
+        Commands::VerifyWebPackage(args) if args.explore => {
+            let result = web_package::verify(&args).and_then(|package| explorer::open_package(
+                package, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
+            ));
+            if let Err(err) = result {
+                eprintln!("{}", explorer::terminal_text(&err.to_string()));
+                std::process::exit(1);
+            }
+            return;
+        }
         Commands::Explore { url, snapshot, expected_sha256 } => {
             let result = explorer::run(
                 url.as_deref(), snapshot.as_deref(), expected_sha256.as_deref(),
