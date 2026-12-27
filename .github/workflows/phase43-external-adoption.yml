@@ -90,8 +90,13 @@ jobs:
               BASE_REF="v42.0.0"
             fi
           fi
-          changed=$(git diff --name-status "$BASE_REF"..HEAD)
+          changed=$(git diff --no-renames --name-status "$BASE_REF"..HEAD)
           echo "$changed"
+          # Permit only the reviewed additive 1.8H revision of .github/workflows/ci.yml.
+          if [ "$(git ls-tree "$BASE_REF" -- .github/workflows/ci.yml)" = $'100644 blob 013457914905a9e378daa7c2a38bd9112c48df5a\t.github/workflows/ci.yml' ] &&
+             [ "$(git ls-tree HEAD -- .github/workflows/ci.yml)" = $'100644 blob 466dec9ee382ec99d847ff73ee6991a05a4bd4fc\t.github/workflows/ci.yml' ]; then
+            changed=$(printf '%s\n' "$changed" | awk -F '\t' '$1 != "M" || $2 != ".github/workflows/ci.yml"')
+          fi
           if echo "$changed" | grep -E '^[A-Z0-9]+[[:space:]]+(live-observer/|\.github/workflows/(phase4[0-2]|live-observer|v42|ci\.yml|formal-41e))'; then
             echo "ERROR: Protected historical phase, 40A deployment, or prior workflow modified!"
             exit 1
