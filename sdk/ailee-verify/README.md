@@ -1,8 +1,44 @@
-# `ailee-verify` (`v1.6.0`)
+# `ailee-verify` (`v1.7.0`)
 
 Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## Research foundations & scientific publications
+
+The AILEE research series is publicly available on Zenodo. These three technical
+reports document the architecture, mathematical foundations, qualification methods,
+experimental results, and explicit verification boundaries, from the original
+dual-clock concept to the current runtime and independently versioned verifier. Each
+report has a DOI for citation and reproducibility.
+
+1. [Beyond the Blockchain Clock: Dual-Clock Governance and Verifiable Execution Evidence in Distributed Systems](https://doi.org/10.5281/zenodo.25607861) — v39.0.0–v39.1.0; the dual-clock foundation and Network Observatory.
+2. [Evidence Without Authority on Untrusted Networks: Layered Transparency, Continuity, and Federated Idempotency in the AILEE Runtime Protocol](https://doi.org/10.5281/zenodo.25637669) — v40.0.0–v43.0.0; transparency, crash recovery, durable dispatch, witness quorum analysis, and the frozen adoption kit.
+3. [Evidence Without Authority II: Bitcoin-Anchored Verifiable Execution Histories, Dual-Clock Continuity, and Adaptive Distributed Intelligence](https://doi.org/10.5281/zenodo.25693764) — v44.0.0–v51.0.0, including ailee-verify 1.7.0 qualification; independent replay, custody, reorganization-aware anchoring, compact evidence, and adaptive intelligence.
+
+These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
+
+## What's new in 1.7.0
+
+Version 1.7.0 adds `verify-custody-transitions`, an independent native Rust
+verifier for the **closed v48 first-import recovery trace**
+(`ailee-custody-transitions/1`). It moves beyond signed receipt ancestry:
+the verifier authenticates eleven contiguous receipts, the independently
+pinned enrollment and witness, and reconstructs ten exact state snapshots
+covering a disable/re-enable generation rotation, one index and one package
+reservation, interrupted import intent, recovery round and a single durable
+accepted-version advance. Both endpoint receipt pins and the expected
+import-row digest must be selected outside the evidence.
+
+This is not a general interpreter for all v48 transitions. Other trace shapes
+refuse. A positive verdict establishes consistency of this supplied trace
+with its closed state-transition profile; it does not establish live permit
+consumption, actual import or execution, real-time deadlines, listener
+ownership, current freshness, package replay, decision correctness, operational
+configuration, authority or independence. The existing receipt-only command
+and its explicit unverified semantics remain unchanged.
+
+See [the 1.7.0 verifier qualification](https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/docs/VERIFIER_1_7_RELEASE.md).
 
 ## What's new in 1.6.0
 
@@ -87,7 +123,7 @@ during verification, or an account. Installation needs Cargo and access to
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.6.0 --locked
+cargo install ailee-verify --version 1.7.0 --locked
 ailee-verify --version
 ailee-verify --help
 ```
@@ -98,8 +134,8 @@ To build from the repository instead, from its root:
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
-The verifier has its own release numbering. Version 1.6.0 adds offline
-compact pair membership verification without changing Runtime Protocol
+The verifier has its own release numbering. Version 1.7.0 adds bounded
+offline custody-transition verification without changing Runtime Protocol
 51.0.0, the frozen Wire Spec v1, the v48 operator artifact pin to 1.2.0,
 or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier
 requires a separately authorized and qualified configuration change.
@@ -129,6 +165,7 @@ appears in the evidence being verified.
 | `verify-operator-history` | Local operator history CBOR + trust pins | Authentication, replay and optional retained/witness/anchor checks |
 | `verify-history-interchange` | Portable history package + trust pins | Independently replayed bounded history and optional evidence checks |
 | `verify-custody-chain` | Retained receipt + contiguous signed custody receipts | Signatures, scope, anchored ancestry and continuity; not freshness or execution |
+| `verify-custody-transitions` | Eleven receipts, enrollment, ten exact snapshots and independent endpoint/target pins | Closed first-import recovery trace semantics; not live authority or execution |
 
 ### Wire, public evidence, and disclosure
 
@@ -469,3 +506,49 @@ ailee-verify verify-custody-chain \
 Expected: three verified receipts, two extension steps, terminal pin matched,
 with all live freshness/execution/authority nonclaims false. The corresponding
 `fixture-pins.json` is a convenience for testing only.
+
+
+### Native v48 custody recovery transitions (1.7.0)
+
+From a repository checkout, this fixed public lab fixture demonstrates the
+supported profile. The separate fixture pins are intentionally published
+for reproducibility; obtain real deployment pins independently, never from
+the untrusted evidence. Both endpoint sequences (1 and 11) and the target
+canonical import-row SHA-256 are mandatory.
+
+```sh
+F=sdk/ailee-verify/tests/fixtures/transitions-v1
+ailee-verify verify-custody-transitions \
+  --evidence "$F/evidence.json" \
+  --custodian-key 04182431c25546a537827cd1717cf619253794656d5ee3688d58cdf47d106c71 \
+  --custodian-id cust-c \
+  --run-id dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd \
+  --peer-id a \
+  --enrollment-digest 298c5335473b8efa6528e0732dce745f0145451c49a3d6df75e0f9da8a8d037a \
+  --retained-seq 1 \
+  --retained-digest f8a124b61adfa58cd3b98e8948feb414d71debfe9ebf1703a6f0ec8a0007e9f4 \
+  --expected-head-seq 11 \
+  --expected-head-digest 21dc05143fd316257874ac1d55b632024ec875bf6a49d73702984bf8ce4b027b \
+  --target-sha256 97e316a4b797769151bf8a04a8105f9bc5dfc34beeacfeaacaa3de8598b6431d
+```
+
+Expect `custody_chain_verified`, `transition_semantics_verified`,
+`retained_anchor_matched` and `expected_head_matched` to be true,
+`state_snapshots_verified: 10`, `control_transitions_verified: 2`,
+`attempt_reservations_verified: 2`, `recovery_rounds_verified: 1` and
+`accepted_version_advances: 1`. The result identifies the closed
+`transition_scope`. `rpc_permit_consumption_verified`,
+`listener_epoch_verified`, `clock_timing_verified`,
+`package_replay_verified`, `decision_correctness_verified`,
+`import_execution_verified`, `operational_authority`,
+`operational_configuration_verified`, `runtime_callback_trace_verified`
+and `independence_proven` remain false. No network call or retained-state
+write is made.
+
+The evidence is canonical compact ASCII JSON containing the public enrollment,
+signed receipts and exact runtime snapshot strings (up to 256 KiB). Each
+snapshot is bounded to 16 KiB. Unrecognized, partial, reordered or altered
+traces refuse, including internally rehashed validly signed contradictions.
+The fixture represents an isolated single-host synthetic-role lab; see the
+qualification document for the regeneration procedure and the scope of the
+new verdict.

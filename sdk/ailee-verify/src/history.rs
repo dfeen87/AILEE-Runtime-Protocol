@@ -512,3 +512,16 @@ fn verify_prefix_value(
         heads,
     })
 }
+
+/// Reuse the operator policy reconstruction on enrollment-pinned CBOR bytes.
+pub(crate) fn custody_trust(
+    raw: &[u8], expected: &str, id: &str, policy: &str, witness: &str, custodian: &str,
+) -> Result<bool> {
+    let doc = decode_cbor_with_bounds(raw, false, 1024, 0, 16)?;
+    need(encode_cbor(&doc)? == raw && hex::encode(bytes(&doc, "policy_digest", 32)?) == policy,
+         "ERR_OPERATOR_TRUST", "noncanonical trust or policy mismatch")?;
+    let trust = operator::Trust::parse(doc, expected, id)?;
+    trust.witness_key(witness)?;
+    trust.witness_key(custodian)?;
+    Ok(trust.catalog)
+}

@@ -8,6 +8,9 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
+mod transitions;
+pub use transitions::verify_custody_transitions;
+
 const RECEIPT_VERSION: &str = "ailee-continuity-receipt/1";
 const RECORD_VERSION: &str = "ailee-continuity-record/1";
 const RECORD_DOMAIN: &[u8] = b"ailee-continuity-1/record\0";
@@ -416,6 +419,10 @@ pub fn verify_custody_chain(path: &Path, pins: &CustodyPins) -> Result<Value> {
         .map_err(|e| VerifyError::new("ERR_CUSTODY_INPUT", e.to_string()))?;
     let receipts: Vec<Receipt> =
         serde_json::from_slice(&raw).map_err(|e| VerifyError::new(SHAPE, e.to_string()))?;
+    authenticate(&receipts, pins)
+}
+
+fn authenticate(receipts: &[Receipt], pins: &CustodyPins) -> Result<Value> {
     need(
         (1..=MAX_RECEIPTS).contains(&receipts.len()),
         SHAPE,
