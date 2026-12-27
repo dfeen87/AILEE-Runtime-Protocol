@@ -168,3 +168,24 @@ def test_worker_authority_flags_are_exact_booleans(field):
     report[field] = 0
     with pytest.raises(ob.Hold):
         ob.validate_worker_output(cv.canonical(report) + b"\n")
+
+
+@pytest.mark.parametrize("feed", ["fee", "observer"])
+def test_short_http_body_is_not_a_complete_response(monkeypatch, feed):
+    from pilots.mainnet import fee_policy
+    from pilots.mainnet.tests.test_fee_policy import quote
+    from unittest.mock import MagicMock
+    body = bytes.fromhex(json.loads(quote())["body_hex"]) if feed == "fee" else b"981744"
+    connection = MagicMock()
+    response = connection.getresponse.return_value.__enter__.return_value
+    response.status = 200
+    response.getheader.side_effect = lambda k, default=None: str(len(body)+1) if k == "Content-Length" else default
+    response.read.return_value = body
+    monkeypatch.setattr(ob.http.client, "HTTPSConnection", lambda *_a, **_kw: connection)
+    if feed == "fee":
+        with pytest.raises(cv.ViewRefused):
+            fee_policy.fetch_body()
+    else:
+        with pytest.raises(ob.Hold):
+            ob.http_get(ob.SOURCES[0], "/blocks/tip/height", 32, time.monotonic()+2)
+    connection.close.assert_called_once()

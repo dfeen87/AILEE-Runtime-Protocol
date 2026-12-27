@@ -166,7 +166,7 @@ def fetch_body():
             length=r.getheader("Content-Length")
             require(length is None or (length.isascii() and length.isdigit() and len(length)<=8 and int(length)<=MAX_BODY),"ERR_FEE_HTTP")
             body=r.read(MAX_BODY+1)
-            require(0<len(body)<=MAX_BODY,"ERR_FEE_HTTP")
+            require(0<len(body)<=MAX_BODY and (length is None or len(body)==int(length)),"ERR_FEE_HTTP")
             return body
     finally:conn.close()
 

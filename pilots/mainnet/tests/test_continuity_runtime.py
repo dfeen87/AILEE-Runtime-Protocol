@@ -200,3 +200,27 @@ def test_legacy_refuses_unowned_partial_components(clock, tmp_path):
     (state / "heartbeat.ckpt").write_bytes(b"partial")
     run(clock, "--state-dir", state, ok=False)
     assert (state / "heartbeat.ckpt").read_bytes() == b"partial"
+
+
+@pytest.mark.parametrize("options", [
+    ("--continuity-scope", ""),
+    ("--continuity-scope", SCOPE, "--continuity-state-pin", ""),
+    ("--continuity-scope", SCOPE, "--continuity-scope", OTHER),
+    ("--continuity-scope", SCOPE, "--fast-ticks", "50oops"),
+    ("--continuity-scope", SCOPE, "--required-confs", "-2"),
+])
+def test_invalid_explicit_owner_options_cannot_start_new_state(clock, tmp_path, options):
+    state = tmp_path / "missing"
+    run(clock, "--state-dir", state, *options, ok=False)
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("name", ["runtime_meta.json", "heartbeat.ckpt", "journal.json", "checkpoints.json"])
+def test_truncation_never_publishes_or_repairs(clock, tmp_path, name):
+    args = ("--continuity-scope", SCOPE, "--state-dir", tmp_path)
+    report = run(clock, *args, "--select-continuity-tip")
+    target = tmp_path / name
+    target.write_bytes(target.read_bytes()[:12])
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    run(clock, *args, "--continuity-state-pin", report["continuity_snapshot_pin"], ok=False)
+    assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}

@@ -2,6 +2,7 @@
 #include "ailee/dual_clock/BitcoinRpcObserver.hpp"
 #include <filesystem>
 #include <algorithm>
+#include <charconv>
 #include <iomanip>
 #include <iostream>
 #include <json/json.h>
@@ -110,18 +111,37 @@ int main(int argc, char* argv[]) {
             }
             return argv[++i];
         };
+        auto unsigned_value = [&](const char* name) {
+            const auto text = next(name);
+            uint64_t value = 0;
+            const auto end = text.data() + text.size();
+            const auto parsed = std::from_chars(text.data(), end, value);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) {
+                std::cerr << "Invalid unsigned value for " << name << "\n";
+                std::exit(2);
+            }
+            return value;
+        };
+        auto owner_option = [&](std::string& field) {
+            const auto value = next(arg.c_str());
+            if (value.empty() || !field.empty()) {
+                std::cerr << "Empty or repeated " << arg << "\n";
+                std::exit(2);
+            }
+            field = value;
+        };
         if (arg == "--mode") mode_str = next("--mode");
         else if (arg == "--rpc-url") rpc_url = next("--rpc-url");
         else if (arg == "--cookie-file") cookie_file = next("--cookie-file");
         else if (arg == "--zmq-endpoint") zmq_endpoint = next("--zmq-endpoint");
-        else if (arg == "--state-dir") state_dir = next("--state-dir");
+        else if (arg == "--state-dir") owner_option(state_dir);
         else if (arg == "--replay") replay_file = next("--replay");
-        else if (arg == "--continuity-scope") continuity_scope = next("--continuity-scope");
-        else if (arg == "--continuity-state-pin") continuity_pin = next("--continuity-state-pin");
+        else if (arg == "--continuity-scope") owner_option(continuity_scope);
+        else if (arg == "--continuity-state-pin") owner_option(continuity_pin);
         else if (arg == "--select-continuity-tip") select_continuity = true;
         else if (arg == "--simulate-external-outage") simulate_external_outage = true;
-        else if (arg == "--fast-ticks") fast_ticks = std::stoull(next("--fast-ticks"));
-        else if (arg == "--required-confs") required_confs = std::stoull(next("--required-confs"));
+        else if (arg == "--fast-ticks") fast_ticks = unsigned_value("--fast-ticks");
+        else if (arg == "--required-confs") required_confs = unsigned_value("--required-confs");
         else if (arg == "--zmq-wait-ms") zmq_wait_ms = std::stoi(next("--zmq-wait-ms"));
         else if (arg == "--opt-in-mainnet") opt_in_mainnet = true;
         else if (arg == "--reconcile-orphans") reconcile_orphans = true;

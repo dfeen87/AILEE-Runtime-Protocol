@@ -166,7 +166,7 @@ def http_get(source,path,limit,deadline):
             if declared is not None:
                 fail_unless(re.fullmatch(r"[0-9]{1,8}",declared) is not None and int(declared)<=limit)
             body=response.read(limit+1)
-            fail_unless(len(body)<=limit)
+            fail_unless(0<len(body)<=limit and (declared is None or len(body)==int(declared)))
             return body
     finally:
         conn.close()
