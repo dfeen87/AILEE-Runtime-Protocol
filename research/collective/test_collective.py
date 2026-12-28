@@ -1,0 +1,213 @@
+"""Acceptance and refusal contract. Synthetic keys, private directories, no spend."""
+from dataclasses import replace
+import json
+import multiprocessing
+import os
+
+import pytest
+
+from pilots.mainnet import chain_view as cv, observatory as obs
+from pilots.network import components as op
+
+BAD = "ab"*32
+
+
+@pytest.fixture(scope="module")
+def case(tmp_path_factory):
+    from . import lab
+    return lab.cohort(tmp_path_factory.mktemp("cohort"), 3)
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
+def test_complete_ordered_replay(tmp_path, n):
+    from . import lab, model as m
+    plan, batch, keys = lab.cohort(tmp_path, n)
+    pin = m.digest("manifest", json.loads(batch.manifest))
+    result = m.verify(plan, batch, pin)
+    assert result.records == n*4 and result.commitment == pin
+    assert result.execution_records is None and result.broadcast is False
+    for i, proof in enumerate(batch.proofs):
+        path = json.loads(proof)
+        assert path["index"] == i and len(path["siblings"]) == (n-1).bit_length()
+        assert path["member"] == plan.roster[i].member
+    # A new signature over the same body is the same assertion.
+    again = lab.resign(keys[0], batch.offers[0], {})
+    assert m.verify(plan, replace(batch, offers=(again, *batch.offers[1:])), pin) == result
+
+
+def test_native_restart_no_heartbeat_dependency(tmp_path):
+    from . import lab
+    scope = cv.sha(b"offline")
+    state = tmp_path/"clock"
+    a = lab.tick(state, scope, 6000, outage=True)
+    b = lab.tick(state, scope, 100, a, outage=False)
+    c = lab.tick(state, scope, 100, b, outage=True)
+    x, y, z = [obs.inspect_sample(s, scope) for s in (a, b, c)]
+    assert x["count"] > 100 and not x["selected"]
+    obs.extension(x, y)
+    obs.extension(y, z)
+    assert z["tick"] == 6200 and z["count"] > y["count"]
+    assert z["selected"] == y["selected"] and not z["external_connected"]
+    assert all(not cp["on_chain_settled"] for cp in z["checkpoints"])
+
+
+@pytest.mark.parametrize("attack", [
+    "missing", "duplicate", "reverse", "missing_path", "repeat_path", "index_bool",
+    "sibling", "foreign_proof", "bad_root", "manifest_space", "big", "extra",
+    "sample", "meta", "oversize_sample", "signature", "bad_pin", "tip", "stale_seq",
+    "author", "generation", "previous", "key", "same_scope", "same_key", "age",
+    "cap", "raw_pin", "overflow", "old_head", "untrusted_roster", "null_member",
+])
+def test_rejection_preserves_valid_input(case, attack):
+    from . import lab, model as m
+    plan, good, keys = case
+    chosen = m.digest("manifest", json.loads(good.manifest))
+    expected = m.verify(plan, good, chosen)
+    batch, pin, policy = good, chosen, plan
+    first, *tail = batch.offers
+    proof = json.loads(batch.proofs[0])
+    if attack == "missing": batch = replace(batch, offers=tuple(tail))
+    if attack == "duplicate": batch = replace(batch, offers=(first, first, tail[-1]))
+    if attack == "reverse": batch = replace(batch, offers=batch.offers[::-1])
+    if attack == "overflow": batch = replace(batch, offers=(first,)*10000)
+    if attack == "missing_path": batch = replace(batch, proofs=batch.proofs[:-1])
+    if attack == "repeat_path": batch = replace(batch, proofs=(batch.proofs[0],)*3)
+    if attack == "index_bool": proof["index"] = False
+    if attack == "sibling": proof["siblings"][0] = BAD
+    if attack == "foreign_proof": proof["member"] = "d"
+    if attack == "big": batch = replace(batch, proofs=(b"x"*8193, *batch.proofs[1:]))
+    if attack in ("index_bool", "sibling", "foreign_proof"):
+        batch = replace(batch, proofs=(cv.canonical(proof), *batch.proofs[1:]))
+    if attack == "bad_root":
+        manifest = dict(json.loads(good.manifest), root=BAD)
+        batch = replace(batch, manifest=cv.canonical(manifest))
+        pin = m.digest("manifest", manifest)
+    if attack == "manifest_space": batch = replace(batch, manifest=batch.manifest+b" ")
+    if attack == "bad_pin": pin = BAD
+    changes = {"tip": {"root": BAD}, "stale_seq": {"sequence": 0}, "author": {"member": "b"},
+               "previous": {"previous": BAD}, "generation": {"generation": 2},
+               "extra": {"authority": True}, "null_member": {"member": None}}
+    if attack in changes: first = lab.resign(keys[0], first, changes[attack])
+    if attack == "sample": first = replace(first, raw=tail[0].raw)
+    if attack == "oversize_sample": first = replace(first, raw=b"x"*262145)
+    if attack == "meta": first = replace(first, meta=tail[0].meta)
+    if attack == "signature": first = replace(first, envelope=tail[0].envelope)
+    if attack == "key": first = lab.resign(keys[1], first, {})
+    if first != good.offers[0]: batch = replace(batch, offers=(first, *tail))
+    a, b, c = plan.roster
+    changes = {"same_key": {"key": b.key}, "same_scope": {"scope": b.scope},
+               "age": {"max_age": 10}, "cap": {"max_count": 3}, "raw_pin": {"raw_pin": BAD},
+               "old_head": {"sequence": 2}, "untrusted_roster": {"key": "02"+"00"*32}}
+    if attack in changes:
+        policy = replace(plan, roster=(replace(a, **changes[attack]), b, c))
+    with pytest.raises(cv.ViewRefused):
+        m.verify(policy, batch, pin)
+    assert m.verify(plan, good, chosen) == expected
+
+
+def test_same_author_conflict_requires_two_authentic_bodies(case):
+    from . import lab, model as m
+    plan, batch, keys = case
+    a = batch.offers[0]
+    assert not m.conflict(plan, a, lab.resign(keys[0], a, {}))
+    assert m.conflict(plan, a, lab.resign(keys[0], a, {"root": BAD}))
+    with pytest.raises(cv.ViewRefused):
+        m.conflict(plan, a, lab.resign(keys[1], a, {"root": BAD}))
+
+
+@pytest.mark.parametrize("attack", [
+    "expired", "late", "revoked", "late_fence", "wrong_view", "partition", "view_changed",
+    "fee", "rate", "substitute", "replacement", "reused_approval", "missing_consent",
+    "nonce", "wrong_context", "unaffordable", "late_risk", "backward",
+])
+def test_consent_is_exact_and_one_shot(case, tmp_path, attack):
+    from . import lab, model as m
+    plan, batch, keys = case
+    terms, approvals, now = lab.consent(case)
+    after = now
+    if attack == "expired": now = replace(now, time=terms.expiry)
+    if attack == "late": after = replace(now, time=terms.expiry)
+    if attack == "revoked": now = replace(now, generation=2)
+    if attack == "late_fence": after = replace(now, generation=2)
+    if attack == "wrong_view": now = replace(now, view=BAD)
+    if attack == "partition": now = replace(now, view=None)
+    if attack == "view_changed": after = replace(now, view=BAD)
+    if attack == "late_risk": after = replace(now, elapsed_ticks=250)
+    if attack == "backward": after = replace(now, time=now.time-1)
+    if attack == "fee": terms = replace(terms, ceiling=terms.ceiling+1)
+    if attack == "rate": terms = replace(terms, rate=terms.rate+1)
+    if attack == "substitute": terms = replace(terms, commitment=BAD)
+    if attack == "replacement": terms = replace(terms, candidate=BAD)
+    if attack == "nonce": terms = replace(terms, nonce=BAD)
+    if attack == "wrong_context": plan = replace(plan, round_id=BAD)
+    if attack == "reused_approval": approvals = (approvals[0],)*3
+    if attack == "missing_consent": approvals = approvals[:-1]
+    if attack == "unaffordable":
+        terms = replace(terms, rate=21000, ceiling=6000)
+        approvals = lab.approve(keys, terms)
+    clock = iter([now, after])
+    with pytest.raises(cv.ViewRefused):
+        m.record(tmp_path, plan, batch, terms, approvals, lambda: next(clock))
+    assert m.status(tmp_path) == ("held" if attack in (
+        "late", "late_fence", "view_changed", "late_risk", "backward") else "unused")
+
+
+def _interrupted(path, plan, batch, terms, approvals, now, count):
+    from . import model as m
+    original = op.atomic_write_new_mode
+    calls = 0
+
+    def cut(*args):
+        nonlocal calls
+        original(*args)
+        calls += 1
+        if calls == count:
+            os._exit(73)
+
+    op.atomic_write_new_mode = cut
+    if not count:
+        os._exit(73)
+    m.record(path, plan, batch, terms, approvals, lambda: now)
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_crash_restart_and_replay(tmp_path, case, count):
+    from . import lab, model as m
+    plan, batch, _ = case
+    terms, approvals, now = lab.consent(case)
+    child = multiprocessing.get_context("spawn").Process(target=_interrupted,
+        args=(tmp_path, plan, batch, terms, approvals, now, count))
+    child.start()
+    child.join(20)
+    assert child.exitcode == 73
+    assert m.status(tmp_path) == ("unused", "held", "recorded")[count]
+    if not count:
+        m.record(tmp_path, plan, batch, terms, approvals, lambda: now)
+        assert m.status(tmp_path) == "recorded"
+    with pytest.raises(cv.ViewRefused):
+        m.record(tmp_path, plan, batch, terms, approvals, lambda: now)
+
+
+def test_priority_limits_and_flood():
+    from . import model as m
+    one = (("b", 0, 1),)
+    assert m.schedule(one, 2, 2000, True, False) == ("wait", ())
+    assert m.schedule(one, 3, 2000, True, False) == ("ready", ("b",))
+    assert m.schedule(one, 3, 2000, True, True)[0] == "blocked"
+    assert m.schedule(one, 6, 2000, True, True)[0] == "breach"
+    assert m.schedule(one, 6, 2000, False, False)[0] == "breach"
+    assert m.schedule(one, 6, 99000, True, False)[0] == "breach"
+    assert m.schedule((("b", 0, 8),), 2, 1000, True, False)[0] == "ready"
+    assert m.schedule((("b", 0, 9),), 2, 1000, True, False)[0] == "breach"
+    assert m.schedule((("a", 1, 1), *one), 1, 2000, True, False) == ("ready", ("b","a"))
+    for bad in (one*2, one*10000, (("b", 4, 1),)):
+        with pytest.raises(cv.ViewRefused):
+            m.schedule(bad, 3, 1000, True, False)
+
+
+def test_exact_cost():
+    from . import model as m
+    assert m.fee(234, 2001) == 469
+    assert m.shares(("a","b","c"), 469) == (157,156,156)
+    with pytest.raises(cv.ViewRefused):
+        m.shares(("a","a"), 469)
