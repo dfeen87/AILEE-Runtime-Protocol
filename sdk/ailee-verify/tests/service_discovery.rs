@@ -104,3 +104,97 @@ fn catalog_permutation_is_deterministic() {
     let second = catalogs(r, p);
     assert_eq!(run(first.0, first.1), run(second.0, second.1));
 }
+
+#[test]
+fn separately_signed_listings_match_from_explicit_local_trust() {
+    use std::path::Path;
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path();
+    fn cli(home: &Path, args: &[&str]) -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+            .env_clear()
+            .env("PATH", "")
+            .env("AILEE_HOME", home)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+    let buyer = base.join("buyer");
+    let worker = base.join("worker");
+    let b = cli(
+        &buyer,
+        &["service", "init", "customer", "--network", "regtest"],
+    );
+    let w = cli(
+        &worker,
+        &["service", "init", "operator", "--network", "regtest"],
+    );
+    let bkey = b["key"].as_str().unwrap();
+    let wkey = w["key"].as_str().unwrap();
+    let rp = base.join("request.json");
+    let pp = base.join("provider.json");
+    fs::write(
+        &rp,
+        json!({"kind":"request","entry":req("01","web",10,20,true)}).to_string(),
+    )
+    .unwrap();
+    let mut offer = provider("02", "web", 5, 1, 20, true);
+    offer["provider_id"] = json!(wkey);
+    fs::write(&pp, json!({"kind":"provider","entry":offer}).to_string()).unwrap();
+    let sr = cli(
+        &buyer,
+        &[
+            "service",
+            "sign-listing",
+            rp.to_str().unwrap(),
+            "--issued-at",
+            "1",
+        ],
+    );
+    let sp = cli(
+        &worker,
+        &[
+            "service",
+            "sign-listing",
+            pp.to_str().unwrap(),
+            "--issued-at",
+            "1",
+        ],
+    );
+    let f = base.join("feed.json");
+    let t = base.join("trust.json");
+    fs::write(&f, json!([sr, sp]).to_string()).unwrap();
+    fs::write(
+        &t,
+        json!({"version":"ailee-discovery-trust/1","network":"regtest",
+        "requesters":[bkey],"providers":[wkey]})
+        .to_string(),
+    )
+    .unwrap();
+    let v = cli(
+        &base.join("no-operator-required"),
+        &[
+            "service",
+            "discover-signed",
+            "--feed",
+            f.to_str().unwrap(),
+            "--trust",
+            t.to_str().unwrap(),
+            "--at",
+            "10",
+        ],
+    );
+    assert_eq!(v["catalog_authenticity_verified"], true);
+    assert_eq!(v["authenticated_listing_count"], 2);
+    assert_eq!(v["matches"][0]["requester_key"], bkey);
+    assert_eq!(v["matches"][0]["provider_id"], wkey);
+    assert_eq!(v["matches"][0]["proposed_quote_sat"], 5);
+    assert_eq!(v["earned_sat"], 0);
+    assert_eq!(v["work_authorized"], false);
+}

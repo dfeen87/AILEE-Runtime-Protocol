@@ -1,8 +1,11 @@
 //! Offline, opt-in discovery. A match is a proposal, never work or payment authority.
-use super::{check, digest, load, Result};
+use super::{check, digest, load, net, value, verify, Book, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 const MAX_ITEMS: usize = 128;
 const MAX_PRICE: u64 = 21_000_000 * 100_000_000;
@@ -17,14 +20,14 @@ enum Driver {
     Collective,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Requests {
     version: String,
     requests: Vec<Request>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     request_id: String,
@@ -35,14 +38,14 @@ struct Request {
     opt_in: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Providers {
     version: String,
     providers: Vec<Provider>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Provider {
     provider_id: String,
@@ -52,7 +55,7 @@ struct Provider {
     offers: Vec<Offer>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Offer {
     driver: Driver,
@@ -60,8 +63,11 @@ struct Offer {
 }
 
 pub fn plan(requests: &Path, providers: &Path, at: u64) -> Result<Value> {
-    let mut r: Requests = load(requests)?;
-    let mut p: Providers = load(providers)?;
+    let r: Requests = load(requests)?;
+    let p: Providers = load(providers)?;
+    match_catalogs(r, p, at)
+}
+fn match_catalogs(mut r: Requests, mut p: Providers, at: u64) -> Result<Value> {
     check(
         r.version == "ailee-request-catalog/1" && p.version == "ailee-provider-catalog/1",
         "catalog version",
@@ -146,4 +152,171 @@ pub fn plan(requests: &Path, providers: &Path, at: u64) -> Result<Value> {
         "funding_verified":false,"work_authorized":false,"operational_authority":false,
         "earned_sat":0}),
     )
+}
+
+// The signature authenticates a listing only. The supplied recipient trust file
+// is separate from the portable feed; neither authorizes payment nor work.
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "entry",
+    rename_all = "lowercase",
+    deny_unknown_fields
+)]
+enum Listing {
+    Request(Request),
+    Provider(Provider),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ListingBody {
+    version: String,
+    network: String,
+    issuer_key: String,
+    issued_at: u64,
+    listing: Listing,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SignedListing {
+    body: ListingBody,
+    signature: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrustedKeys {
+    version: String,
+    network: String,
+    requesters: Vec<String>,
+    providers: Vec<String>,
+}
+
+const LISTING_LABEL: &str = "discovery-listing/1";
+const MAX_LIFETIME: u64 = 7 * 24 * 60 * 60;
+
+fn validate_body(body: &ListingBody) -> Result<()> {
+    check(
+        body.version == "ailee-service-listing/1" && digest(&body.issuer_key),
+        "listing version or issuer",
+    )?;
+    net(&body.network)?;
+    let expiry = match &body.listing {
+        Listing::Request(r) => {
+            check(
+                digest(&r.request_id) && digest(&r.evidence_sha256) && r.max_quote_sat <= MAX_PRICE,
+                "request fields",
+            )?;
+            r.expires_at
+        }
+        Listing::Provider(p) => {
+            check(
+                p.provider_id == body.issuer_key
+                    && p.capacity <= MAX_ITEMS as u16
+                    && p.offers.len() <= 5,
+                "provider fields",
+            )?;
+            let mut drivers = BTreeSet::new();
+            for o in &p.offers {
+                check(
+                    drivers.insert(o.driver) && o.quote_sat <= MAX_PRICE,
+                    "offer fields",
+                )?;
+            }
+            p.expires_at
+        }
+    };
+    check(
+        expiry > body.issued_at && expiry - body.issued_at <= MAX_LIFETIME,
+        "listing lifetime",
+    )
+}
+
+pub(super) fn sign_listing(book: &Book, path: &Path, issued_at: u64) -> Result<Value> {
+    let listing: Listing = load(path)?;
+    let body = ListingBody {
+        version: "ailee-service-listing/1".into(),
+        network: book.me.network.clone(),
+        issuer_key: book.me.key.clone(),
+        issued_at,
+        listing,
+    };
+    validate_body(&body)?;
+    let signature = book.sign(LISTING_LABEL, &body)?;
+    value(&SignedListing { body, signature })
+}
+
+pub fn plan_signed(feed: &Path, trusted: &Path, at: u64) -> Result<Value> {
+    let listings: Vec<SignedListing> = load(feed)?;
+    let keys: TrustedKeys = load(trusted)?;
+    check(
+        keys.version == "ailee-discovery-trust/1"
+            && keys.requesters.len() <= MAX_ITEMS
+            && keys.providers.len() <= MAX_ITEMS
+            && listings.len() <= MAX_ITEMS * 2,
+        "trust or feed bounds",
+    )?;
+    net(&keys.network)?;
+    let rkeys: BTreeSet<_> = keys.requesters.iter().collect();
+    let pkeys: BTreeSet<_> = keys.providers.iter().collect();
+    check(
+        rkeys.len() == keys.requesters.len()
+            && pkeys.len() == keys.providers.len()
+            && rkeys.is_disjoint(&pkeys)
+            && rkeys.iter().chain(pkeys.iter()).all(|x| digest(x)),
+        "invalid or overlapping recipient trust roles",
+    )?;
+    let mut requests = Vec::new();
+    let mut providers = Vec::new();
+    let mut request_sources = BTreeMap::new();
+    let n = listings.len();
+    for signed in listings {
+        validate_body(&signed.body)?;
+        let b = signed.body;
+        check(
+            b.network == keys.network && b.issued_at <= at,
+            "listing network or time",
+        )?;
+        verify(&b.issuer_key, LISTING_LABEL, &b, &signed.signature)?;
+        match b.listing {
+            Listing::Request(r) => {
+                check(rkeys.contains(&b.issuer_key), "untrusted requester")?;
+                check(
+                    request_sources
+                        .insert(r.request_id.clone(), b.issuer_key)
+                        .is_none(),
+                    "duplicate request",
+                )?;
+                requests.push(r);
+            }
+            Listing::Provider(p) => {
+                check(pkeys.contains(&b.issuer_key), "untrusted provider")?;
+                providers.push(p);
+            }
+        }
+    }
+    let mut report = match_catalogs(
+        Requests {
+            version: "ailee-request-catalog/1".into(),
+            requests,
+        },
+        Providers {
+            version: "ailee-provider-catalog/1".into(),
+            providers,
+        },
+        at,
+    )?;
+    report["catalog_authenticity_verified"] = json!(true);
+    report["authenticated_listing_count"] = json!(n);
+    report["network"] = json!(keys.network);
+    report["pin_source_independence_verified"] = json!(false);
+    report["listing_freshness_independently_verified"] = json!(false);
+    for m in report["matches"].as_array_mut().ok_or("matches")? {
+        let id = m["request_id"].as_str().ok_or("request id")?;
+        let requester = request_sources.get(id).ok_or("request source")?;
+        m["requester_key"] = json!(requester);
+    }
+    Ok(report)
 }

@@ -380,6 +380,21 @@ pub enum Service {
         #[arg(long)]
         at: u64,
     },
+    /// Sign an explicit service listing using the local AILEE identity (not a wallet).
+    SignListing {
+        listing: PathBuf,
+        #[arg(long)]
+        issued_at: u64,
+    },
+    /// Match portable signed listings against independently supplied trusted public keys.
+    DiscoverSigned {
+        #[arg(long)]
+        feed: PathBuf,
+        #[arg(long)]
+        trust: PathBuf,
+        #[arg(long)]
+        at: u64,
+    },
     Init {
         principal: String,
         #[arg(long)]
@@ -440,6 +455,10 @@ pub fn run(cmd: Service) -> Result<Value> {
             providers,
             at,
         } => discovery::plan(&requests, &providers, at),
+        Service::DiscoverSigned { feed, trust, at } => discovery::plan_signed(&feed, &trust, at),
+        Service::SignListing { listing, issued_at } => {
+            Book::with(|b| discovery::sign_listing(b, &listing, issued_at))
+        }
         Service::Init { principal, network } => Book::init(principal, network),
         Service::VerifyJournal { path, key, head } => book::verify_journal(&path, &key, &head),
         Service::Quote { terms } => value(&load::<Terms>(&terms)?.quote()?),
