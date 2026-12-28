@@ -5,6 +5,10 @@ for coordinating voluntary service work. Operators declare supported native
 drivers, capacity, proposed quotes and expiry. Requesters specify a driver,
 evidence commitment, maximum quote and expiry. Each record explicitly opts in.
 
+## Public opt-in directory
+
+The separately hosted [AILEE Service Directory](https://dfeen87.github.io/AILEE-Service-Directory/) provides a static [signed feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json). Submit public service metadata only through its [participation process](https://github.com/dfeen87/AILEE-Service-Directory). Do not submit wallet addresses, secrets, credentials, or confidential evidence. Directory inclusion is not recognition of administrative independence, funding or work authority. Recipients independently choose and authenticate trusted role keys; use an appropriate catalog or independently selected issuer feed. The verifier remains opt-in and does not publish listings itself. No live customer demand or payment entitlement is established by the directory.
+
 ## First run without a wallet
 
 Start in `sdk/ailee-verify` on Unix with Rust 1.93.1, native build tools

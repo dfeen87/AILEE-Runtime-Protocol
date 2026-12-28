@@ -1,8 +1,44 @@
-# `ailee-verify` (`v2.0.0`)
+# `ailee-verify` (`v2.0.1`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## What's new in 2.0.1 — Public Service Directory & Operator Onboarding
+
+This documentation and packaging release links the independently hosted, opt-in [AILEE Service Directory](https://dfeen87.github.io/AILEE-Service-Directory/) and adds an explicit terminal quick-start. The verifier's Rust implementation, frozen v1 evidence and 2.0.0 trust and settlement semantics are unchanged.
+
+- [Directory website](https://dfeen87.github.io/AILEE-Service-Directory/)
+- [Public JSON feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json)
+- [Participation and signed listing submission](https://github.com/dfeen87/AILEE-Service-Directory)
+
+### First-time operator setup (optional receiving address)
+
+```sh
+cargo install ailee-verify --version 2.0.1 --locked
+umask 077
+mkdir -p "$HOME/.config/ailee"
+export AILEE_HOME="$HOME/.config/ailee/operator"
+ailee-verify service init my-operator --network mainnet
+ailee-verify wallet register -
+ailee-verify wallet status
+ailee-verify rewards balance
+ailee-verify rewards history
+```
+
+Use `service init` only for a new protected identity directory; existing operators must reuse their own configured `AILEE_HOME`. Paste a public native P2WPKH receiving address on standard input and finish with EOF (Ctrl-D on Unix). Never enter a wallet secret or recovery phrase. An authenticated registration binds a destination, not wallet ownership, a verified balance, or earnings. The verifier does not broadcast mainnet payments.
+
+### Read the live directory
+
+After independently authenticating the relevant service keys, create your own `trusted-keys.json` according to [SERVICE_DISCOVERY.md](SERVICE_DISCOVERY.md). Do not trust every key simply because it appears in a public feed. The current strict profile refuses unknown issuers; use an appropriate selected subset or per-issuer feed after independently establishing trust.
+
+```sh
+ailee-verify service discover-url \
+  --url https://dfeen87.github.io/AILEE-Service-Directory/feed.json \
+  --trust trusted-keys.json --at "$(date +%s)"
+```
+
+The request is read-only and the local trust file is not transmitted. Signed expiry is evaluated against the supplied reference time. The public directory's own refresh or status is not independent evidence of freshness, funding, or identity independence. A match is a proposal only. Work, funding, acceptance, and compensation must be authorized separately; no automatic payouts or guaranteed earnings are implied. See [service discovery](SERVICE_DISCOVERY.md) and [service guide](SERVICE.md).
 
 ## What's new in 2.0.0 — Distributed Verifiable Computing & Bitcoin Incentives
 
@@ -62,8 +98,7 @@ deposit or guaranteed earnings.
 ### Research CLI
 
 These additions require a Unix build and explicit local configuration. They are
-opt-in research functions, not an automatic revenue service. No central
-service directory or funded marketplace is supplied.
+opt-in research functions, not an automatic revenue service. No funded marketplace is supplied; the external opt-in directory is linked above.
 
 | Command | Purpose |
 | --- | --- |
