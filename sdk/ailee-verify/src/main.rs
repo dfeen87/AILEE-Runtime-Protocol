@@ -26,6 +26,7 @@ mod web_anchor;
 mod web_package;
 mod web_graph;
 mod ignite;
+mod collective;
 mod ignite_graph;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -252,6 +253,8 @@ enum Commands {
         #[arg(long)]
         minimum_confirmations: u64,
     },
+    /// Replay signed collective-interchange/1 evidence and historical modeled fees offline.
+    VerifyCollectivePackage(collective::Verify),
     /// Verify both compact evidence member paths against an independent manifest commitment; not execution replay.
     VerifyCompactEvidencePair {
         #[arg(long)]
@@ -715,6 +718,7 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         Commands::VerifyBridgePairAnchors { a_attachment, a_commitment, b_attachment, b_commitment, tip, tip_sha256, minimum_confirmations } => {
             ailee_verify::bridge::verify_bridge_pair_anchors(&a_attachment, &a_commitment, &b_attachment, &b_commitment, &tip, &tip_sha256, minimum_confirmations)
         }
+        Commands::VerifyCollectivePackage(args) => collective::verify(args),
         Commands::VerifyCompactEvidencePair { manifest, member_0, member_1, commitment } => {
             ailee_verify::compact_evidence::verify_compact_evidence_pair(&manifest, &member_0, &member_1, &commitment)
         }
