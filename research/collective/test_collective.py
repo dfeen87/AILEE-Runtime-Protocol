@@ -335,3 +335,17 @@ def test_exact_replay_race(case, tmp_path):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sum(pool.map(submit, range(2))) == 1
     assert m.status(tmp_path) == "recorded"
+
+
+def test_identical_native_work_does_not_multiply_payload_credit(case):
+    from . import measure, model as m
+    plan, batch, _ = case
+    result = m.verify(plan, batch, measure.pin(batch))
+    assert result.records == 12
+    assert result.unique_payloads == 4
+    low, high = measure.charges(3, result.records, result.unique_payloads)
+    assert low["batch_per_record"] == 117 and low["separate_per_record"] == 351
+    assert low["disjoint_model"]["batch_per_record"] == 39
+    assert high["batch_per_record"] == 1170 and high["separate_per_record"] == 3510
+    with pytest.raises(cv.ViewRefused):
+        measure.charges(3, 12, 0)
