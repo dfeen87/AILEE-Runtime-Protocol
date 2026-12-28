@@ -249,7 +249,47 @@ pub(super) fn sign_listing(book: &Book, path: &Path, issued_at: u64) -> Result<V
 }
 
 pub fn plan_signed(feed: &Path, trusted: &Path, at: u64) -> Result<Value> {
-    let listings: Vec<SignedListing> = load(feed)?;
+    plan_signed_listings(load(feed)?, trusted, at)
+}
+
+/// One explicitly selected HTTPS feed; the existing web observation profile
+/// supplies the bounded response and never follows links in the feed.
+pub fn plan_url(url: &str, trusted: &Path, at: u64) -> Result<Value> {
+    let capture = crate::web_observation::capture_url(url)?;
+    plan_capture(&capture, trusted, at)
+}
+
+pub fn plan_snapshot(snapshot: &Path, pin: &str, trusted: &Path, at: u64) -> Result<Value> {
+    check(digest(pin), "invalid expected content digest")?;
+    let capture = crate::web_observation::load_snapshot(snapshot, Some(pin))?;
+    plan_capture(&capture, trusted, at)
+}
+
+fn plan_capture(
+    capture: &crate::web_observation::WebCapture,
+    trusted: &Path,
+    at: u64,
+) -> Result<Value> {
+    let observation = &capture.report()["observation"];
+    check(
+        observation["status_code"] == 200
+            && observation["media_type"].as_str().is_some_and(|s| {
+                s.split(';')
+                    .next()
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
+            }),
+        "expected a successful JSON feed",
+    )?;
+    let (bytes, digest) = capture.content();
+    let listings: Vec<SignedListing> = serde_json::from_slice(bytes)?;
+    let mut report = plan_signed_listings(listings, trusted, at)?;
+    report["feed_source"] = json!(capture.source());
+    report["feed_body_sha256"] = json!(digest);
+    report["feed_observation"] = capture.report().clone();
+    Ok(report)
+}
+
+fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Value> {
     let keys: TrustedKeys = load(trusted)?;
     check(
         keys.version == "ailee-discovery-trust/1"

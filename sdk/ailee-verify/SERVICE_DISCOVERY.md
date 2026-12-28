@@ -74,6 +74,39 @@ reports retain authenticated public source identities but never authorize work,
 spending or earnings. The source of trust is caller supplied, and global
 independence, revocation, persistent reservations, independent freshness and
 live availability remain unverified. A published or shared JSON feed can carry
-these records at an explicitly agreed location; this CLI does not itself publish
-or fetch one, nor create financial obligations from it. No public marketplace or
+these records at an explicitly agreed location. The CLI can observe an explicitly
+selected public HTTPS feed, but does not itself publish one or create financial obligations from it. No public marketplace or
 demand is claimed.
+
+## Read a shared feed or replay its snapshot
+
+The live read-only connector uses the existing AILEE public HTTPS observation
+profile (one caller-provided URL, no link traversal or redirects, bounded response
+and deadline). Serve the signed JSON array from a voluntarily maintained HTTPS
+endpoint with HTTP 200 and application/json content type. Recipient trust keys are
+local and are not transmitted. The URL must not contain account credentials or
+private information.
+
+```sh
+ailee-verify service discover-url --url https://YOUR-OPT-IN-HOST/feed.json \
+  --trust trusted-keys.json --at 100
+```
+
+For offline replay, retain the original response using the existing
+`inspect-url --snapshot` option and independently retain the exact body digest.
+Then use:
+
+```sh
+ailee-verify service discover-snapshot --snapshot feed-snapshot.json \
+  --expected-sha256 <retained-body-digest> --trust trusted-keys.json --at 100
+```
+
+Both commands pass the same typed signed listing feed through the same matcher.
+The report includes the observation assessment and exact body digest, separates
+live HTTPS authentication from archived content consistency, and does not infer
+publisher identity, funding, independent administration, authority or earnings
+from transport or signatures. Timestamp 100 is illustrative only; the caller must
+supply a relevant reference time. The native regression uses a synthetic JSON
+response; no live market or actual customer is established. Persistent refresh,
+distributed reservations, and customer payment require separate operational
+qualification and consent.

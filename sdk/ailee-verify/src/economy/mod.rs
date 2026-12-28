@@ -395,6 +395,26 @@ pub enum Service {
         #[arg(long)]
         at: u64,
     },
+    /// Observe one operator-selected public HTTPS listing feed and plan matches.
+    DiscoverUrl {
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        trust: PathBuf,
+        #[arg(long)]
+        at: u64,
+    },
+    /// Replay an archived JSON feed against an independently retained body digest.
+    DiscoverSnapshot {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        expected_sha256: String,
+        #[arg(long)]
+        trust: PathBuf,
+        #[arg(long)]
+        at: u64,
+    },
     Init {
         principal: String,
         #[arg(long)]
@@ -459,6 +479,13 @@ pub fn run(cmd: Service) -> Result<Value> {
         Service::SignListing { listing, issued_at } => {
             Book::with(|b| discovery::sign_listing(b, &listing, issued_at))
         }
+        Service::DiscoverUrl { url, trust, at } => discovery::plan_url(&url, &trust, at),
+        Service::DiscoverSnapshot {
+            snapshot,
+            expected_sha256,
+            trust,
+            at,
+        } => discovery::plan_snapshot(&snapshot, &expected_sha256, &trust, at),
         Service::Init { principal, network } => Book::init(principal, network),
         Service::VerifyJournal { path, key, head } => book::verify_journal(&path, &key, &head),
         Service::Quote { terms } => value(&load::<Terms>(&terms)?.quote()?),

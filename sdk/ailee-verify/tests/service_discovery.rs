@@ -197,4 +197,66 @@ fn separately_signed_listings_match_from_explicit_local_trust() {
     assert_eq!(v["matches"][0]["proposed_quote_sat"], 5);
     assert_eq!(v["earned_sat"], 0);
     assert_eq!(v["work_authorized"], false);
+    // Construct a synthetic archived JSON response to qualify offline replay
+    // using the exact same signed portable feed. This is not a live capture.
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use sha2::{Digest, Sha256};
+    let feed = fs::read(&f).unwrap();
+    let body_pin = hex::encode(Sha256::digest(&feed));
+    let mut snapshot: Value = serde_json::from_str(include_str!(
+        "fixtures/web-observation-v1/synthetic-snapshot.json"
+    ))
+    .unwrap();
+    snapshot["observation"]["media_type"] = json!("application/json");
+    snapshot["observation"]["body_bytes"] = json!(feed.len());
+    snapshot["observation"]["body_sha256"] = json!(body_pin);
+    snapshot["body_base64"] = json!(STANDARD.encode(&feed));
+    let fields = [
+        "profile",
+        "url",
+        "observed_at_unix_seconds",
+        "remote_ip",
+        "status_code",
+        "media_type",
+        "body_bytes",
+        "body_sha256",
+        "tls_leaf_certificate_sha256",
+        "redirect_not_followed",
+    ];
+    let o = &snapshot["observation"];
+    let canonical = format!(
+        "{{{}}}",
+        fields
+            .iter()
+            .map(|k| format!("\"{}\":{}", k, o[k]))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    snapshot["observation_sha256"] = json!(hex::encode(Sha256::digest(
+        format!("ailee-web-observation/1\0{canonical}").as_bytes()
+    )));
+    let snap = base.join("feed-snapshot.json");
+    fs::write(&snap, snapshot.to_string()).unwrap();
+    let replay = cli(
+        &base.join("no-operator-required"),
+        &[
+            "service",
+            "discover-snapshot",
+            "--snapshot",
+            snap.to_str().unwrap(),
+            "--expected-sha256",
+            &body_pin,
+            "--trust",
+            t.to_str().unwrap(),
+            "--at",
+            "10",
+        ],
+    );
+    assert_eq!(replay["matches"], v["matches"]);
+    assert_eq!(replay["feed_body_sha256"], body_pin);
+    assert_eq!(
+        replay["feed_observation"]["live_https_peer_authenticated"],
+        false
+    );
+    assert_eq!(replay["earned_sat"], 0);
 }
