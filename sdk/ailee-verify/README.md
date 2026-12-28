@@ -1,4 +1,10 @@
-# `ailee-verify` (`v1.9.0`)
+# `ailee-verify` (`2.0.0-research.1`)
+
+The Unix research branch adds funded service batches, private operator
+registration, external-wallet PSBT preparation, regtest submission and
+offline settlement verification. Start with the [service guide](SERVICE.md).
+The 1.9.0 release capabilities and their boundaries are documented below.
+The new commands require explicit local configuration. Mainnet submission is disabled.
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 

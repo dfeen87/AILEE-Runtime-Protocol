@@ -214,6 +214,8 @@ class Settlement(Lab):
             output.mkdir()
             shutil.copytree(self.files, output / "inputs")
             save(output / "settlement.json", proof)
+            save(output / "orphaned.json", first)
+            save(output / "plans.json", dict(anchor=anchor, settlement=payout))
             save(
                 output / "pins.json",
                 dict(pin=self.pin, tip=tip, head=graph["head"], key=self.reg["alice"]["identity"]["key"]),
@@ -245,6 +247,8 @@ class Settlement(Lab):
         require(
             self.call("getbestblockhash") == tip and sync()["state"] == "confirmed", "original active-chain recovery"
         )
+        if output:
+            save(output / "post-conflict.json", self.run("alice", "rewards", "history", offline=True))
         # A self-payment to a separate fresh wallet must never create earnings.
         self.call("createwallet", "testonly")
         addr = self.call("getnewaddress", "", "bech32", wallet="testonly")
@@ -299,6 +303,9 @@ class Settlement(Lab):
             offline=True,
         )
         require(guest["received_sat"] == 5000 and balance("guest")["confirmed_sat"] == 0, "import without income")
+        if output:
+            save(output / "external.json", imported)
+            save(output / "test-only.json", dict(address=addr, amount=5000, txid=tx, tip=current))
         receipt = test("reconcile-test", tx, "--tip", current)
         require(
             receipt["received_sat"] == 5000 and receipt["reward_sat"] == 0 and balance("testonly")["net_sat"] == 0,
