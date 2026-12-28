@@ -276,19 +276,29 @@ def status(path):
     return "recorded" if read("reserved") == digest("reserved", cv.sha(payload)).encode() else "held"
 
 
-def record(path, plan, batch, terms, approvals, current):
-    """Single retained slot, no network. An ambiguous attempt is permanently held."""
-    require(type(terms) is Terms and type(approvals) is tuple and 1 <= len(approvals) <= 4, "terms")
-    result = verify(plan, batch, terms.commitment)
-    require(len(approvals) == len(plan.roster) and terms.slot == slot(path)
-            and all(ad.digest_pin(d) for d in (terms.candidate, terms.nonce, terms.view))
+def validate_consent(plan, terms, approvals):
+    """Verify exact signed terms, without establishing a live slot or context."""
+    policy(plan)
+    require(type(terms) is Terms and type(approvals) is tuple
+            and len(approvals) == len(plan.roster)
+            and all(ad.digest_pin(d) for d in (terms.commitment, terms.candidate,
+                                                terms.nonce, terms.view, terms.slot))
             and uint(terms.generation, plan.generation, plan.generation)
-            and uint(terms.issued, 1, MAX_INT-60) and uint(terms.expiry, terms.issued+1, terms.issued+60)
+            and uint(terms.issued, 1, MAX_INT-60)
+            and uint(terms.expiry, terms.issued+1, terms.issued+60)
             and uint(terms.rate, 1, min(p.max_rate for p in plan.roster))
             and uint(terms.ceiling, fee(SIZE, terms.rate), min(p.max_fee for p in plan.roster)), "limits")
     body = asdict(terms)
     for p, sig in zip(plan.roster, approvals, strict=True):
         ad.verify_sig(ad.public_key(p.key), sig, domain("consent"), body)
+    return body
+
+
+def record(path, plan, batch, terms, approvals, current):
+    """Single retained slot, no network. An ambiguous attempt is permanently held."""
+    body = validate_consent(plan, terms, approvals)
+    result = verify(plan, batch, terms.commitment)
+    require(terms.slot == slot(path), "slot")
 
     def check(earliest, elapsed, previous, observed):
         x = current()
