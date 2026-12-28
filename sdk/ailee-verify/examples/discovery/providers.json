@@ -1,0 +1,37 @@
+{
+  "version": "ailee-provider-catalog/1",
+  "providers": [
+    {
+      "provider_id": "abababababababababababababababababababababababababababababababab",
+      "opt_in": true,
+      "expires_at": 220,
+      "capacity": 1,
+      "offers": [
+        {
+          "driver": "web",
+          "quote_sat": 1250
+        },
+        {
+          "driver": "history",
+          "quote_sat": 2800
+        }
+      ]
+    },
+    {
+      "provider_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "opt_in": true,
+      "expires_at": 180,
+      "capacity": 2,
+      "offers": [
+        {
+          "driver": "web",
+          "quote_sat": 1700
+        },
+        {
+          "driver": "history",
+          "quote_sat": 2400
+        }
+      ]
+    }
+  ]
+}

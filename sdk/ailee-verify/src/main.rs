@@ -17,6 +17,8 @@ use ailee_verify::graph::{
 };
 use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics};
 
+#[cfg(unix)]
+mod economy;
 mod evidence_query;
 mod explorer;
 mod web_observation;
@@ -45,6 +47,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    #[cfg(unix)]
+    /// Local service identities, funded requests, signed delivery and audit.
+    #[command(subcommand)]
+    Service(economy::Service),
+    #[cfg(unix)]
+    /// Private operator registration and bounded PSBT lifecycle.
+    #[command(subcommand)]
+    Wallet(economy::Wallet),
+    #[cfg(unix)]
+    /// Service compensation and reconciliation, separate from wallet funds.
+    #[command(subcommand)]
+    Rewards(economy::Rewards),
+    #[cfg(unix)]
+    /// Offline replay of funded delivery, claims, exact transactions and inclusion.
+    VerifySettlement(economy::VerifySettlement),
     /// Connect two authenticated Ignite records to a replayed web graph.
     ExportIgniteGraph(ignite_graph::Export),
     /// Check the complete pinned connection offline.
@@ -619,6 +636,14 @@ fn run_verify_wire(
 
 fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
     match cmd {
+        #[cfg(unix)]
+        Commands::Wallet(cmd) => economy::wallet(cmd).map_err(economy::error),
+        #[cfg(unix)]
+        Commands::Rewards(cmd) => economy::rewards(cmd).map_err(economy::error),
+        #[cfg(unix)]
+        Commands::VerifySettlement(cmd) => economy::verify_settlement(cmd).map_err(economy::error),
+        #[cfg(unix)]
+        Commands::Service(cmd) => economy::run(cmd).map_err(economy::error),
         Commands::ExportIgniteGraph(args) => ignite_graph::export(args),
         Commands::VerifyIgniteGraph(args) => ignite_graph::verify(args),
         Commands::ExportIgniteBeacon(args) => ignite::export(args),

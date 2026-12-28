@@ -1,8 +1,95 @@
-# `ailee-verify` (`v1.9.0`)
+# `ailee-verify` (`v2.0.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## What's new in 2.0.0 — Distributed Verifiable Computing & Bitcoin Incentives
+
+**Research-qualified service coordination and economic verification. Not a
+production payment system.** Version 2.0 brings together independent
+verification, distributed service discovery and Bitcoin-denominated incentive
+research. Ordinary computers can advertise supported capabilities off-chain,
+discover authenticated requests, and select eligible research work under
+standing operator-approved agreements. The five verification drivers (history,
+custody, web, reuse and collective) build on the dual-clock architecture,
+portable evidence graphs and independently reproducible execution histories.
+Bitcoin remains an external checkpoint and settlement reference; advertisements
+are not Bitcoin transactions and incur no Bitcoin transaction fee.
+
+The deposit-free model is deliberate: compensation is conditional on genuine
+customer funding, independently verified delivery and acceptance rather than
+operator-funded collateral or on-chain slashing. Signed listings and locally
+retained agreement policies bound participation; an uncompleted or ineligible
+service does not establish payment entitlement. The local demonstration does not
+establish global reputation or enforce durable cross-node reservations.
+Collective anchoring and the separate, qualified regtest batch (two to five
+distinct services) amortize potential network costs. They do not require one
+Bitcoin payout per verification task, change consensus, or create rewards
+from avoided costs. Any shared reserve is customer-funded and explicitly
+consented.
+
+An example use case is publication-integrity verification: compare approved
+financial statements, research evidence or software release documents against
+authorized served copies and deliver a reproducible evidence report of
+consistency or differences. The research candidate shows how such services
+could be coordinated; no real buyer or standing purchase is claimed.
+
+### Operator economics and trust boundaries
+
+The optional `service select-local --cost-policy` evaluates **caller-supplied
+estimates** of labor, computation, support, allocated overhead, operator-paid
+network costs and shared setup expenses. It may decline work that does not meet
+the requested minimum contribution. In the synthetic 1,250-sat-per-job
+illustration, one eligible job projects a loss of 80 sat and is declined;
+two jobs sharing setup project 200 sat; three project 480 sat; four project
+760 sat. The results assume full collection and do not measure actual income,
+costs, demand, energy use or funding. A quote, catalog or selected proposal
+never establishes spending or work authority. Zero demand earns zero.
+
+**Qualification at the research cutoff:** 274/274 native Rust tests in both
+debug and release, on working source and separately unpacked crate; 43/43
+frozen conformance fixtures; two feed-assembler tests; offline archived Web
+and historical five-driver settlement replay. Three disposable local identities
+selected and reproduced a Web report; actual Bitcoin Core regtest previously
+settled a 100,000-test-satoshi funded batch with 96,000 test sat paid to workers.
+Regtest funds have no real-world value. No real Bitcoin was spent or earned.
+Independent administration, durable cross-session reservations, genuine
+customer demand, live financial operation and actual energy effects remain
+unqualified. Mainnet submission is disabled. No new token, imposed operator
+deposit or guaranteed earnings.
+
+### Research CLI
+
+These additions require a Unix build and explicit local configuration. They are
+opt-in research functions, not an automatic revenue service. No central
+service directory or funded marketplace is supplied.
+
+| Command | Purpose |
+| --- | --- |
+| `service discover` | Plan matches from explicit local request and provider catalogs |
+| `service sign-listing`, `service discover-signed` | Sign opted-in service metadata with a local AILEE identity and match against recipient-selected public keys |
+| `service discover-url`, `service discover-snapshot` | Read one operator-selected public HTTPS feed or replay an independently pinned archived feed |
+| `service select-local` | Evaluate local standing-agreement limits; optionally apply caller-supplied cost policy |
+| `service quote`, `service verify`, `service graph` | Quote a bounded research batch, independently replay granted evidence and inspect local journal/graph |
+| `wallet register`, `wallet status`, `rewards balance` | Bind a public receiving address, inspect local status and report evidence-based reward accounting |
+| `verify-settlement` | Independently verify bounded settlement evidence with authorized inputs and a retained tip |
+
+For a wallet-free start, clone or extract the crate and follow
+[service discovery](SERVICE_DISCOVERY.md). Try the included synthetic
+catalogs (the reference time is illustrative; there are no real jobs):
+
+```sh
+ailee-verify service discover --requests examples/discovery/requests.json --providers examples/discovery/providers.json --at 100
+```
+
+For the separate funded-batch, external-wallet and regtest workflow, see
+the [service guide](SERVICE.md). Never provide Bitcoin private keys or a
+recovery phrase to the verifier. Receiving-address registration does not
+establish wallet control, a balance, an available job or earned compensation.
+Review all trust assignments, retention and payment consent independently.
+The 1.9.0 release capabilities and all five research citations remain documented
+below. AILEE Runtime Protocol version 51.0.0 is unchanged.
 
 ## What's new in 1.9.0 — collective checkpoint verification
 

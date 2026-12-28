@@ -1,0 +1,387 @@
+//! Offline, opt-in discovery. A match is a proposal, never work or payment authority.
+use super::{check, digest, load, net, value, verify, Book, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+mod standing;
+pub use standing::LocalSelection;
+
+const MAX_ITEMS: usize = 128;
+const MAX_PRICE: u64 = 21_000_000 * 100_000_000;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Driver {
+    History,
+    Custody,
+    Web,
+    Reuse,
+    Collective,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Requests {
+    version: String,
+    requests: Vec<Request>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    request_id: String,
+    driver: Driver,
+    evidence_sha256: String,
+    max_quote_sat: u64,
+    expires_at: u64,
+    opt_in: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Providers {
+    version: String,
+    providers: Vec<Provider>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Provider {
+    provider_id: String,
+    opt_in: bool,
+    expires_at: u64,
+    capacity: u16,
+    offers: Vec<Offer>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Offer {
+    driver: Driver,
+    quote_sat: u64,
+}
+
+pub fn plan(requests: &Path, providers: &Path, at: u64) -> Result<Value> {
+    let r: Requests = load(requests)?;
+    let p: Providers = load(providers)?;
+    match_catalogs(r, p, at)
+}
+fn match_catalogs(mut r: Requests, mut p: Providers, at: u64) -> Result<Value> {
+    check(
+        r.version == "ailee-request-catalog/1" && p.version == "ailee-provider-catalog/1",
+        "catalog version",
+    )?;
+    check(
+        r.requests.len() <= MAX_ITEMS && p.providers.len() <= MAX_ITEMS,
+        "catalog size",
+    )?;
+    let mut ids = BTreeSet::new();
+    for x in &r.requests {
+        check(
+            digest(&x.request_id)
+                && digest(&x.evidence_sha256)
+                && ids.insert(x.request_id.clone())
+                && x.max_quote_sat <= MAX_PRICE,
+            "invalid or duplicate request",
+        )?;
+    }
+    ids.clear();
+    for x in &p.providers {
+        check(
+            digest(&x.provider_id)
+                && ids.insert(x.provider_id.clone())
+                && x.capacity <= MAX_ITEMS as u16
+                && x.offers.len() <= 5,
+            "invalid or duplicate provider",
+        )?;
+        let mut drivers = BTreeSet::new();
+        for o in &x.offers {
+            check(
+                drivers.insert(o.driver) && o.quote_sat <= MAX_PRICE,
+                "invalid or duplicate offer",
+            )?;
+        }
+    }
+    // Earliest deadline first; stable request ID and lowest quoted price as tie-breakers.
+    r.requests
+        .sort_by(|a, b| (a.expires_at, &a.request_id).cmp(&(b.expires_at, &b.request_id)));
+    p.providers
+        .sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
+    let mut matches = Vec::new();
+    let mut unmatched = Vec::new();
+    for req in r.requests {
+        if !req.opt_in || req.expires_at <= at {
+            unmatched.push(json!({"request_id":req.request_id,
+                "reason":if !req.opt_in {"not_opted_in"} else {"expired"}}));
+            continue;
+        }
+        let mut best: Option<(u64, usize)> = None;
+        for (i, provider) in p.providers.iter().enumerate() {
+            if !provider.opt_in || provider.expires_at <= at || provider.capacity == 0 {
+                continue;
+            }
+            if let Some(o) = provider
+                .offers
+                .iter()
+                .find(|o| o.driver == req.driver && o.quote_sat <= req.max_quote_sat)
+            {
+                let candidate = (o.quote_sat, i);
+                if best.is_none_or(|b| candidate < b) {
+                    best = Some(candidate);
+                }
+            }
+        }
+        if let Some((quote, i)) = best {
+            let provider = &mut p.providers[i];
+            provider.capacity -= 1;
+            matches.push(
+                json!({"request_id":req.request_id,"provider_id":provider.provider_id,
+                "driver":req.driver,"evidence_sha256":req.evidence_sha256,
+                "proposed_quote_sat":quote,"expires_at":req.expires_at.min(provider.expires_at),
+                "funding_verified":false,"work_authorized":false,"earned_sat":0}),
+            );
+        } else {
+            unmatched.push(json!({"request_id":req.request_id,"reason":"no_eligible_offer"}));
+        }
+    }
+    Ok(
+        json!({"version":"ailee-discovery-plan/1","as_of":at,"matches":matches,
+        "unmatched":unmatched,"rank":"deadline_then_lowest_quote_then_provider_id",
+        "catalog_authenticity_verified":false,"independent_administration_verified":false,
+        "funding_verified":false,"work_authorized":false,"operational_authority":false,
+        "earned_sat":0}),
+    )
+}
+
+// The signature authenticates a listing only. The supplied recipient trust file
+// is separate from the portable feed; neither authorizes payment nor work.
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "entry",
+    rename_all = "lowercase",
+    deny_unknown_fields
+)]
+enum Listing {
+    Request(Request),
+    Provider(Provider),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ListingBody {
+    version: String,
+    network: String,
+    issuer_key: String,
+    issued_at: u64,
+    listing: Listing,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SignedListing {
+    body: ListingBody,
+    signature: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrustedKeys {
+    version: String,
+    network: String,
+    requesters: Vec<String>,
+    providers: Vec<String>,
+}
+
+const LISTING_LABEL: &str = "discovery-listing/1";
+const MAX_LIFETIME: u64 = 7 * 24 * 60 * 60;
+
+fn validate_body(body: &ListingBody) -> Result<()> {
+    check(
+        body.version == "ailee-service-listing/1" && digest(&body.issuer_key),
+        "listing version or issuer",
+    )?;
+    net(&body.network)?;
+    let expiry = match &body.listing {
+        Listing::Request(r) => {
+            check(
+                digest(&r.request_id) && digest(&r.evidence_sha256) && r.max_quote_sat <= MAX_PRICE,
+                "request fields",
+            )?;
+            r.expires_at
+        }
+        Listing::Provider(p) => {
+            check(
+                p.provider_id == body.issuer_key
+                    && p.capacity <= MAX_ITEMS as u16
+                    && p.offers.len() <= 5,
+                "provider fields",
+            )?;
+            let mut drivers = BTreeSet::new();
+            for o in &p.offers {
+                check(
+                    drivers.insert(o.driver) && o.quote_sat <= MAX_PRICE,
+                    "offer fields",
+                )?;
+            }
+            p.expires_at
+        }
+    };
+    check(
+        expiry > body.issued_at && expiry - body.issued_at <= MAX_LIFETIME,
+        "listing lifetime",
+    )
+}
+
+pub(super) fn sign_listing(book: &Book, path: &Path, issued_at: u64) -> Result<Value> {
+    let listing: Listing = load(path)?;
+    let body = ListingBody {
+        version: "ailee-service-listing/1".into(),
+        network: book.me.network.clone(),
+        issuer_key: book.me.key.clone(),
+        issued_at,
+        listing,
+    };
+    validate_body(&body)?;
+    let signature = book.sign(LISTING_LABEL, &body)?;
+    value(&SignedListing { body, signature })
+}
+
+pub fn plan_signed(feed: &Path, trusted: &Path, at: u64) -> Result<Value> {
+    plan_signed_listings(load(feed)?, trusted, at)
+}
+
+/// One explicitly selected HTTPS feed; the existing web observation profile
+/// supplies the bounded response and never follows links in the feed.
+pub fn plan_url(url: &str, trusted: &Path, at: u64) -> Result<Value> {
+    let capture = crate::web_observation::capture_url(url)?;
+    plan_capture(&capture, trusted, at)
+}
+
+pub fn plan_snapshot(snapshot: &Path, pin: &str, trusted: &Path, at: u64) -> Result<Value> {
+    check(digest(pin), "invalid expected content digest")?;
+    let capture = crate::web_observation::load_snapshot(snapshot, Some(pin))?;
+    plan_capture(&capture, trusted, at)
+}
+
+fn plan_capture(
+    capture: &crate::web_observation::WebCapture,
+    trusted: &Path,
+    at: u64,
+) -> Result<Value> {
+    let observation = &capture.report()["observation"];
+    check(
+        observation["status_code"] == 200
+            && observation["media_type"].as_str().is_some_and(|s| {
+                s.split(';')
+                    .next()
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
+            }),
+        "expected a successful JSON feed",
+    )?;
+    let (bytes, digest) = capture.content();
+    let listings: Vec<SignedListing> = serde_json::from_slice(bytes)?;
+    let mut report = plan_signed_listings(listings, trusted, at)?;
+    report["feed_source"] = json!(capture.source());
+    report["feed_body_sha256"] = json!(digest);
+    report["feed_observation"] = capture.report().clone();
+    Ok(report)
+}
+
+struct Authenticated {
+    network: String,
+    requests: Vec<Request>,
+    providers: Vec<Provider>,
+    request_sources: BTreeMap<String, String>,
+}
+
+fn authenticate(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Authenticated> {
+    let keys: TrustedKeys = load(trusted)?;
+    check(
+        keys.version == "ailee-discovery-trust/1"
+            && keys.requesters.len() <= MAX_ITEMS
+            && keys.providers.len() <= MAX_ITEMS
+            && listings.len() <= MAX_ITEMS * 2,
+        "trust or feed bounds",
+    )?;
+    net(&keys.network)?;
+    let rkeys: BTreeSet<_> = keys.requesters.iter().collect();
+    let pkeys: BTreeSet<_> = keys.providers.iter().collect();
+    check(
+        rkeys.len() == keys.requesters.len()
+            && pkeys.len() == keys.providers.len()
+            && rkeys.is_disjoint(&pkeys)
+            && rkeys.iter().chain(pkeys.iter()).all(|x| digest(x)),
+        "invalid or overlapping recipient trust roles",
+    )?;
+    let mut requests = Vec::new();
+    let mut providers = Vec::new();
+    let mut request_sources = BTreeMap::new();
+    for signed in listings {
+        validate_body(&signed.body)?;
+        let b = signed.body;
+        check(
+            b.network == keys.network && b.issued_at <= at,
+            "listing network or time",
+        )?;
+        verify(&b.issuer_key, LISTING_LABEL, &b, &signed.signature)?;
+        match b.listing {
+            Listing::Request(r) => {
+                check(rkeys.contains(&b.issuer_key), "untrusted requester")?;
+                check(
+                    request_sources
+                        .insert(r.request_id.clone(), b.issuer_key)
+                        .is_none(),
+                    "duplicate request",
+                )?;
+                requests.push(r);
+            }
+            Listing::Provider(p) => {
+                check(pkeys.contains(&b.issuer_key), "untrusted provider")?;
+                providers.push(p);
+            }
+        }
+    }
+    Ok(Authenticated {
+        network: keys.network,
+        requests,
+        providers,
+        request_sources,
+    })
+}
+
+fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Value> {
+    let n = listings.len();
+    let Authenticated {
+        network,
+        requests,
+        providers,
+        request_sources,
+    } = authenticate(listings, trusted, at)?;
+    let mut report = match_catalogs(
+        Requests {
+            version: "ailee-request-catalog/1".into(),
+            requests,
+        },
+        Providers {
+            version: "ailee-provider-catalog/1".into(),
+            providers,
+        },
+        at,
+    )?;
+    report["catalog_authenticity_verified"] = json!(true);
+    report["authenticated_listing_count"] = json!(n);
+    report["network"] = json!(network);
+    report["pin_source_independence_verified"] = json!(false);
+    report["listing_freshness_independently_verified"] = json!(false);
+    for m in report["matches"].as_array_mut().ok_or("matches")? {
+        let id = m["request_id"].as_str().ok_or("request id")?;
+        let requester = request_sources.get(id).ok_or("request source")?;
+        m["requester_key"] = json!(requester);
+    }
+    Ok(report)
+}

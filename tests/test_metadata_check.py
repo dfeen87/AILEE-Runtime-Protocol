@@ -1,4 +1,4 @@
-"""Regression for the actual metadata checker, historical pins, SDK v1 pin, and Phase 43 spec parity."""
+"""Regression for the actual metadata checker, historical pins, independent SDK/verifier versions, and Phase 43 spec parity."""
 import re
 import shutil
 import subprocess
@@ -86,7 +86,7 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertIn("vcp-exec-receipt-v1", phase41d)
         self.assertIn("ambient-vcp-v4-hybrid-auth", phase42a)
 
-    def test_sdk_pinned_at_v1_independent_of_repo_release(self):
+    def test_sdk_and_verifier_version_tracks_independent_of_repo_release(self):
         sdk_pyproject = (ROOT / "sdk/ailee-interop/pyproject.toml").read_text(encoding="utf-8")
         sdk_init = (ROOT / "sdk/ailee-interop/ailee_interop/__init__.py").read_text(encoding="utf-8")
         rust_cargo = (ROOT / "sdk/ailee-verify/Cargo.toml").read_text(encoding="utf-8")
@@ -96,10 +96,11 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertIn(f'__version__ = "{sdk_version.group(1)}"', sdk_init)
         dockerfile = (ROOT / "sdk/ailee-interop/Dockerfile").read_text(encoding="utf-8")
         self.assertIn(f'org.opencontainers.image.version="{sdk_version.group(1)}"', dockerfile)
-        # Additive verifier features may advance the independent v1 minor
-        # release. The wire contract stays frozen; additive SDK features use an independent v1 minor release.
-        rust_version = re.search(r'(?m)^version = "(1\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"$', rust_cargo)
-        self.assertIsNotNone(rust_version, "Rust verifier must retain stable major-version 1 compatibility")
+        # The standalone verifier intentionally advances to major 2 for the
+        # service research interface. The interop SDK stays major 1, the
+        # Runtime remains independently versioned, and Wire Spec v1 is frozen.
+        rust_version = re.search(r'(?m)^version = "(2\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"$', rust_cargo)
+        self.assertIsNotNone(rust_version, "Rust verifier must retain its intended stable major-version 2 track")
         rust_lock = (ROOT / "sdk/ailee-verify/Cargo.lock").read_text(encoding="utf-8")
         locked_versions = re.findall(r'(?m)^\[\[package\]\]\nname = "ailee-verify"\nversion = "([^"\n]+)"$', rust_lock)
         self.assertEqual(locked_versions, [rust_version.group(1)], "Verifier manifest and lockfile must agree")

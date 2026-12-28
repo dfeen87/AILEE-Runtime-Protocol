@@ -12,6 +12,7 @@ on:
       - 'api/security_audit.py'
       - 'api/routers/runtime_execution.py'
       - 'sdk/ailee-verify/**'
+      - 'research/service-exchange/**'
       - 'sdk/ailee-interop/**'
       - 'spec/v1/**'
       - 'conformance/v1/**'
@@ -73,6 +74,11 @@ jobs:
           sh pilots/execution_history/demo.sh
           sh pilots/interchange/demo_47e.sh
 
+
+      - name: Bounded service directory assembler tests
+        run: |
+          cd research/service-exchange
+          python -B -m unittest test_assemble_feed.py
 
       - name: Qualify extracted standalone verifier package with locked offline tests
         run: |
