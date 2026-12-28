@@ -186,6 +186,7 @@ const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
 5. Replay a local signed service catalog (offline)\n\
 6. Participation and connectivity guide\n\
 7. Prepare signed service listing (local export only)\n\
+8. Guided first evidence verification (offline)\n\
 0. Exit";
 
 fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
@@ -384,6 +385,7 @@ pub fn dashboard(
                 )?,
             },
             "7" => listing_wizard(input, out)?,
+            "8" => verification_wizard(input, out)?,
             "6" => {
                 writeln!(
                     out,
@@ -656,4 +658,139 @@ impl DirectoryState {
         }
         Ok(())
     }
+}
+
+fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
+    use crate::explorer::prompt;
+    writeln!(
+        out,
+        "GUIDED FIRST VERIFICATION | Native offline web evidence replay"
+    )?;
+    writeln!(
+        out,
+        "1. Built-in synthetic tutorial (no files, network or identity required)"
+    )?;
+    writeln!(
+        out,
+        "2. Replay your own saved snapshot and byte-profile receipt"
+    )?;
+    writeln!(out, "0. Return to dashboard")?;
+    let Some(choice) = prompt(input, out, "Select: ", 8)? else {
+        return Ok(());
+    };
+    let result = match choice.as_str() {
+        "1" => {
+            // Existing frozen synthetic test evidence. Its known digest is
+            // bundled alongside it; this is a tutorial, not an independent pin.
+            const SNAPSHOT: &[u8] =
+                include_bytes!("../../tests/fixtures/web-observation-v1/synthetic-snapshot.json");
+            const RECEIPT: &[u8] = include_bytes!(
+                "../../tests/fixtures/web-observation-v1/byte-profile-256-receipt.json"
+            );
+            const PIN: &str = "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796";
+            writeln!(out, "Synthetic fixture: expected body digest is bundled for demonstration, not independently sourced.")?;
+            crate::web_observation::snapshot_bytes(SNAPSHOT, Some(PIN)).and_then(|capture| {
+                crate::web_compute::replay_bytes(&capture, RECEIPT, 256)
+                    .and_then(|receipt| receipt.assessment(&capture, "independently_replayed_here"))
+            })
+        }
+        "2" => {
+            let Some(path) = prompt(
+                input,
+                out,
+                "Saved web snapshot JSON (Enter to cancel): ",
+                4096,
+            )?
+            else {
+                return Ok(());
+            };
+            if path.is_empty() {
+                return Ok(());
+            }
+            let Some(receipt) = prompt(
+                input,
+                out,
+                "Saved deterministic computation receipt JSON: ",
+                4096,
+            )?
+            else {
+                return Ok(());
+            };
+            if receipt.is_empty() {
+                return Ok(());
+            }
+            let Some(pin) = prompt(
+                input,
+                out,
+                "Expected body SHA-256 from your independently retained source: ",
+                64,
+            )?
+            else {
+                return Ok(());
+            };
+            if !digest(&pin) {
+                writeln!(
+                    out,
+                    "Expected a 64-character lowercase hex digest; no replay performed."
+                )?;
+                return Ok(());
+            }
+            let Some(chunk) = prompt(
+                input,
+                out,
+                "Expected chunk bytes (power of two, 256-65536): ",
+                5,
+            )?
+            else {
+                return Ok(());
+            };
+            let Ok(chunk) = chunk.parse::<u32>() else {
+                writeln!(out, "Invalid chunk size; no replay performed.")?;
+                return Ok(());
+            };
+            crate::web_compute::verify_snapshot_computation(
+                Path::new(&path),
+                Some(&pin),
+                Path::new(&receipt),
+                chunk,
+            )
+        }
+        "0" => return Ok(()),
+        _ => {
+            writeln!(out, "No verification selected.")?;
+            return Ok(());
+        }
+    };
+    match result {
+        Ok(report) => {
+            check(
+                report["local_deterministic_output_matched"] == true
+                    && report["independent_replay_performed_this_action"] == true
+                    && report["input_observation_report"]["body_digest_matched"] == true
+                    && report["input_observation_report"]["independent_content_digest_matched"]
+                        == true,
+                "verification report did not qualify",
+            )?;
+            writeln!(out, "PASS: snapshot bytes match the expected digest; deterministic receipt independently replayed here.")?;
+            let receipt = report["receipt"]["receipt_sha256"]
+                .as_str()
+                .ok_or("receipt digest unavailable")?;
+            writeln!(
+                out,
+                "Receipt SHA-256: {}",
+                crate::explorer::terminal_text(receipt)
+            )?;
+            writeln!(
+                out,
+                "Verified: exact bytes and the selected deterministic computation."
+            )?;
+            writeln!(out, "Not established: pin-source independence, historical capture, publisher claims, physical execution or Bitcoin anchoring.")?;
+            writeln!(out, "No authority, payment, or earnings established. This is a local evidence verification.")?;
+            writeln!(out, "Next: prepare an opt-in service listing (option 7) or check the directory (option 3).")?;
+        }
+        Err(_) => {
+            writeln!(out, "Verification did not qualify. Check the selected files, digest and workload. No success receipt or earnings recorded.")?;
+        }
+    }
+    Ok(())
 }

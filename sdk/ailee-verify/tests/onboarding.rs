@@ -269,3 +269,41 @@ fn connectivity_overview_distinguishes_archive_success_and_later_failure() {
     assert!(!last.contains("last signature check succeeded"));
     assert!(!last.contains("Catalog proposals at reference time"));
 }
+
+#[test]
+fn guided_tutorial_replays_fixture_without_identity_or_files() {
+    let o = cli(None, &["dashboard"], "8\n1\n0\n");
+    assert!(o.status.success());
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("Synthetic fixture: expected body digest is bundled"));
+    assert!(s.contains("PASS: snapshot bytes match"));
+    assert!(s.contains("deterministic receipt independently replayed here"));
+    assert!(s.contains("No authority, payment, or earnings established"));
+    assert!(s.contains("Bitcoin anchoring"));
+}
+#[test]
+fn guided_own_evidence_verifies_only_the_expected_input_and_workload() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web-observation-v1");
+    let snapshot = base.join("synthetic-snapshot.json");
+    let receipt = base.join("byte-profile-256-receipt.json");
+    let pin = "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796";
+    let input = format!(
+        "8\n2\n{}\n{}\n{pin}\n256\n0\n",
+        snapshot.display(),
+        receipt.display()
+    );
+    let o = cli(None, &["dashboard"], &input);
+    assert!(o.status.success());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("PASS: snapshot bytes match"));
+    let input = format!(
+        "8\n2\n{}\n{}\n{}\n256\n0\n",
+        snapshot.display(),
+        receipt.display(),
+        "0".repeat(64)
+    );
+    let o = cli(None, &["dashboard"], &input);
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("Verification did not qualify"));
+    assert!(!s.contains("PASS: snapshot bytes match"));
+    assert!(!s.contains("Receipt SHA-256:"));
+}
