@@ -29,7 +29,7 @@ pub fn status() -> Result<Value> {
             "version":"ailee-operator-status/1",
             "home_configured":path.is_some(),
             "identity_initialized":false,
-            "network":null,"operator":null,"registration_authenticated":false,
+            "network":null,"operator":null,"operator_public_key":null,"registration_authenticated":false,
             "control_proven":false,"rewards":null,"bitcoin_wallet_balance_sat":null,
             "directory_checked":false,"mainnet_broadcast_enabled":false,
             "work_authorized":false,"funding_verified":false
@@ -48,7 +48,7 @@ pub fn status() -> Result<Value> {
         Ok(json!({
             "version":"ailee-operator-status/1",
             "home_configured":true,"identity_initialized":true,
-            "network":b.me.network,"operator":b.me.principal,
+            "network":b.me.network,"operator":b.me.principal,"operator_public_key":b.me.key,
             "registration_authenticated":registered,"control_proven":controlled,
             "rewards":b.balance()?,"bitcoin_wallet_balance_sat":null,
             "directory_checked":false,"mainnet_broadcast_enabled":false,
@@ -185,6 +185,7 @@ const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
 4. Inspect last-observed rewards\n\
 5. Replay a local signed service catalog (offline)\n\
 6. Participation and connectivity guide\n\
+7. Prepare signed service listing (local export only)\n\
 0. Exit";
 
 fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
@@ -365,6 +366,7 @@ pub fn dashboard(
                     "Rewards unavailable; local identity or journal could not be verified."
                 )?,
             },
+            "7" => listing_wizard(input, out)?,
             "6" => {
                 writeln!(
                     out,
@@ -381,6 +383,144 @@ pub fn dashboard(
     writeln!(
         out,
         "Session action limit reached. Reopen the dashboard to continue."
+    )?;
+    Ok(())
+}
+
+fn unix_now() -> Result<u64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs())
+}
+
+fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
+    use crate::explorer::prompt;
+    let current = status()?;
+    if current["identity_initialized"] != true {
+        writeln!(out, "Initialize a local operator first (menu option 2).")?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "Prepare a nonbinding signed public capability offer. No payment or publication."
+    )?;
+    writeln!(out, "Drivers: history, custody, web, reuse, collective.")?;
+    let Some(selected) = prompt(
+        input,
+        out,
+        "Comma-separated drivers (Enter to cancel): ",
+        64,
+    )?
+    else {
+        return Ok(());
+    };
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let mut chosen = BTreeSet::new();
+    for driver in selected.split(',').map(str::trim) {
+        check(
+            matches!(
+                driver,
+                "history" | "custody" | "web" | "reuse" | "collective"
+            ) && chosen.insert(driver),
+            "invalid or duplicate driver",
+        )?;
+    }
+    let mut offers = Vec::new();
+    for driver in chosen {
+        let Some(quote) = prompt(
+            input,
+            out,
+            &format!("Indicative satoshis per {driver} job: "),
+            16,
+        )?
+        else {
+            return Ok(());
+        };
+        let quote: u64 = quote.parse().map_err(|_| "invalid quote")?;
+        check((1..=MONEY).contains(&quote), "quote out of range")?;
+        offers.push((driver.to_owned(), quote));
+    }
+    let Some(capacity) = prompt(input, out, "Combined available job slots (1-128): ", 3)? else {
+        return Ok(());
+    };
+    let capacity: u16 = capacity.parse().map_err(|_| "invalid capacity")?;
+    check((1..=128).contains(&capacity), "capacity out of range")?;
+    let Some(hours) = prompt(input, out, "Offer lifetime in hours (1-168): ", 3)? else {
+        return Ok(());
+    };
+    let hours: u64 = hours.parse().map_err(|_| "invalid lifetime")?;
+    check((1..=168).contains(&hours), "lifetime out of range")?;
+    let Some(path) = prompt(
+        input,
+        out,
+        "New local output file path (Enter to cancel): ",
+        4096,
+    )?
+    else {
+        return Ok(());
+    };
+    if path.is_empty() {
+        return Ok(());
+    }
+    let path = PathBuf::from(path);
+    if exists(&path)? {
+        writeln!(out, "Output already exists. Nothing overwritten.")?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "Review: {capacity} combined slots, {hours} hours, network {}.",
+        crate::explorer::terminal_text(current["network"].as_str().ok_or("network")?)
+    )?;
+    for (driver, quote) in &offers {
+        writeln!(out, "  {driver}: {quote} sat per job")?;
+    }
+    writeln!(out, "The listing includes the public service identity key, network and terms, never the receiving address or signer secret.")?;
+    let Some(confirm) = prompt(
+        input,
+        out,
+        "Opt in and export a signed local listing? Type export: ",
+        16,
+    )?
+    else {
+        return Ok(());
+    };
+    if confirm != "export" {
+        writeln!(out, "Cancelled; no signed listing exported.")?;
+        return Ok(());
+    }
+    let now = unix_now()?;
+    let signed = Book::with(|book| {
+        check(
+            book.me.principal == current["operator"]
+                && book.me.network == current["network"]
+                && book.me.key == current["operator_public_key"],
+            "operator changed during setup",
+        )?;
+        discovery::sign_provider(
+            book,
+            offers,
+            capacity,
+            now.checked_add(hours * 3600).ok_or("expiry")?,
+            now,
+        )
+    })?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(&mut temp, &signed)?;
+    temp.write_all(b"\n")?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(&path)
+        .map_err(|_| "cannot create new output file")?;
+    writeln!(out, "Signed listing exported locally. Review it before submitting through the directory's opt-in process.")?;
+    writeln!(
+        out,
+        "No listing published, work accepted, or Bitcoin spent."
     )?;
     Ok(())
 }

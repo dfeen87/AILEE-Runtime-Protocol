@@ -167,3 +167,76 @@ fn dashboard_refuses_unreadable_catalog_and_does_not_retain_a_plan() {
     assert!(s.contains("Catalog not verified"));
     assert!(!s.contains("\"earned_sat\""));
 }
+
+#[test]
+fn listing_wizard_exports_native_signed_listing_with_all_drivers() {
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("operator");
+    let o = cli(
+        Some(&h),
+        &["service", "init", "alice", "--network", "regtest"],
+        "",
+    );
+    assert!(o.status.success());
+    let identity: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let output = d.path().join("offer.json");
+    let input = format!("7\nhistory,custody,web,reuse,collective\n1100\n1200\n1300\n1400\n1500\n5\n24\n{}\nexport\n0\n", output.display());
+    let o = cli(Some(&h), &["dashboard"], &input);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let listing: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+    assert_eq!(listing["body"]["listing"]["entry"]["capacity"], 5);
+    assert_eq!(
+        listing["body"]["listing"]["entry"]["offers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!(listing["body"]["issuer_key"], identity["key"]);
+    assert!(listing["body"]["listing"]["entry"].get("address").is_none());
+    let feed = d.path().join("feed.json");
+    let trust = d.path().join("trust.json");
+    fs::write(&feed, json!([listing]).to_string()).unwrap();
+    fs::write(&trust, json!({"version":"ailee-discovery-trust/1","network":"regtest","requesters":[],"providers":[identity["key"]]}).to_string()).unwrap();
+    let at = listing["body"]["issued_at"].as_u64().unwrap().to_string();
+    let o = cli(
+        None,
+        &[
+            "service",
+            "discover-signed",
+            "--feed",
+            feed.to_str().unwrap(),
+            "--trust",
+            trust.to_str().unwrap(),
+            "--at",
+            &at,
+        ],
+        "",
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let plan: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(plan["authenticated_listing_count"], 1);
+    assert_eq!(plan["work_authorized"], false);
+}
+
+#[test]
+fn listing_wizard_cancel_and_existing_file_do_not_export() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("operator");
+    assert!(cli(
+        Some(&h),
+        &["service", "init", "alice", "--network", "regtest"],
+        ""
+    )
+    .status
+    .success());
+    let output = d.path().join("offer.json");
+    let input = format!("7\nweb\n1000\n1\n24\n{}\nno\n0\n", output.display());
+    assert!(cli(Some(&h), &["dashboard"], &input).status.success());
+    assert!(!output.exists());
+    fs::write(&output, "keep").unwrap();
+    let input = format!("7\nweb\n1000\n1\n24\n{}\n0\n", output.display());
+    assert!(cli(Some(&h), &["dashboard"], &input).status.success());
+    assert_eq!(fs::read_to_string(&output).unwrap(), "keep");
+}

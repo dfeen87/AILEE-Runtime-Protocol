@@ -238,7 +238,25 @@ fn validate_body(body: &ListingBody) -> Result<()> {
 }
 
 pub(super) fn sign_listing(book: &Book, path: &Path, issued_at: u64) -> Result<Value> {
-    let listing: Listing = load(path)?;
+    sign_body(book, load(path)?, issued_at)
+}
+
+// The wizard shares the exact signed wire format and validation with sign-listing.
+pub(super) fn sign_provider(
+    book: &Book, offers: Vec<(String, u64)>, capacity: u16, expires_at: u64, issued_at: u64,
+) -> Result<Value> {
+    let offers = offers.into_iter().map(|(driver, quote_sat)| {
+        Ok(Offer { driver: serde_json::from_value(json!(driver))?, quote_sat })
+    }).collect::<Result<Vec<_>>>()?;
+    check(capacity > 0 && !offers.is_empty() && offers.iter().all(|o| o.quote_sat > 0),
+        "positive capacity and quotes required for interactive opt-in")?;
+    let listing = Listing::Provider(Provider {
+        provider_id: book.me.key.clone(), opt_in: true, expires_at, capacity, offers,
+    });
+    sign_body(book, listing, issued_at)
+}
+
+fn sign_body(book: &Book, listing: Listing, issued_at: u64) -> Result<Value> {
     let body = ListingBody {
         version: "ailee-service-listing/1".into(),
         network: book.me.network.clone(),
