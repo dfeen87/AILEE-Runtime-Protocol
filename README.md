@@ -20,6 +20,12 @@ Current Version number: 51.0.0
 **Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
 
 
+## AILEE Verify 2.0 — Public service discovery pilot
+
+[**Open the AILEE Service Directory**](https://dfeen87.github.io/AILEE-Service-Directory/) · [Signed JSON feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json) · [Participate](https://github.com/dfeen87/AILEE-Service-Directory) · [Install ailee-verify](https://crates.io/crates/ailee-verify)
+
+An opt-in, externally hosted directory for signed verification-service capability listings and requests. The verifier checks selected records against recipient-controlled trust keys. A listing or match is not a funded order, payment, operational authority, or evidence of income. No Bitcoin deposit or on-chain advertisement is needed. The separate directory and standalone crate evolve independently of Runtime 51.0.0. See the [operator setup and discovery guide](sdk/ailee-verify/README.md).
+
 ## v51.0.0 — Governed Node Operations & Verification Efficiency
 
 ARP 51 extends the dual-clock research runtime with bounded operational
