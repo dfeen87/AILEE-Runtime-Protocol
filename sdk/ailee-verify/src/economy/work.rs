@@ -1,5 +1,16 @@
 //! Only these typed verification profiles are reachable, never arbitrary CLI/paths.
 use super::*;
+pub(super) fn predicate(driver: &str) -> Result<&'static str> {
+    match driver {
+        "history" => Ok("replay_verified"),
+        "web" => Ok("graph_verified"),
+        "reuse" => Ok("local_deterministic_output_matched"),
+        "custody" => Ok("custody_chain_verified"),
+        "collective" => Ok("bitcoin_inclusion_verified"),
+        _ => Err("no such driver".into()),
+    }
+}
+
 impl Task {
     pub fn replay(&self, dir: &Path) -> Result<String> {
         let root = dir.canonicalize()?;
@@ -37,7 +48,8 @@ impl Task {
         };
         let mut args = vec!["ailee-verify".to_string()];
         macro_rules! add {($($x:expr),*)=>{$(args.push($x.into());)*};}
-        let field = match self.driver.as_str() {
+        let field = predicate(&self.driver)?;
+        match self.driver.as_str() {
             "history" => {
                 add!(
                     "verify-history-interchange",
@@ -52,7 +64,6 @@ impl Task {
                     "--witness-key",
                     pin("witness_key")?
                 );
-                "replay_verified"
             }
             "web" => {
                 add!(
@@ -68,7 +79,6 @@ impl Task {
                     "--expected-graph-sha256",
                     pin("graph")?
                 );
-                "graph_verified"
             }
             "reuse" => {
                 add!(
@@ -82,7 +92,6 @@ impl Task {
                     "--chunk-bytes",
                     pin("chunk")?
                 );
-                "local_deterministic_output_matched"
             }
             "custody" => {
                 add!("verify-custody-chain", "--receipts", file("chain")?);
@@ -99,7 +108,6 @@ impl Task {
                 ] {
                     add!(format!("--{}", k.replace('_', "-")), pin(k)?);
                 }
-                "custody_chain_verified"
             }
             "collective" => {
                 add!(
@@ -119,7 +127,6 @@ impl Task {
                     "--trusted-regtest-tip",
                     pin("tip")?
                 );
-                "bitcoin_inclusion_verified"
             }
             _ => return Err("no such driver".into()),
         };
