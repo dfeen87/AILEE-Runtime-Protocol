@@ -71,3 +71,14 @@ Bitcoin evidence replay for real proof semantics. Keep this separate from
 any modeled candidate. Record p50/p95, CPU, proof and retained bytes,
 fanout, duplicate work, price shock and prolonged outage. A sustained
 partition has no finite worst-case time to on-chain inclusion.
+
+### Fence refinement after the first implementation
+
+The synthetic submitter receives a trusted local context twice. Require a
+nonregressing time, a view at most two model clock units old, matching view
+and generation, a nonregressing upper bound on native tick deltas and one
+nondecreasing additional checkpoint count per member. Check each retained
+age and count limit including the unselected tail. A missing tail blocks
+recording. Exact terms include a provisioned directory identity. A single
+trusted retained directory must outlive the experiment. Status is a local
+file observation only, never a fresh verification or transferable receipt.

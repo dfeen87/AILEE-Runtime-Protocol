@@ -73,4 +73,4 @@ def consent(case, directory):
     terms = m.Terms(pin, m.digest("candidate", pin), os.urandom(32).hex(), view,
                     m.slot(directory), 2000, 500, 99, 110, plan.generation)
     m.verify(plan, batch, pin)
-    return terms, approve(keys, terms), m.Context(100, plan.generation, view)
+    return terms, approve(keys, terms), m.Context(100, plan.generation, view, 100, (0,)*len(keys))

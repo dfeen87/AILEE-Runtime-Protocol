@@ -1,7 +1,6 @@
 """One offline research round. The caller owns the pins, policy, clock and local slot."""
 from dataclasses import asdict, dataclass
 from itertools import islice
-import json
 
 from pilots.mainnet import administration as ad, chain_view as cv, observatory as obs
 from pilots.mainnet.fee_policy import ceildiv
@@ -63,6 +62,7 @@ class Replay:
     commitment: str
     records: int
     slack: int
+    remaining: tuple[int, ...]
     execution_records: None = None
     broadcast: bool = False
 
@@ -170,7 +170,8 @@ def _rebuild(plan, offers):
     proofs = tuple(encode(dict(index=i, member=b["member"], commitment=commitment,
                                siblings=paths[i])) for i, b in enumerate(bodies))
     replay = Replay(commitment, sum(b["count"] for b in bodies),
-                    min(p.max_age-b["age"] for p, b in zip(plan.roster, bodies, strict=True)))
+                    min(p.max_age-b["age"] for p, b in zip(plan.roster, bodies, strict=True)),
+                    tuple(p.max_count-b["count"] for p, b in zip(plan.roster, bodies, strict=True)))
     return Batch(offers, encode(doc), proofs), replay
 
 
@@ -240,6 +241,8 @@ class Context:
     time: int
     generation: int
     view: str | None
+    view_time: int
+    pending: tuple[int, ...]
     elapsed_ticks: int = 0
 
 
@@ -275,11 +278,15 @@ def record(path, plan, batch, terms, approvals, current):
     for p, sig in zip(plan.roster, approvals, strict=True):
         ad.verify_sig(ad.public_key(p.key), sig, domain("consent"), body)
 
-    def check(earliest, elapsed):
+    def check(earliest, elapsed, previous, observed):
         x = current()
         require(type(x) is Context and uint(x.time, earliest, terms.expiry-1)
                 and uint(x.generation, plan.generation, plan.generation)
                 and x.view == terms.view and uint(x.elapsed_ticks, elapsed, result.slack)
+                and uint(x.view_time, max(observed, x.time-2), x.time)
+                and type(x.pending) is tuple and len(x.pending) == len(result.remaining)
+                and all(uint(value, low, high) for value, low, high in
+                        zip(x.pending, previous, result.remaining, strict=True))
                 and terms.slot == slot(path), "fenced")
         return x
 
@@ -287,7 +294,7 @@ def record(path, plan, batch, terms, approvals, current):
     bounded(payload)
     with files.directory_lock(path, timeout=0):
         require(status(path) == "unused", "spent or ambiguous")
-        before = check(terms.issued, 0)
+        before = check(terms.issued, 0, (0,)*len(plan.roster), 0)
         files.atomic_write_new_mode(path/"reserved", digest("reserved", cv.sha(payload)).encode(), 0o400)
-        check(before.time, before.elapsed_ticks)
+        check(before.time, before.elapsed_ticks, before.pending, before.view_time)
         files.atomic_write_new_mode(path/"recorded", payload, 0o400)
