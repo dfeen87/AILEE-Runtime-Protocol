@@ -3,30 +3,28 @@ use bitcoin::{hashes::Hash, Address, Network, ScriptBuf, WPubkeyHash};
 use serde_json::Value;
 use std::{
     fs,
-    io::Write,
+    io::{Seek, Write},
     path::Path,
     process::{Command, Output, Stdio},
 };
 
 fn cli(home: Option<&Path>, args: &[&str], input: &str) -> Output {
+    // Preload scripted input so a child that correctly rejects invalid setup
+    // before reading stdin cannot race a parent write to a closed pipe.
+    let mut scripted = tempfile::tempfile().unwrap();
+    scripted.write_all(input.as_bytes()).unwrap();
+    scripted.rewind().unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_ailee-verify"));
     c.env_clear()
         .env("PATH", "")
         .args(args)
-        .stdin(Stdio::piped())
+        .stdin(Stdio::from(scripted))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(h) = home {
         c.env("AILEE_HOME", h);
     }
-    let mut child = c.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+    c.output().unwrap()
 }
 fn status(home: Option<&Path>) -> Value {
     let o = cli(home, &["operator-status"], "");
