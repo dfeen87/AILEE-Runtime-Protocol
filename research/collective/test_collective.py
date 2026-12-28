@@ -221,3 +221,39 @@ def test_approval_cannot_move_to_another_directory(case, tmp_path):
     with pytest.raises(cv.ViewRefused):
         m.record(other, *case[:2], terms, approvals, lambda: now)
     assert m.status(other) == "unused"
+
+
+@pytest.mark.parametrize("attack", ["missing","count","negative","bool","shrink","age","stale","low_budget"])
+def test_every_member_must_remain_within_risk_limits(case, tmp_path, attack):
+    from . import lab, model as m
+    terms, approvals, now = lab.consent(case, tmp_path)
+    after = now
+    if attack == "count": after = replace(now, pending=(0,5,0))
+    if attack == "negative": after = replace(now, pending=(0,-1,0))
+    if attack == "missing": after = replace(now, pending=(0,))
+    if attack == "bool": after = replace(now, pending=(0,False,0))
+    if attack == "shrink": now = replace(now, pending=(0,1,0))
+    if attack == "age": after = replace(now, elapsed_ticks=151)
+    if attack == "stale": after = replace(now, elapsed_ticks=1, view_time=now.time-3)
+    if attack == "low_budget":
+        terms = replace(terms, ceiling=467)
+        approvals = lab.approve(case[2], terms)
+    values = iter([now, after])
+    with pytest.raises(cv.ViewRefused):
+        m.record(tmp_path, *case[:2], terms, approvals, lambda: next(values))
+    assert m.status(tmp_path) != "recorded"
+
+
+def test_per_member_sibling_oracle(case):
+    from . import model as m
+    plan, batch, keys = case
+    doc = json.loads(batch.manifest)
+    for i, raw in enumerate(batch.proofs):
+        proof = json.loads(raw)
+        own = m.digest("leaf", [i, json.loads(batch.offers[i].envelope)["body"]])
+        for depth, sibling in enumerate(proof["siblings"]):
+            children = [sibling, own] if i >> depth & 1 else [own, sibling]
+            own = m.digest("node", children)
+        assert own == doc["root"] and proof["commitment"] == m.digest("manifest", doc)
+        if i == 2:
+            assert proof["siblings"][0] == m.digest("empty", 3)
