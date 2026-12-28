@@ -1,8 +1,16 @@
-# `ailee-verify` (`v2.0.1`)
+# `ailee-verify` (`v2.0.2`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## What's new in 2.0.2 — Research White Paper & Reproducibility Citation
+
+[![AILEE Verify white paper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25725727.svg)](https://doi.org/10.5281/zenodo.25725727)
+
+**[AILEE Verify: A Distributed Economy for Independently Verifiable Computing on Bitcoin](https://doi.org/10.5281/zenodo.25725727)** (Don Feeney, December 28, 2026; Zenodo technical note) presents the v2.0.0 architecture and evidence boundary. It connects the five verification drivers, Bitcoin-anchored dual clock, collective fee amortization, signed service discovery, and deposit-free customer-funded participation. It reports local qualification and actual regtest settlement, not live mainnet earnings, customer demand, or independent administration.
+
+This documentation-only patch integrates the new research citation and preserves all five prior publications, the 2.0.1 public directory and onboarding guide, and the existing Rust implementation. AILEE Runtime Protocol remains at 51.0.0.
 
 ## What's new in 2.0.1 — Public Service Directory & Operator Onboarding
 
@@ -15,7 +23,7 @@ This documentation and packaging release links the independently hosted, opt-in 
 ### First-time operator setup (optional receiving address)
 
 ```sh
-cargo install ailee-verify --version 2.0.1 --locked
+cargo install ailee-verify --version 2.0.2 --locked
 umask 077
 mkdir -p "$HOME/.config/ailee"
 export AILEE_HOME="$HOME/.config/ailee/operator"
@@ -123,7 +131,7 @@ the [service guide](SERVICE.md). Never provide Bitcoin private keys or a
 recovery phrase to the verifier. Receiving-address registration does not
 establish wallet control, a balance, an available job or earned compensation.
 Review all trust assignments, retention and payment consent independently.
-The 1.9.0 release capabilities and all five research citations remain documented
+The 1.9.0 release capabilities and all six research citations remain documented
 below. AILEE Runtime Protocol version 51.0.0 is unchanged.
 
 ## What's new in 1.9.0 — collective checkpoint verification
@@ -200,8 +208,8 @@ do not alter the frozen Wire Spec v1 conformance suite.
 
 ## Research foundations & scientific publications
 
-The AILEE research series is documented through these five technical reports
-and companion notes on Zenodo. They describe the architecture, mathematical foundations, qualification methods,
+The AILEE research series is documented through five technical reports and
+companion notes plus the v2.0.0 white paper on Zenodo. They describe the architecture, mathematical foundations, qualification methods,
 experimental results, and explicit verification boundaries, from the original
 dual-clock concept to the current runtime and independently versioned verifier. Each
 report has a DOI for citation and reproducibility.
@@ -214,8 +222,25 @@ report has a DOI for citation and reproducibility.
 
 5. [Collective anchoring and fee amortization in ailee-verify v1.9.0 — companion technical note](https://doi.org/10.5281/zenodo.25703320) — native Rust collective checkpoint replay, low-S P-256 offers, rollback continuity, deduplicated modeled fee amortization, and the adversarial reproducibility supplement. The qualified evidence is limited to a bounded local research candidate and isolated regtest inclusion; it does not establish paid mainnet fee savings or independently administered production deployment.
 
+6. [AILEE Verify: A Distributed Economy for Independently Verifiable Computing on Bitcoin](https://doi.org/10.5281/zenodo.25725727) — v2.0.0 white paper; independent verification architecture, public opt-in discovery, cost-aware service participation, collective anchoring and customer-funded regtest settlement. No real Bitcoin earnings, external operator independence or live settlement is established.
+
 [![Paper IV DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25701210.svg)](https://doi.org/10.5281/zenodo.25701210)
 [![Paper V DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25703320.svg)](https://doi.org/10.5281/zenodo.25703320)
+
+### Cite the v2.0.0 white paper
+
+```bibtex
+@techreport{feeney2026aileeverify,
+  author      = {Feeney, Don},
+  title       = {AILEE Verify: A Distributed Economy for Independently Verifiable Computing on Bitcoin},
+  institution = {Zenodo},
+  type        = {Technical note},
+  year        = {2026},
+  month       = dec,
+  doi         = {10.5281/zenodo.25725727},
+  url         = {https://doi.org/10.5281/zenodo.25725727}
+}
+```
 
 These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
 

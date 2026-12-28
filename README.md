@@ -22,6 +22,10 @@ Current Version number: 51.0.0
 
 ## AILEE Verify 2.0 — Public service discovery pilot
 
+[![AILEE Verify white paper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25725727.svg)](https://doi.org/10.5281/zenodo.25725727)
+
+**New white paper:** [AILEE Verify: A Distributed Economy for Independently Verifiable Computing on Bitcoin](https://doi.org/10.5281/zenodo.25725727) documents the v2.0.0 design and research evidence: five verification drivers, dual-clock ordering, collective anchoring, signed discovery, deposit-free participation, and customer-funded settlement qualified on regtest. This is a technical note, not evidence of production financial operation or guaranteed earnings.
+
 [**Open the AILEE Service Directory**](https://dfeen87.github.io/AILEE-Service-Directory/) · [Signed JSON feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json) · [Participate](https://github.com/dfeen87/AILEE-Service-Directory) · [Install ailee-verify](https://crates.io/crates/ailee-verify)
 
 An opt-in, externally hosted directory for signed verification-service capability listings and requests. The verifier checks selected records against recipient-controlled trust keys. A listing or match is not a funded order, payment, operational authority, or evidence of income. No Bitcoin deposit or on-chain advertisement is needed. The separate directory and standalone crate evolve independently of Runtime 51.0.0. See the [operator setup and discovery guide](sdk/ailee-verify/README.md).
