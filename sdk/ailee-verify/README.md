@@ -4,6 +4,44 @@ Independent Rust verifier for web evidence graphs, execution histories, and Bitc
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
+## Local candidate for collective anchoring
+
+The experimental Unix command `verify-collective-package` independently checks
+`collective-interchange/1` offline. This checkout retains the published version
+number. The published 1.8.1 executable does not include this command.
+
+From this crate directory, with a local candidate build, replay the public
+four-member regression fixture using these **test-only** pins.
+
+```sh
+cargo build --locked --offline --release
+target/release/ailee-verify verify-collective-package \
+  --plan tests/collective/4/plan.json --package tests/collective/4/package.bin \
+  --policy-pin 9a58964ae186f59b668397261ff80832a9360b86593a3e8119d25d5e8c0e0cb9 \
+  --commitment-pin a6370ad52ad70d1a4727e5ffa02d3c7e069a362642d323782b84f2da6006ca62 \
+  --review-pin 4fcd22a82759a64476b1576130560dc296576edaf911b56eed4a9474711efb1c \
+  --package-pin 3bba9bb5f5803eb1ceed67eedd0ed59095021ba0f46253f90598b44ff388eec6
+```
+
+For the optional isolated inclusion check append both
+`--regtest-proof tests/collective/4/proof.json` and
+`--trusted-regtest-tip 650bd8a996a3e214b6299dc383fc695a2dd9b0413063860281e796d832a2c7c3`.
+Only a three-header regtest proof for the exact aggregate and a txid-bound
+OP_RETURN is supported. The coinbase fixture supplies no fee observation.
+The command never contacts a node or peer.
+
+Each recipient must retain its own sorted plan, policy digest, exact commitment
+and historical terms digest. Pin the package SHA-256 separately for a peer
+receipt. Never accept these values from the artifact sender as trust.
+Use regular files without links or parent traversal. Only the bounded
+SIMULATED outage/recovery profile with complete journal, 50-tick epochs and
+three required confirmations is accepted. The checkpoint chain and metadata
+are replayed. Unprovided inventory files, actual execution, administrative
+independence, present authority, freshness and mainnet settlement remain
+unverified. Signed quotes use a modeled 234-vB carrier, rounded up once per
+transaction. Repeated normalized payload pairs count once. No payment,
+signing, broadcast or automatic scheduling is available.
+
 ## Research foundations & scientific publications
 
 The AILEE research series is publicly available on Zenodo. These four technical
