@@ -4,64 +4,103 @@ Independent Rust verifier for web evidence graphs, execution histories, and Bitc
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## Guided operator interface (2.1 research candidate)
+## Start here · 2.1 research candidate
 
-The candidate adds a private setup wizard, an offline operator readiness report,
-and a menu-driven view of service discovery, signed listings, recorded compensation,
-and the first offline evidence replay. The
-released 2.0.2 package does not yet include these candidate commands.
+**Start with a sample verification offline.** No identity,
+wallet, address, node or trust file is needed. This checkout still reports
+`2.0.2`. The published 2.0.2 binary lacks the guided commands. Use the full
+binary path below to keep any existing installation separate.
 
-For a new local identity, choose a private path and run:
+### Install from this checkout or an unpacked crate
+
+On Unix, start in `sdk/ailee-verify` or the extracted crate root next to
+`Cargo.toml`. Use Rust 1.93.1 with native build tools and cached locked
+dependencies. If Cargo reports a missing dependency, prepare the cache on an
+approved build machine before running offline.
 
 ```sh
 umask 077
-export AILEE_HOME="$HOME/.ailee"
-ailee-verify onboard
-ailee-verify operator-status
-ailee-verify dashboard
+export RUSTUP_TOOLCHAIN=1.93.1
+preview=$(mktemp -d)
+preview=$(cd "$preview" && pwd -P)
+CARGO_TARGET_DIR="$preview/target" cargo install --locked --offline --path . --root "$preview"
+v="$preview/bin/ailee-verify"
+"$v" dashboard --help
+"$v" dashboard
 ```
 
-Existing operators must retain their previous `AILEE_HOME`. The wizard never
-replaces an existing identity or rotates a registered receiving address. Enter
-only a **public** native P2WPKH receiving address; registration is optional.
-No Bitcoin private keys, deposits, or transaction fees are required for setup.
-The status display hides the address and differentiates unknown wallet balance
-from zero recorded rewards.
+Choose **8**, then **1**. Look for `PASS` and a receipt SHA-256. The verifier
+compares a bundled synthetic snapshot with its known body digest and recomputes
+the byte profile in 256-byte chunks. The example supplies its own digest.
+It cannot establish independent provenance, publisher truth, historical capture,
+physical execution or Bitcoin anchoring. Choose **0** to exit.
 
-To check the public service directory from the dashboard, supply a local
-trust file whose issuer keys have been independently authenticated:
+For your own saved evidence choose **8**, then **2**. Supply the snapshot
+(up to 2 MiB), receipt (up to 32 KiB), independently retained lowercase
+SHA-256 of the body and expected chunk size (a power of two from 256 to
+65536). A failed comparison produces no success receipt.
+
+### Set up or resume an operator
+
+**Existing operators** should keep their original `AILEE_HOME` and run
+`"$v" operator-status` first. Protect both the private directory and its backups. A missing or damaged journal needs investigation. Preserve it and
+recover the complete matching state from a trusted backup. Do not initialize
+another identity over it.
+
+For a **disposable first run**, use this subshell in the same terminal. It
+preserves your previous settings. Choose a name like `demo`, type `regtest`,
+review the path, type `create` and press Enter to skip registration.
 
 ```sh
-ailee-verify dashboard --trust /path/to/trusted-keys.json
+(
+  export AILEE_HOME="$preview/practice"
+  "$v" onboard &&
+  "$v" operator-status &&
+  "$v" dashboard
+)
 ```
 
-Choose menu option 3 and confirm the single HTTPS observation, or option 5
-to replay a locally archived signed feed at an explicit reference time.
-Option 1 combines local readiness, last-observed rewards and the last
-directory check, including proposals for the local public service key. This
-is a session-local observation, not persistent peer connectivity or proof of
-freshness. Failed checks clear the previous observation summary. Option 4
-shows recorded rewards without querying a Bitcoin wallet.
+For an identity you intend to retain, choose an unused absolute path under a
+private, existing parent outside the temporary directory. Leave the final
+directory uncreated. Keep that same `AILEE_HOME` for future sessions. After an
+interruption run `"$v" onboard` again with the same path. Blank answers cancel
+or skip the current step. A confirmed identity survives skipped registration.
 
-Option 7 guides the local creation of an opt-in signed provider listing:
-select one or more of the five drivers, indicative quotes, shared slot capacity,
-and expiry (1–168 hours). The wizard previews the terms and requests explicit
-confirmation before exporting a new file. It does not overwrite existing
-files, transmit the listing, or include a receiving address or signer secret.
-Submit the reviewed public listing through the directory's opt-in process.
+Registration is optional. Use only a public native P2WPKH receiving address
+for the selected network. Never paste a seed, password or private key. Setup
+preserves an existing registration. A registered destination does not prove
+wallet control. No operator deposit or Bitcoin fee is required.
 
-Option 8 provides a complete offline first-verification tutorial using a
-bundled synthetic web snapshot and receipt. It performs native deterministic
-replay against the known fixture digest; the bundled digest is not independent
-external evidence. Alternatively, provide a saved snapshot, receipt, expected
-body digest and independently selected workload chunk size for local replay.
-Neither mode proves the historical origin, publisher assertions, physical
-execution, or Bitcoin anchoring.
+### Use the dashboard
 
-No directory fetch occurs at startup. Discovery retains no executable plan
-and cannot authorize work, establish independent customer funding, accept jobs,
-publish listings, or broadcast payments. Advanced commands remain available
-unchanged. See [SERVICE_DISCOVERY.md](SERVICE_DISCOVERY.md) for trust setup.
+| Choose | What happens |
+| --- | --- |
+| 1 or 4 | View local status or reward records. Wallet balance stays unknown. Regtest amounts have no monetary value. |
+| 2 | Create an identity or resume setup. |
+| 7 | Prepare a signed listing locally. Enter drivers in your preferred order, a positive quote per job in satoshis, shared capacity (1–128), lifetime (1–168 hours) and a new file path outside the private home. Review the terms and type `export` to sign. |
+| 6 | Review voluntary submission, renewal and removal. Only the signed public JSON file is intended for sharing. No automatic submission or renewal occurs. |
+| 5 | Check a saved JSON array of signed listings against independently authenticated role keys at a chosen Unix time. Use paths as entered, without shell variables. |
+| 3 | After you type `connect`, check one public HTTPS feed. The local trust file stays on your machine. |
+| 8 or 0 | Replay offline evidence or exit. |
+
+For discovery, enter the trust path when prompted or start with
+`"$v" dashboard --trust /path/to/trusted-keys.json`. See the
+[trust file and wallet-free example](SERVICE_DISCOVERY.md). Unknown issuers,
+duplicate providers or overlapping roles fail the check. Never import trust
+from the feed. An empty catalog establishes no demand information. The summary
+lasts for this session only. An offline replay makes no connection. Failed
+checks clear the previous observation. A successful signature check cannot
+establish freshness or independent administration.
+
+A valid signature binds a listing to a trusted role key. Proposals are local matches at
+the supplied time. Paid work needs a separate agreement with customer funding,
+verified delivery, acceptance and settlement. Discovery cannot accept work,
+credit earnings or spend Bitcoin. The `earned_sat` field in an advanced
+discovery plan counts earnings from that action alone. Local reward totals
+come from the verified journal. When `reward_observations_recorded` is false, the zero
+totals count only the absence of recorded positions. Pending includes
+claimable amounts. Quarantined amounts are separate. Even confirmed records
+reflect only the last observation. Mainnet broadcast remains disabled.
 
 ## What's new in 2.0.2 — Research White Paper & Reproducibility Citation
 
@@ -79,7 +118,9 @@ This documentation and packaging release links the independently hosted, opt-in 
 - [Public JSON feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json)
 - [Participation and signed listing submission](https://github.com/dfeen87/AILEE-Service-Directory)
 
-### First-time operator setup (optional receiving address)
+### Published 2.0.2 only · manual operator setup
+
+Skip this section when using the candidate above. The commands below target a new manual installation. Existing operators must retain their original home.
 
 ```sh
 cargo install ailee-verify --version 2.0.2 --locked
@@ -509,7 +550,9 @@ This complements authenticated execution replay, portable histories, and signed 
 - Deterministic Federated Learning aggregation replay with clipping and explicitly limited proof claims (`verify-federated-round`),
 - Native bounded portable execution history interchange (`verify-history-interchange`) and offline v48 signed custody receipt chains (`verify-custody-chain`) against independently retained pins.
 
-## Installation and quick start
+## Historical 1.9.0 installation
+
+For the guided candidate, use the installation instructions at the top of this file.
 
 Use the standalone executable on a verifier-controlled machine; it does not
 need the AILEE runtime, a Python installation, Node.js, or an account. Offline
@@ -536,13 +579,14 @@ requires a separately authorized and qualified configuration change.
 
 ## CLI Usage
 
-Each command accepts `--help` for its flags. Inputs are local artifacts unless
-an explicit HTTPS observation is requested. Obtain public keys, trust digests, retained checkpoints and Bitcoin
+Each command accepts `--help` for its flags. Verification accepts local artifacts.
+Explicit HTTPS observations and node-backed service operations have separate connection requirements. Obtain public keys, trust digests, retained checkpoints and Bitcoin
 tips through an independent channel; never use a pin solely because it
 appears in the evidence being verified.
 
 | Command | Input / purpose | What a successful verdict establishes |
 | --- | --- | --- |
+| `dashboard`, `onboard`, `operator-status` (candidate, Unix) | Local prompts, state and optional explicit discovery | Readiness and individual action results only |
 | `inspect-url` | Explicit public HTTPS URL | One bounded TLS-authenticated observation; not publisher truth or historical proof |
 | `inspect-web-snapshot`, `compare-web-snapshots` | Local snapshots and optional body pins | Rehashed content and comparisons, not authenticated historical ordering |
 | `explore` | URL or local snapshot | Structured interactive inspection without SQL |

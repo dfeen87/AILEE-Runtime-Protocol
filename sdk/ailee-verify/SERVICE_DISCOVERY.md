@@ -9,11 +9,25 @@ evidence commitment, maximum quote and expiry. Each record explicitly opts in.
 
 The separately hosted [AILEE Service Directory](https://dfeen87.github.io/AILEE-Service-Directory/) provides a static [signed feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json). Submit public service metadata only through its [participation process](https://github.com/dfeen87/AILEE-Service-Directory). Do not submit wallet addresses, secrets, credentials, or confidential evidence. Directory inclusion is not recognition of administrative independence, funding or work authority. Recipients independently choose and authenticate trusted role keys; use an appropriate catalog or independently selected issuer feed. The verifier remains opt-in and does not publish listings itself. No live customer demand or payment entitlement is established by the directory.
 
+### Submit, renew or stop
+
+In the candidate dashboard, choose 7 to export a new signed provider envelope.
+Review the issuer key, network, driver quotes, combined slots and expiry.
+Use the directory's participation instructions above only if you decide to
+submit. Share only the signed JSON envelope. Keep the operator directory,
+receiving registration and private trust file local.
+
+For renewal, choose 7 with the same identity, review the terms again and
+export to a different filename. Request replacement of the old entry before
+it expires. Keep one entry per provider key in each feed, including expired
+entries. Duplicates invalidate the feed. No automatic renewal occurs. To stop,
+withhold renewal and request removal. Previously shared copies may persist.
+
 ## First run without a wallet
 
-Start in `sdk/ailee-verify` on Unix with Rust 1.93.1, native build tools
+Start in `sdk/ailee-verify` or the unpacked crate root on Unix with Rust 1.93.1, native build tools
 and the locked dependencies cached. Use the private binary path so an installed
-1.9.0 stays untouched. These sample times and offers are synthetic.
+verifier stays untouched. These sample times and offers are synthetic.
 
 ```sh
 set -eu
@@ -29,7 +43,7 @@ v="$run/target/release/ailee-verify"
   --providers examples/discovery/providers.json --at 100
 ```
 
-Expect two proposals and zero earned satoshis. To create one local signed
+Expect two synthetic proposals. Discovery credits nothing and does not query a wallet. To create one local signed
 advertisement, continue in the same shell with Python 3.11+. The temporary
 service identity is separate from any Bitcoin key. Only this subshell
 uses it. Nothing is sent. Keep the identity directory private.
@@ -62,8 +76,9 @@ requesting removal from any agreed directory. Copies may persist until
 expiry. This does not revoke signed obligations. Remove disposable identity
 files only when finished with this exercise.
 
-**Standing policy.** From a source checkout or the review kit, follow the
-[local rehearsal](../../research/service-exchange/LOCAL_REHEARSAL.md).
+**Standing policy.** The optional local rehearsal is documented in
+`research/service-exchange/LOCAL_REHEARSAL.md` in the full repository or
+review kit. It uses a separate archive outside the crate.
 The buyer signs requests bound to the agreed manifest slots. The operator
 separately retains the approved agreement digest. `service select-local`
 uses the signed feed and recipient trust to filter by both parties, input,
