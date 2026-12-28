@@ -7,6 +7,9 @@ use std::{
     path::Path,
 };
 
+mod standing;
+pub use standing::LocalSelection;
+
 const MAX_ITEMS: usize = 128;
 const MAX_PRICE: u64 = 21_000_000 * 100_000_000;
 
@@ -289,7 +292,14 @@ fn plan_capture(
     Ok(report)
 }
 
-fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Value> {
+struct Authenticated {
+    network: String,
+    requests: Vec<Request>,
+    providers: Vec<Provider>,
+    request_sources: BTreeMap<String, String>,
+}
+
+fn authenticate(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Authenticated> {
     let keys: TrustedKeys = load(trusted)?;
     check(
         keys.version == "ailee-discovery-trust/1"
@@ -311,7 +321,6 @@ fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -
     let mut requests = Vec::new();
     let mut providers = Vec::new();
     let mut request_sources = BTreeMap::new();
-    let n = listings.len();
     for signed in listings {
         validate_body(&signed.body)?;
         let b = signed.body;
@@ -337,6 +346,22 @@ fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -
             }
         }
     }
+    Ok(Authenticated {
+        network: keys.network,
+        requests,
+        providers,
+        request_sources,
+    })
+}
+
+fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Value> {
+    let n = listings.len();
+    let Authenticated {
+        network,
+        requests,
+        providers,
+        request_sources,
+    } = authenticate(listings, trusted, at)?;
     let mut report = match_catalogs(
         Requests {
             version: "ailee-request-catalog/1".into(),
@@ -350,7 +375,7 @@ fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -
     )?;
     report["catalog_authenticity_verified"] = json!(true);
     report["authenticated_listing_count"] = json!(n);
-    report["network"] = json!(keys.network);
+    report["network"] = json!(network);
     report["pin_source_independence_verified"] = json!(false);
     report["listing_freshness_independently_verified"] = json!(false);
     for m in report["matches"].as_array_mut().ok_or("matches")? {

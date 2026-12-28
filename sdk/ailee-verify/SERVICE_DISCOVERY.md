@@ -5,12 +5,121 @@ for coordinating voluntary service work. Operators declare supported native
 drivers, capacity, proposed quotes and expiry. Requesters specify a driver,
 evidence commitment, maximum quote and expiry. Each record explicitly opts in.
 
-Run the two illustrative catalogs with an explicit reference time:
+## First run without a wallet
+
+Start in `sdk/ailee-verify` on Unix with Rust 1.93.1, native build tools
+and the locked dependencies cached. Use the private binary path so an installed
+1.9.0 stays untouched. These sample times and offers are synthetic.
 
 ```sh
-ailee-verify service discover --requests examples/discovery/requests.json \
+set -eu
+umask 077
+run=$(mktemp -d)
+run=$(cd "$run" && pwd -P)
+export RUSTUP_TOOLCHAIN=1.93.1 CARGO_TARGET_DIR="$run/target"
+cargo build --release --locked --offline
+v="$run/target/release/ailee-verify"
+"$v" --version
+"$v" service --help
+"$v" service discover --requests examples/discovery/requests.json \
   --providers examples/discovery/providers.json --at 100
 ```
+
+Expect two proposals and zero earned satoshis. To create one local signed
+advertisement, continue in the same shell with Python 3.11+. The temporary
+service identity is separate from any Bitcoin key. Only this subshell
+uses it. Nothing is sent. Keep the identity directory private.
+
+```sh
+(
+  export AILEE_HOME="$run/operator"
+  "$v" service init operator --network regtest > "$run/public.json"
+  python3 -I -B - "$run" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+key = json.loads((d / "public.json").read_bytes())["key"]
+entry = dict(provider_id=key, opt_in=True, capacity=1, expires_at=200,
+             offers=[dict(driver="web", quote_sat=120)])
+(d / "ad.json").write_text(json.dumps(dict(kind="provider", entry=entry)))
+PY
+  "$v" service sign-listing "$run/ad.json" --issued-at 100 > "$run/signed-ad.json"
+)
+printf 'Private demo directory: %s\n' "$run"
+```
+
+**Distribution and stop.** A consenting directory maintainer can assemble
+volunteered signed envelopes into an array, including requests from customers.
+Share only the intended signed metadata with agreed recipients. An operator
+advertisement uses no deposit or on-chain fee. A recipient supplies its own
+role trust file, then reads a local feed or explicitly chooses an approved
+HTTPS feed. The CLI has no publisher or background polling. Exit after one
+run or interrupt with Ctrl-C. Stop offering by withholding renewals and
+requesting removal from any agreed directory. Copies may persist until
+expiry. This does not revoke signed obligations. Remove disposable identity
+files only when finished with this exercise.
+
+**Standing policy.** From a source checkout or the review kit, follow the
+[local rehearsal](../../research/service-exchange/LOCAL_REHEARSAL.md).
+The buyer signs requests bound to the agreed manifest slots. The operator
+separately retains the approved agreement digest. `service select-local`
+uses the signed feed and recipient trust to filter by both parties, input,
+price, capacity, resource limits and expiry. It runs once on regtest metadata.
+It neither dispatches a job nor reserves resources across runs. Only the
+explicit rehearsal harness runs a fixed offline Web comparison. It uses
+separate disposable identities on one host. A recipient can verify that
+delivery separately with `verify-web-graph` and independently retained pins.
+
+**Payment stays separate.** No listing, match, comparison, local tick or
+heartbeat creates credit. A paid standing service requires an actual
+consenting buyer, funded order, agreed acceptance and independently checked
+payment. The customer's external wallet remains under its owner's control.
+The [native batch](SERVICE.md) has additional requirements including
+distinct drivers and review. A standalone Web comparison cannot qualify.
+
+## Optional local cost floor
+
+Add `--cost-policy costs.json` to `service select-local` to narrow its
+unpaid candidate list. Omit the flag for the original selection and JSON.
+The file is a private operator input, separate from the signed feed and
+agreement. Keep the resulting cost assessment private too.
+
+**Hypothetical assumptions only.** Each number is a nonnegative whole
+sat-equivalent estimate. Supply every field. The file limit is 4 KiB.
+
+```json
+{
+  "version": "ailee-local-costs/1",
+  "time_sat_per_job": 800,
+  "compute_sat_per_job": 20,
+  "support_sat_per_job": 50,
+  "allocated_overhead_sat_per_job": 100,
+  "operator_network_sat_per_job": 0,
+  "fixed_batch_sat": 360,
+  "min_margin_sat_per_job": 100
+}
+```
+
+Count each cost once. Exclude customer-paid fees, hypothetical anchor
+savings, and time already counted as support. Include an expected operator
+network expense only if the operator would bear it. The estimate never
+authorizes spending. Enter a fixed cost only for a cost incurred once
+when this group runs. Account separately for idle or sunk costs.
+
+For n eligible slots after all existing limits, sum the five per-job costs,
+add the per-job minimum margin and add the fixed cost divided by n, rounded
+up. The quote must also satisfy the existing agreement and requester limits.
+Every candidate here has the same provider, driver and price. The filter
+keeps the whole group at or above the floor. Otherwise it clears the
+selection and its quote total. The assessment preserves the pre-filter
+figures and assumes full collection. Zero slots have no floor or active cost.
+Values and the aggregate required quote must fit the native monetary bound.
+
+This estimate is for one planning snapshot. Capacity and funding are not
+reserved. Rerun when actual volume, costs or collection assumptions change.
+If several jobs are not jointly assured, test the smallest credible volume.
+There is no automatic reuse discount, new payout, or change to service terms.
+
+## Discovery from illustrative catalogs
 
 The planner processes the earliest-expiring requests first, breaking ties by
 request ID. It selects the lowest eligible quote, breaking ties by provider ID,
@@ -45,7 +154,7 @@ fields above, with `provider_id` equal to that identity's public key. Sign
 explicitly in each role's own private AILEE_HOME:
 
 ```sh
-ailee-verify service sign-listing listing.json --issued-at 100 > signed-listing.json
+"$v" service sign-listing listing.json --issued-at 100 > signed-listing.json
 ```
 
 Here 100 is an example Unix timestamp, and the listing's expiry must be later
@@ -63,7 +172,7 @@ keys in a separate JSON file:
 ```
 
 ```sh
-ailee-verify service discover-signed --feed signed-feed.json --trust trusted-keys.json --at 100
+"$v" service discover-signed --feed signed-feed.json --trust trusted-keys.json --at 100
 ```
 
 Use the correct network and time for your own listings. The planner verifies
@@ -88,7 +197,7 @@ local and are not transmitted. The URL must not contain account credentials or
 private information.
 
 ```sh
-ailee-verify service discover-url --url https://YOUR-OPT-IN-HOST/feed.json \
+"$v" service discover-url --url https://YOUR-OPT-IN-HOST/feed.json \
   --trust trusted-keys.json --at 100
 ```
 
@@ -97,7 +206,7 @@ For offline replay, retain the original response using the existing
 Then use:
 
 ```sh
-ailee-verify service discover-snapshot --snapshot feed-snapshot.json \
+"$v" service discover-snapshot --snapshot feed-snapshot.json \
   --expected-sha256 <retained-body-digest> --trust trusted-keys.json --at 100
 ```
 

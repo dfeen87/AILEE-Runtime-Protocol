@@ -51,3 +51,7 @@ funding, execution, settlement, global independence or freshness claims are
 established. Publication requires the maintainer's approval and a clear
 participant consent/retention process. The source-side directory does not
 collect money, and no actual orders or earnings are present.
+
+For a one-host, regtest-only selection exercise with separate local consent,
+see [the offline rehearsal](LOCAL_REHEARSAL.md). It uses disposable listings
+and a pinned archived report. The directory above stays empty.

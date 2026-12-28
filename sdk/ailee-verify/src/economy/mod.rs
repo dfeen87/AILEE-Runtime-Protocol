@@ -395,6 +395,8 @@ pub enum Service {
         #[arg(long)]
         at: u64,
     },
+    /// Select unpaid local rehearsal slots only. Never executes or funds work.
+    SelectLocal(discovery::LocalSelection),
     /// Observe one operator-selected public HTTPS listing feed and plan matches.
     DiscoverUrl {
         #[arg(long)]
@@ -476,6 +478,7 @@ pub fn run(cmd: Service) -> Result<Value> {
             at,
         } => discovery::plan(&requests, &providers, at),
         Service::DiscoverSigned { feed, trust, at } => discovery::plan_signed(&feed, &trust, at),
+        Service::SelectLocal(args) => args.evaluate(),
         Service::SignListing { listing, issued_at } => {
             Book::with(|b| discovery::sign_listing(b, &listing, issued_at))
         }
