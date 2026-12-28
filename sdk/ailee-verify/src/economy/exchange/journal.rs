@@ -9,7 +9,7 @@ const EVENT: &str = "exchange/1";
 pub struct Policy {
     /// Local admission floor for the illustrative quote.
     #[arg(long)]
-    min_quote_sat: u64,
+    pub min_quote_sat: u64,
     /// Total bytes across approved evidence files (1 through 67108864).
     #[arg(long)]
     pub max_input_bytes: u64,
@@ -238,16 +238,35 @@ impl Jobs {
         }
     }
     pub fn inbox(&self, b: &Book) -> Result<Value> {
-        let jobs:Vec<_>=self.orders.values().map(|j|{
+        let mut orders:Vec<_>=self.orders.values().map(|j|{
             let o=&j.packet.order;
             json!({"pin":j.packet.pin,"state":j.state,"driver":o.manifest.driver,"tick":j.tick,
                 "as_of":j.at,"expires_at":o.expires_at,"request_id":o.request_id,"quote_sat":o.quote_sat,
                 "requester_key":o.requester_key,"provider_id":o.provider_id,"evidence_sha256":o.evidence_sha256,
                 "report":j.packet.delivery.as_ref().map(|d|&d.claim.report),"local_policy":j.policy})
         }).collect();
+        orders.sort_by_key(|j| std::cmp::Reverse(j["tick"].as_u64()));
+        // Show observations separately. Do not sum old positions, expose wallet
+        // destinations, or infer a relationship from matching quote amounts.
+        let settlements:Vec<_>=b.log.iter().rev().filter_map(|s|{
+            let e=&s.event;
+            match e.kind.as_str(){
+                "position"=>Some(json!({"tick":e.seq,"batch":e.scope,"kind":"position","state":e.payload["state"],
+                    "net_sat":e.payload["net_sat"],"txid":e.payload["txid"]})),
+                "claim"=>Some(json!({"tick":e.seq,"batch":e.scope,"kind":"claim","state":"claim_signed"})),
+                _=>None
+            }
+        }).collect();
+        let checkpoint = b.log.iter().rev().find_map(|s| {
+            s.event
+                .tip
+                .as_ref()
+                .map(|t| json!({"tick":s.event.seq,"height":t["blocks"],"hash":t["bestblockhash"]}))
+        });
         Ok(
             json!({"head":b.head,"tick":b.log.len(),"operator":b.me.key,"network":b.me.network,
-                  "orders":jobs,"funding_verified":false,"earned_sat":0}),
+            "orders":orders,"funding_verified":false,"earned_sat":0,"last_bitcoin_observation":checkpoint,
+            "native_settlement_records":settlements,"live_settlement_checked":false}),
         )
     }
 }

@@ -1,8 +1,10 @@
 //! Portable signatures are separate from local decisions and from funded batches.
 use super::*;
 mod delivery;
+mod inbox;
 mod journal;
 use delivery::Receipt;
+pub(super) use inbox::dashboard;
 mod manifest;
 use journal::{Change, Jobs, Policy, State};
 use manifest::Manifest;
@@ -328,18 +330,7 @@ pub(super) fn run(command: Command) -> Result<Value> {
             policy,
         } => {
             let p: Packet = read(&path)?;
-            p.approved(&d, State::Proposed)?;
-            Book::with(|b| {
-                Jobs::load(b)?.commit(
-                    b,
-                    &d.pin,
-                    d.ctx.at,
-                    Change::Admitted {
-                        proposal: p,
-                        policy,
-                    },
-                )
-            })
+            admit(p, d, policy)
         }
         Command::Agree(d) => Book::with(|b| {
             let jobs = Jobs::load(b)?;
@@ -420,4 +411,19 @@ impl Order {
 
 pub(super) fn check_history(me: &Identity, log: &[book::Signed]) -> Result<()> {
     Jobs::replay(me, log).map(|_| ())
+}
+
+fn admit(p: Packet, d: Decision, policy: Policy) -> Result<Value> {
+    p.approved(&d, State::Proposed)?;
+    Book::with(|b| {
+        Jobs::load(b)?.commit(
+            b,
+            &d.pin,
+            d.ctx.at,
+            Change::Admitted {
+                proposal: p,
+                policy,
+            },
+        )
+    })
 }

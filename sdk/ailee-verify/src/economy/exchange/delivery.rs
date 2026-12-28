@@ -88,38 +88,40 @@ pub struct Replay {
 
 impl Replay {
     pub(super) fn run(&self, review: bool) -> Result<Value> {
-        let d = &self.decision;
-        let mut p: Packet = read(&self.path)?;
-        p.approved(d, State::Completed)?;
-        let receipt = p.delivery.take().ok_or("missing delivery")?;
-        check(receipt.claim.dispatch_at <= d.ctx.at, "future dispatch")?;
-        // Expiry governs dispatch. Historical verification remains possible.
-        let local = |b: &Book| -> Result<Jobs> {
-            let jobs = Jobs::load(b)?;
-            let job = jobs.get(&p.pin)?;
-            check(
-                job.state == State::Authorized && job.packet == p,
-                "no matching local authorization",
-            )?;
-            Ok(jobs)
-        };
-        if review {
-            Book::inspect(|b| local(b).map(|_| Value::Null))?;
-        }
-        let report = p.order.task().replay(&self.evidence)?;
-        check(report == receipt.claim.report, "native report mismatch")?;
-        let record = if review {
-            Some(Book::with(|b| {
-                local(b)?.commit(b, &p.pin, d.ctx.at, Change::Reviewed(receipt))
-            })?)
-        } else {
-            None
-        };
-        Ok(
-            json!({"pin":p.pin,"driver":p.order.manifest.driver,"predicate":p.order.required_true,
+        replay(read(&self.path)?, &self.decision, &self.evidence, review)
+    }
+}
+
+pub(super) fn replay(mut p: Packet, d: &Decision, evidence: &Path, review: bool) -> Result<Value> {
+    p.approved(d, State::Completed)?;
+    let receipt = p.delivery.take().ok_or("missing delivery")?;
+    check(receipt.claim.dispatch_at <= d.ctx.at, "future dispatch")?;
+    // Expiry governs dispatch. Historical verification remains possible.
+    let local = |b: &Book| -> Result<Jobs> {
+        let jobs = Jobs::load(b)?;
+        let job = jobs.get(&p.pin)?;
+        check(
+            job.state == State::Authorized && job.packet == p,
+            "no matching local authorization",
+        )?;
+        Ok(jobs)
+    };
+    if review {
+        Book::inspect(|b| local(b).map(|_| Value::Null))?;
+    }
+    let report = p.order.task().replay(evidence)?;
+    check(report == receipt.claim.report, "native report mismatch")?;
+    let record = if review {
+        Some(Book::with(|b| {
+            local(b)?.commit(b, &p.pin, d.ctx.at, Change::Reviewed(receipt))
+        })?)
+    } else {
+        None
+    };
+    Ok(
+        json!({"pin":p.pin,"driver":p.order.manifest.driver,"predicate":p.order.required_true,
             "report":report,"evidence_sha256":p.order.evidence_sha256,"recipient_replay_verified":true,
             "local_review":record,"provider_journal_verified":false,"funding_verified":false,
             "settlement_verified":false,"earned_sat":0,"independent_administration_verified":false}),
-        )
-    }
+    )
 }

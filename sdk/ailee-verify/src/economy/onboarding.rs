@@ -234,6 +234,7 @@ const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
 6. How to participate, publish or renew\n\
 7. Sign and export a provider listing (local file only)\n\
 8. Verify evidence offline (start here for the tutorial)\n\
+I. Service inbox (offline orders, deliveries and settlement records)\n\
 0. Exit";
 
 fn listing_guide(out: &mut impl Write) -> Result<()> {
@@ -465,6 +466,13 @@ pub fn dashboard(
                     "Rewards unavailable; local identity or journal could not be verified."
                 )?,
             },
+            "I" | "i" => {
+                directory.display(out, None)?;
+                if let DirectoryState::Checked { proposals, .. } = &directory {
+                    preview_proposals(out, proposals)?;
+                }
+                exchange::dashboard(trust, input, out)?;
+            }
             "7" => listing_wizard(input, out)?,
             "8" => verification_wizard(input, out)?,
             "6" => {
@@ -481,7 +489,7 @@ pub fn dashboard(
                     "Bitcoin checkpoints establish separate evidence. They do not create earnings."
                 )?;
             }
-            _ => writeln!(out, "Choose one of the listed menu numbers.")?,
+            _ => writeln!(out, "Choose a listed menu number or I for inbox.")?,
         }
     }
     writeln!(
@@ -703,6 +711,7 @@ enum DirectoryState {
         network: String,
         listings: u64,
         proposed_providers: Vec<String>,
+        proposals: Value,
         unmatched: usize,
     },
 }
@@ -732,6 +741,7 @@ impl DirectoryState {
                 .as_u64()
                 .ok_or("listing count")?,
             proposed_providers,
+            proposals: json!({"matches":plan["matches"]}),
             unmatched: plan["unmatched"].as_array().ok_or("unmatched")?.len(),
         })
     }
@@ -751,6 +761,7 @@ impl DirectoryState {
                 listings,
                 proposed_providers,
                 unmatched,
+                ..
             } => {
                 if *listings == 0 {
                     writeln!(out, "Empty catalog ({source}, {network}) at {checked_at}. Expiry reference {reference_time} (Unix seconds).")?;

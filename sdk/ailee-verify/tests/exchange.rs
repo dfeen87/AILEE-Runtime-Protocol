@@ -689,3 +689,77 @@ fn provider_budget_limits_actual_pinned_bytes() {
         "indeterminate"
     );
 }
+
+impl Lab {
+    fn dashboard(&self, role: &str, input: &str) -> String {
+        use std::{io::Write, process::Stdio};
+        let mut child = self
+            .cmd(role)
+            .args(["dashboard", "--trust", "trust"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    }
+}
+#[test]
+fn inbox_distinguishes_absent_empty_unverified_and_proposed() {
+    let l = Lab::new();
+    l.propose();
+    let absent = l.dashboard("none", "i\n1\nmissing\n105\n0\n");
+    assert!(absent.contains("records unavailable") && absent.contains("Unverified message"));
+    assert!(!absent.contains("No local orders"));
+    let text = l.dashboard("worker", "5\nfeed\n100\ni\n1\nproposal\n105\n0\n");
+    assert!(
+        text.contains("No local orders")
+            && text.contains("No settlement records")
+            && text.contains("Proposed web at 12 sat")
+    );
+    assert!(text.contains("Authenticated \"proposed\"") && text.contains("graph_verified"));
+    assert_eq!(l.x("worker", &["inbox"])["tick"], 1);
+}
+#[test]
+fn inbox_import_requires_approval_and_explicit_confirmation() {
+    let l = Lab::new();
+    let pin = l.propose();
+    let prefix = format!("I\n2\nproposal\n101\n{pin}\n10\n1024\n");
+    l.dashboard("worker", &format!("{prefix}import"));
+    assert_eq!(l.x("worker", &["inbox"])["tick"], 1);
+    let text = l.dashboard("worker", &format!("{prefix}import\ni\n0\n0\n"));
+    assert!(text.contains("Admitted locally") && text.contains("web  admitted"));
+    assert_eq!(l.x("worker", &["inbox"])["tick"], 2);
+}
+
+#[test]
+fn inbox_review_and_export_do_not_overwrite_or_accept_new_work() {
+    let l = Lab::new();
+    let pin = l.completed();
+    let review = format!("i\n3\ndelivery\n210\n{pin}\n.\n");
+    l.dashboard("buyer", &format!("{review}no\n0\n"));
+    assert_eq!(l.x("buyer", &["inbox"])["orders"][0]["state"], "authorized");
+    let text = l.dashboard(
+        "buyer",
+        &format!("{review}review\ni\n4\n{pin}\ncopy.json\nexport\n0\n"),
+    );
+    assert!(
+        text.contains("local review recorded = true") && text.contains("Message exported locally")
+    );
+    assert_eq!(l.read("copy.json"), l.read("delivery"));
+    l.write("existing", json!("unchanged"));
+    for name in ["existing", "buyer/unsafe"] {
+        let text = l.dashboard("buyer", &format!("i\n4\n{pin}\n{name}\nexport\n0\n"));
+        assert!(text.contains("Export failed"));
+    }
+    assert_eq!(l.read("existing"), "unchanged");
+    assert!(!l.root.path().join("buyer/unsafe").exists());
+}
