@@ -1,15 +1,24 @@
-# `ailee-verify` (`v2.0.2`)
+# `ailee-verify` (`v2.1.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## Start here · 2.1 research candidate
+## Start here · 2.1.0 Guided Operator Experience
 
-**Start with a sample verification offline.** No identity,
-wallet, address, node or trust file is needed. This checkout still reports
-`2.0.2`. The published 2.0.2 binary lacks the guided commands. Use the full
-binary path below to keep any existing installation separate.
+**Start with a sample verification offline.** No identity, wallet, address,
+node or trust file is needed. Version 2.1.0 introduces three native commands:
+`dashboard`, `onboard` and `operator-status`. Install the versioned release
+from crates.io:
+
+```sh
+cargo install ailee-verify --version 2.1.0 --locked
+ailee-verify dashboard
+```
+
+Choose **8**, then **1** for the offline tutorial. Existing operators should
+retain their original `AILEE_HOME`. The isolated source installation below
+is an alternative for a private preview without replacing an existing binary.
 
 ### Install from this checkout or an unpacked crate
 
@@ -118,9 +127,9 @@ This documentation and packaging release links the independently hosted, opt-in 
 - [Public JSON feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json)
 - [Participation and signed listing submission](https://github.com/dfeen87/AILEE-Service-Directory)
 
-### Published 2.0.2 only · manual operator setup
+### Manual operator setup (historical 2.0.2 example)
 
-Skip this section when using the candidate above. The commands below target a new manual installation. Existing operators must retain their original home.
+For guided 2.1.0 onboarding, use the quick-start above instead. The commands below target a new manual installation. Existing operators must retain their original home.
 
 ```sh
 cargo install ailee-verify --version 2.0.2 --locked
@@ -552,7 +561,7 @@ This complements authenticated execution replay, portable histories, and signed 
 
 ## Historical 1.9.0 installation
 
-For the guided candidate, use the installation instructions at the top of this file.
+For guided 2.1.0 setup, use the installation instructions at the top of this file.
 
 Use the standalone executable on a verifier-controlled machine; it does not
 need the AILEE runtime, a Python installation, Node.js, or an account. Offline
@@ -586,7 +595,7 @@ appears in the evidence being verified.
 
 | Command | Input / purpose | What a successful verdict establishes |
 | --- | --- | --- |
-| `dashboard`, `onboard`, `operator-status` (candidate, Unix) | Local prompts, state and optional explicit discovery | Readiness and individual action results only |
+| `dashboard`, `onboard`, `operator-status` (2.1.0, Unix) | Local prompts, state and optional explicit discovery | Readiness and individual action results only |
 | `inspect-url` | Explicit public HTTPS URL | One bounded TLS-authenticated observation; not publisher truth or historical proof |
 | `inspect-web-snapshot`, `compare-web-snapshots` | Local snapshots and optional body pins | Rehashed content and comparisons, not authenticated historical ordering |
 | `explore` | URL or local snapshot | Structured interactive inspection without SQL |

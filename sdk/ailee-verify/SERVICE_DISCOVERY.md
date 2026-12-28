@@ -11,7 +11,7 @@ The separately hosted [AILEE Service Directory](https://dfeen87.github.io/AILEE-
 
 ### Submit, renew or stop
 
-In the candidate dashboard, choose 7 to export a new signed provider envelope.
+In the 2.1.0 dashboard, choose 7 to export a new signed provider envelope.
 Review the issuer key, network, driver quotes, combined slots and expiry.
 Use the directory's participation instructions above only if you decide to
 submit. Share only the signed JSON envelope. Keep the operator directory,
