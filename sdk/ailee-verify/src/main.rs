@@ -54,6 +54,13 @@ enum Commands {
     /// Inspect local operator readiness and last-observed rewards, without networking.
     OperatorStatus,
     #[cfg(unix)]
+    /// Interactive operator dashboard: private setup, rewards and explicit service discovery.
+    Dashboard {
+        /// Independently authenticated issuer keys; never downloaded automatically.
+        #[arg(long)]
+        trust: Option<PathBuf>,
+    },
+    #[cfg(unix)]
     /// Local service identities, funded requests, signed delivery and audit.
     #[command(subcommand)]
     Service(economy::Service),
@@ -647,7 +654,7 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         #[cfg(unix)]
         Commands::OperatorStatus => economy::onboarding::status().map_err(economy::error),
         #[cfg(unix)]
-        Commands::Onboard => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
+        Commands::Onboard | Commands::Dashboard { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
         #[cfg(unix)]
         Commands::Rewards(cmd) => economy::rewards(cmd).map_err(economy::error),
         #[cfg(unix)]
@@ -826,6 +833,16 @@ fn main() {
         e.exit()
     });
     let res = match cli.cmd {
+        #[cfg(unix)]
+        Commands::Dashboard { trust } => {
+            if let Err(err) = economy::onboarding::dashboard(
+                trust.as_deref(), &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
+            ) {
+                eprintln!("ERR_DASHBOARD: {}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
+                std::process::exit(1);
+            }
+            return;
+        }
         #[cfg(unix)]
         Commands::Onboard => {
             if let Err(err) = economy::onboarding::run(

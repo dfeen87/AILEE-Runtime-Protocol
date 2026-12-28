@@ -163,7 +163,9 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
     } else {
         writeln!(out, "Existing receiving registration preserved.")?;
     }
-    emit(out, &status()?)?;
+    let current = status()?;
+    summary(out, &current)?;
+    rewards_summary(out, &current)?;
     writeln!(
         out,
         "Next: use service discover-url with your independently trusted issuer keys."
@@ -171,6 +173,214 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
     writeln!(
         out,
         "No work is authorized or funded by this setup. Rewards are last-observed local records."
+    )?;
+    Ok(())
+}
+
+const DIRECTORY: &str = "https://dfeen87.github.io/AILEE-Service-Directory/feed.json";
+const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
+1. Local operator and receiving registration status\n\
+2. Guided onboarding or resume setup\n\
+3. Check public service directory (one HTTPS observation)\n\
+4. Inspect last-observed rewards\n\
+5. Replay a local signed service catalog (offline)\n\
+6. Participation and connectivity guide\n\
+0. Exit";
+
+fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
+    if s["identity_initialized"] == false {
+        writeln!(out, "Operator identity: not initialized in configured home")?;
+        if s["home_configured"] == false {
+            writeln!(out, "AILEE_HOME: not configured")?;
+        }
+    } else {
+        let principal = s["operator"].as_str().ok_or("operator name unavailable")?;
+        let network = s["network"].as_str().ok_or("network unavailable")?;
+        writeln!(
+            out,
+            "Operator: {} ({})",
+            crate::explorer::terminal_text(principal),
+            crate::explorer::terminal_text(network)
+        )?;
+        writeln!(
+            out,
+            "Receiving registration: {}",
+            if s["registration_authenticated"] == true {
+                "authenticated (address hidden)"
+            } else {
+                "not registered"
+            }
+        )?;
+        writeln!(
+            out,
+            "Wallet control: {}",
+            if s["control_proven"] == true {
+                "locally recorded witness"
+            } else {
+                "unproven"
+            }
+        )?;
+    }
+    writeln!(out, "Bitcoin wallet balance: unknown (no wallet access)")?;
+    writeln!(
+        out,
+        "Mainnet broadcast: disabled; setup does not authorize work."
+    )?;
+    Ok(())
+}
+
+fn rewards_summary(out: &mut impl Write, s: &Value) -> Result<()> {
+    let b = &s["rewards"];
+    if b.is_null() {
+        writeln!(out, "Rewards unavailable: no initialized local identity.")?;
+        return Ok(());
+    }
+    for (label, field) in [
+        ("Confirmed", "confirmed_sat"),
+        ("Pending", "pending_sat"),
+        ("Quarantined", "quarantined_sat"),
+        ("Recorded expenses", "expenses_sat"),
+    ] {
+        writeln!(
+            out,
+            "{label}: {} sat",
+            b[field].as_u64().ok_or("reward value unavailable")?
+        )?;
+    }
+    writeln!(
+        out,
+        "Last observation only; not a live wallet balance or income forecast."
+    )?;
+    Ok(())
+}
+
+// The directory is a single opt-in public discovery endpoint, not a
+// trust root, payment endpoint, peer connection, or execution scheduler.
+pub fn dashboard(
+    trust: Option<&Path>,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    use crate::explorer::prompt;
+    writeln!(
+        out,
+        "Local/offline by default. No automatic network scans, payments, or execution."
+    )?;
+    for _ in 0..128 {
+        writeln!(out, "{MENU}")?;
+        let Some(action) = prompt(input, out, "Select: ", 16)? else {
+            return Ok(());
+        };
+        match action.as_str() {
+            "0" => return Ok(()),
+            "1" => match status() {
+                Ok(s) => summary(out, &s)?,
+                Err(_) => writeln!(
+                    out,
+                    "Local operator status unavailable; inspect AILEE_HOME and permissions."
+                )?,
+            },
+            "2" => {
+                // Keep a failed setup from becoming a new identity or a
+                // directory observation. End on errors or invalid inputs.
+                run(input, out)?;
+            }
+            "3" | "5" => {
+                let local_path = if let Some(path) = trust {
+                    path.to_path_buf()
+                } else {
+                    let Some(path) = prompt(
+                        input,
+                        out,
+                        "Path to independently authenticated trusted-keys.json (Enter to cancel): ",
+                        4096,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    if path.is_empty() {
+                        continue;
+                    }
+                    PathBuf::from(path)
+                };
+                let result = if action == "3" {
+                    writeln!(out, "One read-only request to {DIRECTORY}")?;
+                    let Some(choice) =
+                        prompt(input, out, "Fetch directory now? Type connect: ", 16)?
+                    else {
+                        return Ok(());
+                    };
+                    if choice != "connect" {
+                        continue;
+                    }
+                    let at = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_secs();
+                    discovery::plan_url(DIRECTORY, &local_path, at)
+                } else {
+                    let Some(path) = prompt(
+                        input,
+                        out,
+                        "Local signed feed JSON path (Enter to cancel): ",
+                        4096,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    if path.is_empty() {
+                        continue;
+                    }
+                    let Some(at) = prompt(
+                        input,
+                        out,
+                        "Reference Unix time for expiry evaluation: ",
+                        20,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    let Ok(at) = at.parse::<u64>() else {
+                        writeln!(out, "Invalid reference time; no catalog evaluated.")?;
+                        continue;
+                    };
+                    discovery::plan_signed(Path::new(&path), &local_path, at)
+                };
+                match result {
+                    Ok(plan) => {
+                        writeln!(out, "Catalog checked against supplied keys (not independent funding or freshness).")?;
+                        writeln!(out, "Authenticated listings: {} | Proposed matches: {} | Unmatched requests: {}",
+                            plan["authenticated_listing_count"].as_u64().ok_or("listing count unavailable")?,
+                            plan["matches"].as_array().ok_or("matches unavailable")?.len(),
+                            plan["unmatched"].as_array().ok_or("unmatched unavailable")?.len())?;
+                        emit(out, &plan)?;
+                        writeln!(out, "Matches are proposals only. No jobs accepted, earnings credited or funds moved.")?;
+                    }
+                    Err(_) => writeln!(out, "Catalog not verified: check the feed, trust file, network and expiry. No plan retained.")?,
+                }
+            }
+            "4" => match status() {
+                Ok(s) => rewards_summary(out, &s)?,
+                Err(_) => writeln!(
+                    out,
+                    "Rewards unavailable; local identity or journal could not be verified."
+                )?,
+            },
+            "6" => {
+                writeln!(
+                    out,
+                    "Directory: https://dfeen87.github.io/AILEE-Service-Directory/"
+                )?;
+                writeln!(out, "Verify issuer public keys independently before discovery. Never import trust from a feed automatically.")?;
+                writeln!(out, "Use the directory's reviewed opt-in listing process to advertise capability. Your receiving address stays local.")?;
+                writeln!(out, "Five drivers: history, custody, web, reuse, collective. Use ailee-verify --help for advanced verification.")?;
+                writeln!(out, "Bitcoin checkpoints and actual customer-funded work are separate from directory availability.")?;
+            }
+            _ => writeln!(out, "Choose one of the listed menu numbers.")?,
+        }
+    }
+    writeln!(
+        out,
+        "Session action limit reached. Reopen the dashboard to continue."
     )?;
     Ok(())
 }

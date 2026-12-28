@@ -297,6 +297,9 @@ fn collective_command_is_one_additive_cli_entry() {
         .filter(|cmd| *cmd != "help")
         .collect();
     // Keep every release command, including ordering, and enumerate the additions.
+    assert_eq!(commands.len(), 43);
+    assert_eq!(&commands[..3], &["onboard", "operator-status", "dashboard"]);
+    let commands = &commands[3..];
     assert_eq!(commands.len(), 40);
     assert_eq!(
         &commands[..4],

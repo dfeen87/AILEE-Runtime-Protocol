@@ -106,3 +106,64 @@ fn invalid_existing_state_is_not_reset() {
     assert_eq!(fs::read_to_string(h.join("sentinel")).unwrap(), "keep");
     assert!(!h.join("operator").exists());
 }
+
+#[test]
+fn dashboard_starts_offline_and_displays_unknown_not_zero_wallet() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("missing");
+    let o = cli(Some(&h), &["dashboard"], "1\n4\n6\n0\n");
+    assert!(o.status.success());
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("Bitcoin wallet balance: unknown"));
+    assert!(s.contains("Rewards unavailable"));
+    assert!(s.contains("Mainnet broadcast: disabled"));
+    assert!(!h.exists());
+}
+#[test]
+fn dashboard_cancels_live_observation_without_network() {
+    let d = tempfile::tempdir().unwrap();
+    let trust = d.path().join("nonexistent.json");
+    let o = cli(
+        None,
+        &["dashboard", "--trust", trust.to_str().unwrap()],
+        "3\nno\n0\n",
+    );
+    assert!(o.status.success());
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("Fetch directory now?"));
+    assert!(!s.contains("Catalog not verified"));
+    assert!(!s.contains("Catalog checked"));
+}
+#[test]
+fn dashboard_replays_empty_offline_catalog_and_never_credits_earnings() {
+    let d = tempfile::tempdir().unwrap();
+    let feed = d.path().join("feed.json");
+    let trust = d.path().join("trust.json");
+    fs::write(&feed, "[]").unwrap();
+    fs::write(&trust, r#"{"version":"ailee-discovery-trust/1","network":"regtest","requesters":[],"providers":[]}"#).unwrap();
+    let o = cli(
+        None,
+        &["dashboard", "--trust", trust.to_str().unwrap()],
+        &format!("5\n{}\n10\n0\n", feed.display()),
+    );
+    assert!(o.status.success());
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("Catalog checked against supplied keys"));
+    assert!(s.contains("\"earned_sat\": 0"));
+    assert!(s.contains("\"work_authorized\": false"));
+    assert!(s.contains("\"funding_verified\": false"));
+}
+#[test]
+fn dashboard_refuses_unreadable_catalog_and_does_not_retain_a_plan() {
+    let d = tempfile::tempdir().unwrap();
+    let trust = d.path().join("trust.json");
+    let o = cli(
+        None,
+        &["dashboard", "--trust", trust.to_str().unwrap()],
+        "5\nmissing.json\n10\n0\n",
+    );
+    assert!(o.status.success());
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("Catalog not verified"));
+    assert!(!s.contains("\"earned_sat\""));
+}

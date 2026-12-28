@@ -4,6 +4,44 @@ Independent Rust verifier for web evidence graphs, execution histories, and Bitc
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
+## Guided operator interface (2.1 research candidate)
+
+The candidate adds a private setup wizard, an offline operator readiness report,
+and a menu-driven view of service discovery and recorded compensation. The
+released 2.0.2 package does not yet include these candidate commands.
+
+For a new local identity, choose a private path and run:
+
+```sh
+umask 077
+export AILEE_HOME="$HOME/.ailee"
+ailee-verify onboard
+ailee-verify operator-status
+ailee-verify dashboard
+```
+
+Existing operators must retain their previous `AILEE_HOME`. The wizard never
+replaces an existing identity or rotates a registered receiving address. Enter
+only a **public** native P2WPKH receiving address; registration is optional.
+No Bitcoin private keys, deposits, or transaction fees are required for setup.
+The status display hides the address and differentiates unknown wallet balance
+from zero recorded rewards.
+
+To check the public service directory from the dashboard, supply a local
+trust file whose issuer keys have been independently authenticated:
+
+```sh
+ailee-verify dashboard --trust /path/to/trusted-keys.json
+```
+
+Choose menu option 3 and confirm the single HTTPS observation, or option 5
+to replay a locally archived signed feed at an explicit reference time.
+Option 4 displays the last recorded rewards; it does not query a Bitcoin wallet.
+No directory fetch occurs at startup. Discovery retains no stale plan and
+cannot authorize work, establish independent customer funding, accept jobs,
+publish listings, or broadcast payments. Advanced commands remain available
+unchanged. See [SERVICE_DISCOVERY.md](SERVICE_DISCOVERY.md) for trust setup.
+
 ## What's new in 2.0.2 — Research White Paper & Reproducibility Citation
 
 [![AILEE Verify white paper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25725727.svg)](https://doi.org/10.5281/zenodo.25725727)
