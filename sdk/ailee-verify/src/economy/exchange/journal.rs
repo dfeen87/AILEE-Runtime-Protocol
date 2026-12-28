@@ -25,6 +25,7 @@ pub(super) enum State {
     Accepted,
     Indeterminate,
     Completed,
+    Reviewed,
     Cancelled,
     Expired,
 }
@@ -49,9 +50,8 @@ pub(super) enum Change {
     },
     Accepted(Seal),
     Indeterminate,
-    Completed {
-        report: String,
-    },
+    Completed(Receipt),
+    Reviewed(Receipt),
     Cancelled,
     Expired,
 }
@@ -70,7 +70,7 @@ pub(super) struct Job {
     pub policy: Option<Policy>,
     at: u64,
     tick: usize,
-    report: Option<String>,
+    attempt_head: Option<String>,
 }
 
 #[derive(Default)]
@@ -91,6 +91,10 @@ impl Jobs {
             let record: Record = serde_json::from_value(e.payload.clone())?;
             check(e.payload == value(&record)?, "invalid exchange event")?;
             jobs.apply(me, &e.scope, e.seq, record)?;
+            let j = jobs.orders.get_mut(&e.scope).ok_or("unknown job")?;
+            if j.state == State::Indeterminate {
+                j.attempt_head = Some(id("link", s)?);
+            }
         }
         Ok(jobs)
     }
@@ -148,7 +152,7 @@ impl Jobs {
                 at,
                 tick,
                 policy,
-                report: None,
+                attempt_head: None,
             },
         );
         Ok(())
@@ -191,9 +195,19 @@ impl Jobs {
                 Accepted
             }
             (Accepted, Change::Indeterminate) if !elapsed => Indeterminate,
-            (Indeterminate, Change::Completed { report }) if at == j.at && digest(&report) => {
-                j.report = Some(report);
+            (Indeterminate, Change::Completed(receipt)) if at == j.at => {
+                check(
+                    receipt.claim.dispatch_at == at
+                        && receipt.claim.attempt_tick == j.tick as u64
+                        && Some(&receipt.claim.attempt_head) == j.attempt_head.as_ref(),
+                    "wrong attempt link",
+                )?;
+                p.delivery = Some(receipt);
                 Completed
+            }
+            (Authorized, Change::Reviewed(receipt)) if receipt.claim.dispatch_at <= at => {
+                p.delivery = Some(receipt);
+                Reviewed
             }
             _ => {
                 return Err(
@@ -214,9 +228,11 @@ impl Jobs {
         let j = self.get(pin)?;
         b.append(EVENT, pin, &payload, None)?;
         match j.state {
-            State::Proposed | State::Agreed | State::Authorized => value(&j.packet),
+            State::Proposed | State::Agreed | State::Authorized | State::Completed => {
+                value(&j.packet)
+            }
             _ => Ok(
-                json!({"state":j.state,"pin":pin,"tick":j.tick,"head":b.head,"report":j.report,
+                json!({"state":j.state,"pin":pin,"tick":j.tick,"head":b.head,"report":j.packet.delivery.as_ref().map(|d|&d.claim.report),
                 "funding_verified":false,"earned_sat":0}),
             ),
         }
@@ -227,7 +243,7 @@ impl Jobs {
             json!({"pin":j.packet.pin,"state":j.state,"driver":o.manifest.driver,"tick":j.tick,
                 "as_of":j.at,"expires_at":o.expires_at,"request_id":o.request_id,"quote_sat":o.quote_sat,
                 "requester_key":o.requester_key,"provider_id":o.provider_id,"evidence_sha256":o.evidence_sha256,
-                "report":j.report,"local_policy":j.policy})
+                "report":j.packet.delivery.as_ref().map(|d|&d.claim.report),"local_policy":j.policy})
         }).collect();
         Ok(
             json!({"head":b.head,"tick":b.log.len(),"operator":b.me.key,"network":b.me.network,

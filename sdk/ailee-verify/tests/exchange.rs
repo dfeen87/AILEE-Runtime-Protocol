@@ -450,3 +450,242 @@ fn one_writer_wins_and_interrupted_dispatch_stays_indeterminate() {
     assert_eq!(state["orders"][0]["state"], "indeterminate");
     assert!(state["orders"][0]["report"].is_null());
 }
+
+impl Lab {
+    fn web(&self) -> String {
+        let dir = self.root.path();
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let receipt = fixtures.join("web-observation-v1/byte-profile-256-receipt.json");
+        for (name, snapshot) in [
+            ("origin", "web-observation-v1/synthetic-snapshot.json"),
+            ("mirror", "web-graph-v1/mirror-snapshot.json"),
+        ] {
+            self.ok(
+                "none",
+                &[
+                    "export-web-package",
+                    "--snapshot",
+                    fixtures.join(snapshot).to_str().unwrap(),
+                    "--receipt",
+                    receipt.to_str().unwrap(),
+                    "--chunk-bytes",
+                    "256",
+                    "--output",
+                    name,
+                ],
+            );
+        }
+        fs::copy(
+            fixtures.join("web-graph-v1/pins.json"),
+            dir.join("policies"),
+        )
+        .unwrap();
+        let graph = self.ok(
+            "none",
+            &[
+                "export-web-graph",
+                "--pins",
+                "policies",
+                "--package",
+                "origin=origin",
+                "--package",
+                "mirror=mirror",
+                "--link",
+                "origin:mirror",
+                "--output",
+                "graph",
+            ],
+        );
+        let mut manifest = self.read("manifest");
+        for name in ["graph", "policies", "origin", "mirror"] {
+            manifest["files"][name] = json!(ailee_verify::crypto::sha256_hex(
+                &fs::read(dir.join(name)).unwrap()
+            ));
+        }
+        let approved = "bf53c3869aa59bf5f12f3dc823c36245f96efd6d3cf8aab3030f10d2ba114ece";
+        assert_eq!(graph["graph_sha256"], approved);
+        manifest["pins"]["graph"] = json!(approved);
+        self.write("manifest", manifest);
+        self.feed(12);
+        self.propose()
+    }
+    fn completed(&self) -> String {
+        let pin = self.web();
+        self.accept(&pin);
+        self.x(
+            "worker",
+            &[
+                "deliver",
+                "--evidence",
+                ".",
+                "--pin",
+                &pin,
+                "--trust",
+                "trust",
+                "--at",
+                "105",
+            ],
+        );
+        let receipt = self.x("worker", &["export", "--pin", &pin]);
+        self.write("delivery", receipt);
+        pin
+    }
+}
+
+#[test]
+fn complete_web_replay_without_home_and_review_after_expiry() {
+    let l = Lab::new();
+    let pin = l.completed();
+    let args = [
+        "verify",
+        "delivery",
+        "--pin",
+        &pin,
+        "--evidence",
+        ".",
+        "--trust",
+        "trust",
+        "--at",
+        "201",
+    ];
+    let verified = l.x("none", &args);
+    assert!(!l.root.path().join("none").exists());
+    assert_eq!(verified["recipient_replay_verified"], true);
+    assert_eq!(
+        verified["report"],
+        "45d0ea80b228ceb7a7d85b65fd5d141c672e233fff978546b8a1f123d96a07ec"
+    );
+    assert_eq!(verified["settlement_verified"], false);
+    let mut review = args;
+    review[0] = "review";
+    l.no("worker", &review);
+    assert_eq!(l.x("buyer", &review)["local_review"]["state"], "reviewed");
+    l.no("buyer", &review);
+    assert_eq!(l.x("buyer", &["export", "--pin", &pin]), l.read("delivery"));
+    l.no(
+        "worker",
+        &[
+            "deliver",
+            "--evidence",
+            ".",
+            "--pin",
+            &pin,
+            "--trust",
+            "trust",
+            "--at",
+            "106",
+        ],
+    );
+    assert_eq!(l.ok("worker", &["rewards", "balance"])["net_sat"], 0);
+}
+
+#[test]
+fn delivery_requires_exact_bytes_claim_and_independent_approval() {
+    let l = Lab::new();
+    let pin = l.completed();
+    let verify = [
+        "verify",
+        "delivery",
+        "--pin",
+        &pin,
+        "--evidence",
+        ".",
+        "--trust",
+        "trust",
+        "--at",
+        "201",
+    ];
+    let mut wrong = verify;
+    wrong[3] = "incorrect";
+    l.no("none", &wrong);
+    let receipt = l.read("delivery");
+    for pointer in [
+        "/delivery/claim/report",
+        "/delivery/claim/attempt_head",
+        "/delivery/signature",
+        "/authorization/signature",
+        "/order/manifest/files/graph",
+    ] {
+        let mut changed = receipt.clone();
+        *changed.pointer_mut(pointer).unwrap() = json!("ab".repeat(32));
+        l.write("delivery", changed);
+        l.no("none", &verify);
+    }
+    l.write("delivery", receipt);
+    fs::write(l.root.path().join("mirror"), b"replacement").unwrap();
+    l.no("none", &verify);
+    let mut review = verify;
+    review[0] = "review";
+    l.no("buyer", &review);
+    assert_eq!(l.x("buyer", &["inbox"])["orders"][0]["state"], "authorized");
+}
+
+#[test]
+fn provider_budget_limits_actual_pinned_bytes() {
+    let l = Lab::new();
+    let pin = l.web();
+    l.x(
+        "worker",
+        &[
+            "import",
+            "proposal",
+            "--trust",
+            "trust",
+            "--pin",
+            &pin,
+            "--at",
+            "101",
+            "--max-input-bytes",
+            "9666",
+            "--min-quote-sat",
+            "10",
+        ],
+    );
+    l.write(
+        "agreement",
+        l.x(
+            "worker",
+            &["agree", "--pin", &pin, "--trust", "trust", "--at", "102"],
+        ),
+    );
+    l.write(
+        "auth",
+        l.x(
+            "buyer",
+            &[
+                "authorize",
+                "agreement",
+                "--pin",
+                &pin,
+                "--trust",
+                "trust",
+                "--at",
+                "103",
+            ],
+        ),
+    );
+    l.x(
+        "worker",
+        &[
+            "accept", "auth", "--pin", &pin, "--trust", "trust", "--at", "104",
+        ],
+    );
+    l.no(
+        "worker",
+        &[
+            "deliver",
+            "--evidence",
+            ".",
+            "--pin",
+            &pin,
+            "--trust",
+            "trust",
+            "--at",
+            "105",
+        ],
+    );
+    assert_eq!(
+        l.x("worker", &["inbox"])["orders"][0]["state"],
+        "indeterminate"
+    );
+}

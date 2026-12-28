@@ -1,6 +1,8 @@
 //! Portable signatures are separate from local decisions and from funded batches.
 use super::*;
+mod delivery;
 mod journal;
+use delivery::Receipt;
 mod manifest;
 use journal::{Change, Jobs, Policy, State};
 use manifest::Manifest;
@@ -75,6 +77,10 @@ pub enum Command {
         #[arg(long)]
         evidence: PathBuf,
     },
+    /// Independently replay a historical delivery. No identity or wallet required.
+    Verify(delivery::Replay),
+    /// Requester explicitly replays a delivery and records a successful review.
+    Review(delivery::Replay),
     /// Close a local open job. Does not recall exported messages.
     Cancel {
         #[arg(long)]
@@ -131,6 +137,8 @@ struct Packet {
     agreement: Option<Seal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     authorization: Option<Seal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<Receipt>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -202,6 +210,7 @@ impl Packet {
             requester_signature,
             agreement: None,
             authorization: None,
+            delivery: None,
         })
     }
 
@@ -241,6 +250,9 @@ impl Packet {
                 &a.signature,
             )?;
         }
+        if let Some(receipt) = &self.delivery {
+            receipt.check(self)?;
+        }
         Ok(())
     }
 
@@ -254,7 +266,9 @@ impl Packet {
     }
 
     fn stage(&self) -> State {
-        if self.authorization.is_some() {
+        if self.delivery.is_some() {
+            State::Completed
+        } else if self.authorization.is_some() {
             State::Authorized
         } else if self.agreement.is_some() {
             State::Agreed
@@ -283,6 +297,7 @@ impl Packet {
         Ok(
             json!({"order":self.order,"pin":self.pin,"authenticated":true,"stage":self.stage(),
                   "within_window":(self.latest()..self.order.expires_at).contains(&ctx.at),
+                  "delivery":self.delivery,
                   "rehearsal_authorization_signed":self.authorization.is_some(),"work_authorized":false,"funding_verified":false,"earned_sat":0,
                   "evidence_verified":false,"independent_administration_verified":false}),
         )
@@ -370,7 +385,9 @@ pub(super) fn run(command: Command) -> Result<Value> {
                 Change::Accepted(p.authorization.ok_or("authorization")?),
             )
         }),
-        Command::Deliver { decision, evidence } => deliver(decision, &evidence),
+        Command::Deliver { decision, evidence } => delivery::deliver(decision, &evidence),
+        Command::Verify(replay) => replay.run(false),
+        Command::Review(replay) => replay.run(true),
         Command::Cancel { pin, at } => {
             Book::with(|b| Jobs::load(b)?.commit(b, &pin, at, Change::Cancelled))
         }
@@ -388,33 +405,6 @@ pub(super) fn run(command: Command) -> Result<Value> {
             value(&job.packet)
         }),
     }
-}
-
-// The attempt is committed before opening evidence. No resume command can obtain
-// this in-process continuation. A crash leaves an indeterminate job forever.
-fn deliver(d: Decision, evidence: &Path) -> Result<Value> {
-    let mut attempt = None;
-    Book::with(|b| {
-        let jobs = Jobs::load(b)?;
-        let job = jobs.get(&d.pin)?;
-        job.packet.approved(&d, State::Authorized)?;
-        attempt = Some((job.clone(), b.me.clone()));
-        jobs.commit(b, &d.pin, d.ctx.at, Change::Indeterminate)
-    })?;
-    let (job, me) = attempt.ok_or("no attempt")?;
-    let report = job
-        .packet
-        .order
-        .task()
-        .replay_bounded(
-            evidence,
-            job.policy.ok_or("missing local policy")?.max_input_bytes,
-        )
-        .map_err(|_| "replay did not complete successfully, order indeterminate. Do not retry")?;
-    Book::with(|b| {
-        check(b.me == me, "identity changed")?;
-        Jobs::load(b)?.commit(b, &d.pin, d.ctx.at, Change::Completed { report })
-    })
 }
 
 impl Order {
