@@ -4,7 +4,9 @@ A detached, one-round experiment on the runtime and verifier source at
 `cdf8635edb8b635a7f88d5c75920320eca11dd0d`. Start with [the architecture
 decision](DECISION.md) and [the contract](CONTRACT.md). Everything here
 uses synthetic operator identities, disposable directories and local replay.
-No install, integration, release version, wallet or Bitcoin transaction.
+The local [Rust candidate](../../sdk/ailee-verify/README.md#local-candidate-for-collective-anchoring)
+adds offline verification. The only new Bitcoin carrier is an optional,
+disposable regtest coinbase fixture. No wallet, spend or version change.
 
 ## Run from the checkout root
 
@@ -81,8 +83,51 @@ arms. The output never means the market fee rate itself was reduced. Changing
 the terms requires a new independently retained review pin and every member's
 signature, not a re-interpretation of a previous package.
 
-This is an **offline research recipient**, not the released Rust verifier.
-Its trust policy, membership limit, and native checkpoint model are unchanged.
+The published 1.8.1 command set is unchanged. The candidate adds a second,
+independent offline reader. Both readers require the closed simulated lab
+profile below. Neither reader grants live consent.
+
+### Candidate acceptance profile
+
+* Binary framing starts with ASCII `AILEE-COLLECTIVE` then byte 1. Every
+  field has a nonzero big-endian u32 length. A review object of up to
+  8,192 bytes precedes at most 1,400,000 bytes of replay data. The latter
+  contains a manifest followed by sample, metadata, signed offer and proof
+  for each plan row in order. No tail is allowed. Sample and metadata
+  limits are 262,144 and 65,536 bytes. Other fields and the plan are capped
+  at 8,192 bytes each. The exact schemas are exercised by the [signed
+  fixtures](../../sdk/ailee-verify/tests/collective).
+* Control JSON uses sorted compact ASCII with no escapes in legal values.
+  The native objects may have JsonCpp whitespace outside strings. All
+  schemas are closed. Cryptographic inputs use the original pinned native
+  bytes and reconstructed canonical control values. Each digest or P-256
+  signature uses ASCII `collective-lab/1/`, its role, NUL, then the value.
+  ECDSA uses SHA-256, compressed SEC1 keys, 64-byte r||s and low S.
+* Scope, roster, cursor and limits belong to the recipient. Previous hashes
+  above sequence one are retained inputs. This single-round reader cannot
+  prove an earlier round, global uniqueness or absence of a second offer.
+  Indexed leaves, position-specific empty padding, ordered siblings and the
+  manifest bind all members. The review digest covers every historical term.
+  A second valid signature encoding from a new signing event may leave the
+  three semantic pins unchanged. Retain the raw package digest separately.
+* Only complete epoch boundaries with 50 ticks per epoch, a single outage,
+  simulated genesis and height-one recovery, zero rollback, three required
+  confirmations and a persisted selection covering all committed checkpoints
+  are supported. The native root, journal and provisional state are replayed.
+  Inventory hashes are checked for schema and binding to the metadata pin.
+  The inventory files themselves are absent. Other runtime histories need
+  their own explicit qualification. This constraint applies to the lab
+  package only. The separate clock and reorg experiments remain available.
+* The optional Rust regtest sidecar binds the exact aggregate to a 32-byte
+  OP_RETURN in the sole transaction at the first of three linked headers.
+  Supply the tip separately. A verified result describes this historical
+  segment only. It cannot promote the simulated clock, establish a current
+  best chain, validate witness data or prove a fee payment.
+* To reproduce the differential test with a pinned native lab build, run
+  `python -B -m research.collective.qualify_native ABSOLUTE_BINARY NEW_DIRECTORY RUN_JSON...`
+  from the repository root. Inputs are trusted local measurement archives.
+  Output includes synthetic signed public cases. Never copy recipient trust
+  from a peer or test fixture into a live policy.
 
 ## Authenticated peer exchange (single-host qualification)
 
@@ -99,7 +144,7 @@ or background server. Bounds apply to every frame, and one monotonic
 deadline covers connection, TLS handshake, request/response and replay.
 The recipient generates a fresh random challenge; the response must echo
 it and match the exact requested digest. This authenticates the transport
-exchange, not the age of the underlying historical checkpoints. A repeated
+exchange. It says nothing about the age of the historical checkpoints. A repeated
 read of the same digest creates no additional unique history or fee credit.
 
 A locally provisioned provider can run:
@@ -126,6 +171,13 @@ python -B -m research.collective.peer_transport fetch \
   --review-pin "$REVIEW_SHA" --package-pin "$PACKAGE_SHA" \
   --retain retained/collective.bin
 ```
+
+The candidate requires non-CA leaf certificates with an explicit single
+client or server EKU for the corresponding role. Both peers must complete
+TLS shutdown within the deadline. Abrupt peers and extra application frames
+fail. The server may already have transmitted the authorized file before
+detecting a trailing request. Configure CA and local key files as trusted
+operator inputs. The timeout cannot preempt arbitrary local filesystem I/O.
 
 The optional retained path is an existing private 0700 directory plus a
 new filename. The package is independently replayed before exclusive,
