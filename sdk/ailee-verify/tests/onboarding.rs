@@ -388,3 +388,146 @@ fn overview_counts_proposals_only_for_the_matching_operator_key() {
         assert!(text.contains("\"funding_verified\": false"));
     }
 }
+
+fn initialized(home: &Path) {
+    let result = cli(
+        Some(home),
+        &["service", "init", "demo", "--network", "regtest"],
+        "",
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn regtest_address() -> String {
+    Address::from_script(
+        &ScriptBuf::new_p2wpkh(&WPubkeyHash::from_byte_array([8; 20])),
+        Network::Regtest,
+    )
+    .unwrap()
+    .to_string()
+}
+
+#[test]
+fn interrupted_registration_resumes_without_replacing_identity() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("new");
+    let first = cli(
+        Some(&home),
+        &["onboard"],
+        "demo\nregtest\ncreate\nregister\n",
+    );
+    assert!(first.status.success());
+    let before = status(Some(&home));
+    assert_eq!(before["registration_authenticated"], false);
+    let addr = regtest_address();
+    let retry = cli(Some(&home), &["onboard"], &format!("register\n{addr}\n"));
+    assert!(retry.status.success());
+    let after = status(Some(&home));
+    assert_eq!(after["operator_public_key"], before["operator_public_key"]);
+    assert_eq!(after["registration_authenticated"], true);
+    assert!(String::from_utf8_lossy(&first.stdout).contains("resume"));
+    assert!(!String::from_utf8_lossy(&retry.stdout).contains(&addr));
+}
+
+#[test]
+fn registration_is_bound_to_the_identity_shown_before_input() {
+    use std::io::Read;
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("original");
+    let other = d.path().join("other");
+    let saved = d.path().join("saved");
+    initialized(&home);
+    initialized(&other);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .env_clear()
+        .env("AILEE_HOME", &home)
+        .arg("onboard")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"register\n").unwrap();
+    let mut buf = Vec::new();
+    let mut byte = [0];
+    let output = child.stdout.as_mut().unwrap();
+    while !buf.ends_with(b"key): ") {
+        output.read_exact(&mut byte).unwrap();
+        buf.push(byte[0]);
+    }
+    fs::rename(&home, &saved).unwrap();
+    fs::rename(&other, &home).unwrap();
+    writeln!(input, "{}", regtest_address()).unwrap();
+    drop(input);
+    let result = child.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("operator changed"));
+    for path in [&home, &saved] {
+        assert_eq!(status(Some(path))["registration_authenticated"], false);
+    }
+}
+
+#[test]
+fn status_reads_committed_journal_while_a_writer_is_reserved() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("operator");
+    initialized(&h);
+    let expected = status(Some(&h));
+    let writer = rusqlite::Connection::open(h.join("book.sqlite")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(status(Some(&h)), expected);
+    writer.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(expected["reward_observations_recorded"], false);
+    let o = cli(Some(&h), &["dashboard"], "4\n0\n");
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("regtest") && s.contains("No reward observations"));
+    assert!(s.contains("wallet balance: unknown") && !s.contains("Confirmed: 0"));
+}
+
+#[test]
+fn invalid_configuration_explains_recovery_and_preserves_state() {
+    use std::os::unix::fs::symlink;
+    let d = tempfile::tempdir().unwrap();
+    let incomplete = d.path().join("incomplete");
+    fs::create_dir(&incomplete).unwrap();
+    fs::write(incomplete.join("operator"), "keep").unwrap();
+    let link = d.path().join("link");
+    symlink(&incomplete, &link).unwrap();
+    for path in [
+        Path::new("relative"),
+        &d.path().join("missing/operator"),
+        &incomplete,
+        &link,
+    ] {
+        let result = cli(Some(path), &["onboard"], "demo\nregtest\ncreate\n");
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("AILEE_HOME"));
+        let result = cli(Some(path), &["dashboard"], "1\n4\n8\n1\n0\n");
+        let output = String::from_utf8(result.stdout).unwrap();
+        assert!(output.contains("Rewards unavailable") && output.contains("PASS: snapshot"));
+        assert!(!output.contains("Confirmed: 0"));
+    }
+    assert_eq!(fs::read(incomplete.join("operator")).unwrap(), b"keep");
+    assert!(!incomplete.join("book.sqlite").exists());
+    assert!(link.is_symlink());
+}
+
+#[test]
+fn existing_directory_is_never_claimed_even_if_empty() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("empty");
+    fs::create_dir(&h).unwrap();
+    let o = cli(
+        Some(&h),
+        &["service", "init", "demo", "--network", "regtest"],
+        "",
+    );
+    assert!(!o.status.success());
+    assert_eq!(fs::read_dir(&h).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+}

@@ -1,5 +1,5 @@
 //! Guided setup over the existing local identity and receiving registration.
-//! Nothing here publishes, discovers, accepts, claims, signs a spend, or broadcasts.
+//! Only a confirmed directory check uses HTTPS. No publication, work or payments.
 use super::*;
 use std::io::{BufRead, Write};
 
@@ -7,7 +7,9 @@ fn location() -> Result<Option<PathBuf>> {
     if env::var_os("AILEE_HOME").is_none() {
         return Ok(None);
     }
-    Ok(Some(book::home()?))
+    book::home().map(Some).map_err(|_| {
+        "Set AILEE_HOME to an absolute operator path with an existing parent. For a new identity, leave the final directory uncreated.".into()
+    })
 }
 
 fn exists(p: &Path) -> Result<bool> {
@@ -30,31 +32,47 @@ pub fn status() -> Result<Value> {
             "home_configured":path.is_some(),
             "identity_initialized":false,
             "network":null,"operator":null,"operator_public_key":null,"registration_authenticated":false,
-            "control_proven":false,"rewards":null,"bitcoin_wallet_balance_sat":null,
+            "control_proven":false,"reward_observations_recorded":null,"rewards":null,"bitcoin_wallet_balance_sat":null,
             "directory_checked":false,"mainnet_broadcast_enabled":false,
             "work_authorized":false,"funding_verified":false
         }));
     }
-    Book::with(|b| {
-        let (registered, controlled) = if b.last("register", "").is_some() {
-            let registration = b.registration()?;
-            (
-                true,
-                b.last("control", &id("control", &registration)?).is_some(),
-            )
-        } else {
-            (false, false)
-        };
-        Ok(json!({
-            "version":"ailee-operator-status/1",
-            "home_configured":true,"identity_initialized":true,
-            "network":b.me.network,"operator":b.me.principal,"operator_public_key":b.me.key,
-            "registration_authenticated":registered,"control_proven":controlled,
-            "rewards":b.balance()?,"bitcoin_wallet_balance_sat":null,
-            "directory_checked":false,"mainnet_broadcast_enabled":false,
-            "work_authorized":false,"funding_verified":false
-        }))
+    Book::inspect(verified_status).map_err(|_| {
+        "Cannot verify AILEE_HOME. Check the original path, owner-only permissions (directory 700, files 600), and journal availability. Preserve incomplete state and recover the complete identity from a trusted backup.".into()
     })
+}
+
+fn verified_status(b: &Book) -> Result<Value> {
+    net(&b.me.network)?;
+    check(valid_name(&b.me.principal), "invalid operator name")?;
+    let (registered, controlled) = if b.last("register", "").is_some() {
+        let registration = b.registration()?;
+        (
+            true,
+            b.last("control", &id("control", &registration)?).is_some(),
+        )
+    } else {
+        (false, false)
+    };
+    Ok(json!({
+        "version":"ailee-operator-status/1",
+        "home_configured":true,"identity_initialized":true,
+        "network":b.me.network,"operator":b.me.principal,"operator_public_key":b.me.key,
+        "registration_authenticated":registered,"control_proven":controlled,
+        "reward_observations_recorded":b.log.iter().any(|s| s.event.kind == "position"),
+        "rewards":b.balance()?,"bitcoin_wallet_balance_sat":null,
+        "directory_checked":false,"mainnet_broadcast_enabled":false,
+        "work_authorized":false,"funding_verified":false
+    }))
+}
+
+fn same_operator(book: &Book, report: &Value) -> Result<()> {
+    check(
+        book.me.principal == report["operator"]
+            && book.me.network == report["network"]
+            && book.me.key == report["operator_public_key"],
+        "operator changed during setup. Check AILEE_HOME and start again",
+    )
 }
 
 fn emit(out: &mut impl Write, report: &Value) -> Result<()> {
@@ -89,50 +107,84 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
         writeln!(out, "Then run ailee-verify onboard again.")?;
         return Ok(());
     };
-    if !exists(&path)? {
+    let mut current = status()?;
+    if current["identity_initialized"] == false {
         let Some(principal) = prompt(
             input,
             out,
-            "Operator name (lowercase letters, digits, hyphens): ",
+            "Operator name (1-64 lowercase letters, digits or hyphens, Enter to cancel): ",
             64,
         )?
         else {
             return Ok(());
         };
-        check(valid_name(&principal), "invalid operator name")?;
-        let Some(network) = prompt(input, out, "Network (mainnet or regtest): ", 16)? else {
+        if principal.is_empty() {
+            return Ok(());
+        }
+        check(
+            valid_name(&principal),
+            "invalid operator name. Use lowercase letters, digits or hyphens",
+        )?;
+        let Some(network) = prompt(
+            input,
+            out,
+            "Network (regtest for practice or mainnet, Enter to cancel): ",
+            16,
+        )?
+        else {
             return Ok(());
         };
-        net(&network)?;
+        if network.is_empty() {
+            return Ok(());
+        }
+        net(&network).map_err(|_| "Choose regtest or mainnet. No identity created.")?;
+        writeln!(
+            out,
+            "New operator {principal} ({network}) in {}",
+            crate::explorer::terminal_text(&path.to_string_lossy()).replace('\n', "\\n")
+        )?;
         let Some(confirm) = prompt(
             input,
             out,
-            "Create a NEW private identity in the configured directory? Type create: ",
+            "Type create to save this identity, or Enter to cancel: ",
             16,
         )?
         else {
             return Ok(());
         };
         if confirm != "create" {
-            writeln!(out, "Cancelled; nothing created.")?;
+            writeln!(out, "Cancelled. Nothing created.")?;
             return Ok(());
         }
-        Book::init(principal, network)?;
-        writeln!(out, "Private operator identity created.")?;
+        check(
+            book::home()? == path,
+            "AILEE_HOME changed. Check the path and start again",
+        )?;
+        let identity = Book::init(principal, network).map_err(|_| "Could not initialize AILEE_HOME. Check available space, parent permissions and whether the directory already exists. Preserve any existing files.")?;
+        writeln!(out, "Private operator identity created. You can resume with ailee-verify onboard using this same AILEE_HOME.")?;
+        current = status()?;
+        check(
+            identity["key"] == current["operator_public_key"],
+            "operator changed during setup",
+        )?;
     } else {
-        // Validate the existing journal before offering registration.
-        status()?;
         writeln!(
             out,
-            "Existing operator verified; identity will not be replaced."
+            "Existing operator verified. Identity will not be replaced."
         )?;
     }
-    let report = status()?;
-    if report["registration_authenticated"] == false {
+    if current["registration_authenticated"] == false {
+        writeln!(
+            out,
+            "Operator {} ({}) | Public service key {}",
+            current["operator"].as_str().ok_or("operator")?,
+            current["network"].as_str().ok_or("network")?,
+            current["operator_public_key"].as_str().ok_or("key")?
+        )?;
         let Some(choice) = prompt(
             input,
             out,
-            "Register a public Bitcoin receiving address now? Type register, or Enter to skip: ",
+            "Optional. Type register to add a public Bitcoin receiving address, or Enter to skip: ",
             16,
         )?
         else {
@@ -140,35 +192,39 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
         };
         if choice == "register" {
             let Some(address) = prompt(
-                input,
-                out,
-                "Public native P2WPKH receiving address (not a password, seed or key): ",
-                128,
-            )?
-            else {
+                input, out,
+                "Public native P2WPKH receiving address (Enter to cancel, never a password, seed or key): ", 128,
+            )? else { return Ok(()); };
+            if address.is_empty() {
+                writeln!(out, "Registration cancelled. Identity preserved.")?;
                 return Ok(());
-            };
-            // Never echo the address or a rejected input. The same existing
-            // registration checks enforce the network and non-rotation.
-            Book::with(|b| {
-                destination(&b.me.network, &address)?;
+            }
+            // Recheck the selected identity inside the single-writer transaction.
+            // Do not echo a rejected input or silently rotate a registration.
+            current = Book::with(|b| {
+                same_operator(b, &current)?;
+                destination(&b.me.network, &address).map_err(|_| "Use a canonical public native P2WPKH address for the selected network. Resume with ailee-verify onboard.")?;
                 b.enroll(address, false)?;
-                Ok(Value::Null)
+                verified_status(b)
             })?;
             writeln!(
                 out,
-                "Receiving address registered locally; wallet control remains unproven."
+                "Receiving address registered locally. Wallet control remains unproven."
+            )?;
+        } else {
+            writeln!(
+                out,
+                "Registration skipped. Resume later with ailee-verify onboard."
             )?;
         }
     } else {
         writeln!(out, "Existing receiving registration preserved.")?;
     }
-    let current = status()?;
     summary(out, &current)?;
     rewards_summary(out, &current)?;
     writeln!(
         out,
-        "Next: use service discover-url with your independently trusted issuer keys."
+        "Next, open ailee-verify dashboard and choose 8 then 1 to verify the offline example."
     )?;
     writeln!(
         out,
@@ -191,7 +247,10 @@ const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
 
 fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
     if s["identity_initialized"] == false {
-        writeln!(out, "Operator identity: not initialized in configured home")?;
+        writeln!(
+            out,
+            "Operator identity: not initialized. Choose 2 for setup or 8 for offline verification."
+        )?;
         if s["home_configured"] == false {
             writeln!(out, "AILEE_HOME: not configured")?;
         }
@@ -223,7 +282,6 @@ fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
             }
         )?;
     }
-    writeln!(out, "Bitcoin wallet balance: unknown (no wallet access)")?;
     writeln!(
         out,
         "Mainnet broadcast: disabled; setup does not authorize work."
@@ -232,9 +290,25 @@ fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
 }
 
 fn rewards_summary(out: &mut impl Write, s: &Value) -> Result<()> {
+    writeln!(out, "Bitcoin wallet balance: unknown (no wallet access)")?;
     let b = &s["rewards"];
     if b.is_null() {
         writeln!(out, "Rewards unavailable: no initialized local identity.")?;
+        return Ok(());
+    }
+    let network = s["network"].as_str().ok_or("network unavailable")?;
+    writeln!(
+        out,
+        "Local reward records ({network})"
+    )?;
+    if network == "regtest" {
+        writeln!(out, "Regtest amounts have no real-world value.")?;
+    }
+    if s["reward_observations_recorded"] != true {
+        writeln!(
+            out,
+            "No reward observations recorded. No earnings verified here."
+        )?;
         return Ok(());
     }
     for (label, field) in [
@@ -251,7 +325,7 @@ fn rewards_summary(out: &mut impl Write, s: &Value) -> Result<()> {
     }
     writeln!(
         out,
-        "Last observation only; not a live wallet balance or income forecast."
+        "Last observation only. Pending includes claimable amounts. Quarantined amounts are excluded from net rewards."
     )?;
     Ok(())
 }
@@ -511,13 +585,8 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
         return Ok(());
     }
     let now = unix_now()?;
-    let signed = Book::with(|book| {
-        check(
-            book.me.principal == current["operator"]
-                && book.me.network == current["network"]
-                && book.me.key == current["operator_public_key"],
-            "operator changed during setup",
-        )?;
+    let signed = Book::inspect(|book| {
+        same_operator(book, &current)?;
         discovery::sign_provider(
             book,
             offers,

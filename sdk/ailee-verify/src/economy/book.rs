@@ -2,7 +2,7 @@
 use super::*;
 use rusqlite::{Connection, OpenFlags};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +19,13 @@ pub(super) struct Event {
 pub(super) struct Signed {
     pub event: Event,
     pub signature: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Initialize,
+    Inspect,
+    Update,
 }
 
 pub(super) struct Book {
@@ -52,7 +59,30 @@ impl Book {
         net(&network)?;
         check(valid_name(&principal), "operator name")?;
         let p = home()?;
-        fs::DirBuilder::new().mode(0o700).create(&p)?;
+        // Only expose a new home once the key and signed genesis are complete.
+        // A plain rename can silently replace an existing empty directory.
+        #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+        {
+            use rustix::fs::{renameat_with, RenameFlags, CWD};
+            let parent = p.parent().ok_or("operator parent")?;
+            let staged = tempfile::Builder::new()
+                .prefix(".ailee-init-")
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir_in(parent)?;
+            let identity = Self::initialize(staged.path(), principal, network)?;
+            renameat_with(CWD, staged.path(), CWD, &p, RenameFlags::NOREPLACE)?;
+            // The temporary path no longer belongs to this operation.
+            let _ = staged.keep();
+            Ok(identity)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&p)?;
+            Self::initialize(&p, principal, network)
+        }
+    }
+    fn initialize(p: &Path, principal: String, network: String) -> Result<Value> {
         let mut key = [0; 32];
         getrandom::getrandom(&mut key).map_err(|_| "OS randomness unavailable")?;
         let signer = SigningKey::from_bytes(&key);
@@ -79,17 +109,19 @@ impl Book {
         CREATE TRIGGER no_update BEFORE UPDATE ON entries BEGIN SELECT RAISE(ABORT,'immutable'); END;
         CREATE TRIGGER no_delete BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT,'immutable'); END;")?;
         drop(db);
-        Self::open(true, |b| {
+        Self::open(p, Access::Initialize, |b| {
             b.append("init", "", &me, None)?;
             value(&me)
         })
     }
     pub fn with(f: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
-        Self::open(false, f)
+        Self::open(&home()?, Access::Update, f)
     }
-    fn open(initializing: bool, f: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
-        let p = home()?;
-        private(&p)?;
+    pub fn inspect(f: impl FnOnce(&Self) -> Result<Value>) -> Result<Value> {
+        Self::open(&home()?, Access::Inspect, |b| f(b))
+    }
+    fn open(p: &Path, access: Access, f: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
+        private(p)?;
         private(&p.join("operator"))?;
         private(&p.join("book.sqlite"))?;
         let (me, seed): (Identity, [u8; 32]) = load(&p.join("operator"))?;
@@ -98,12 +130,23 @@ impl Book {
             hex::encode(key.verifying_key().as_bytes()) == me.key,
             "wrong signer",
         )?;
+        let reading = access == Access::Inspect;
+        let mode = if reading {
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+        };
         let db = Connection::open_with_flags(
             p.join("book.sqlite"),
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        db.busy_timeout(std::time::Duration::from_secs(15))?;
-        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; BEGIN IMMEDIATE;")?;
+        if reading {
+            db.busy_timeout(std::time::Duration::from_secs(2))?;
+            db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")?;
+        } else {
+            db.busy_timeout(std::time::Duration::from_secs(15))?;
+            db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; BEGIN IMMEDIATE;")?;
+        }
         let mut head = id("genesis", &me)?;
         let mut log = vec![];
         {
@@ -123,7 +166,7 @@ impl Book {
                 log.push(s);
             }
         }
-        if !initializing {
+        if access != Access::Initialize {
             let origin = &log.first().ok_or("missing journal genesis")?.event;
             check(
                 origin.kind == "init" && origin.payload == value(&me)?,
