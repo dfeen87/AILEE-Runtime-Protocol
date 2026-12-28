@@ -72,3 +72,20 @@ jobs:
           PYTHONPATH=.:sdk/ailee-interop python -B -m pilots.interchange.measure_47d
           sh pilots/execution_history/demo.sh
           sh pilots/interchange/demo_47e.sh
+
+
+      - name: Qualify extracted standalone verifier package with locked offline tests
+        run: |
+          set -euo pipefail
+          umask 077
+          repo="$GITHUB_WORKSPACE"
+          export CARGO_TARGET_DIR="$repo/sdk/ailee-verify/target"
+          version="$(python -c 'import tomllib; print(tomllib.load(open("sdk/ailee-verify/Cargo.toml", "rb"))["package"]["version"])')"
+          cargo +1.93.1 package --manifest-path sdk/ailee-verify/Cargo.toml --locked --offline --no-verify
+          RUN_ROOT="$(mktemp -d)"
+          trap 'rm -rf "$RUN_ROOT"' EXIT
+          tar xf "$CARGO_TARGET_DIR/package/ailee-verify-$version.crate" -C "$RUN_ROOT"
+          cd "$RUN_ROOT/ailee-verify-$version"
+          cmp Cargo.lock "$repo/sdk/ailee-verify/Cargo.lock"
+          test "$(find tests/collective_cases -name package.bin | wc -l | tr -d ' ')" -ge 72
+          cargo +1.93.1 test --locked --offline --all-targets --release

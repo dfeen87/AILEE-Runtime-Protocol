@@ -1,13 +1,85 @@
-# `ailee-verify` (`v1.8.1`)
+# `ailee-verify` (`v1.9.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
+## What's new in 1.9.0 — collective checkpoint verification
+
+The experimental Unix command `verify-collective-package` independently checks
+`collective-interchange/1` offline. Version 1.9.0 introduces the bounded collective
+verification profile; the previous 1.8.1 executable does not include this command.
+The AILEE Runtime Protocol remains independently versioned at 51.0.0.
+
+**Companion technical note (Paper V):** [Collective anchoring and fee amortization in ailee-verify v1.9.0](https://doi.org/10.5281/zenodo.25703320). The associated reproducibility evidence evaluates the bounded collective checkpoint candidate, modeled anchoring costs, and explicit trust boundaries.
+
+From this crate directory, with a local build, replay the public
+four-member regression fixture using these **test-only** pins.
+
+```sh
+cargo build --locked --offline --release
+target/release/ailee-verify verify-collective-package \
+  --plan tests/collective/4/plan.json --package tests/collective/4/package.bin \
+  --policy-pin 9a58964ae186f59b668397261ff80832a9360b86593a3e8119d25d5e8c0e0cb9 \
+  --commitment-pin a6370ad52ad70d1a4727e5ffa02d3c7e069a362642d323782b84f2da6006ca62 \
+  --review-pin 4fcd22a82759a64476b1576130560dc296576edaf911b56eed4a9474711efb1c \
+  --package-pin 3bba9bb5f5803eb1ceed67eedd0ed59095021ba0f46253f90598b44ff388eec6
+```
+
+For the optional isolated inclusion check append both
+`--regtest-proof tests/collective/4/proof.json` and
+`--trusted-regtest-tip 650bd8a996a3e214b6299dc383fc695a2dd9b0413063860281e796d832a2c7c3`.
+Only a three-header regtest proof for the exact aggregate and a txid-bound
+OP_RETURN is supported. The coinbase fixture supplies no fee observation.
+The command never contacts a node or peer.
+
+Each recipient must retain its own sorted plan, policy digest, exact commitment
+and historical terms digest. Pin the package SHA-256 separately for a peer
+receipt. Never accept these values from the artifact sender as trust.
+Use regular files without links or parent traversal. Only the bounded
+SIMULATED outage/recovery profile with complete journal, 50-tick epochs and
+three required confirmations is accepted. The checkpoint chain and metadata
+are replayed. Unprovided inventory files, actual execution, administrative
+independence, present authority, freshness and mainnet settlement remain
+unverified. Signed quotes use a modeled 234-vB carrier, rounded up once per
+transaction. Repeated normalized payload pairs count once. No payment,
+signing, broadcast or automatic scheduling is available.
+
+Version 1.9.0 has 36 substantive CLI commands (excluding built-in help).
+The collective report is also a supported source of bounded read-only SQL;
+the verifier always replays the package with recipient pins before projecting
+any report fields. For example, from the same crate directory:
+
+```sh
+target/release/ailee-verify query --sql \
+  "SELECT path, value_json FROM verification_fields WHERE path LIKE '/modeled_%' ORDER BY path" -- \
+  verify-collective-package \
+  --plan tests/collective/4/plan.json --package tests/collective/4/package.bin \
+  --policy-pin 9a58964ae186f59b668397261ff80832a9360b86593a3e8119d25d5e8c0e0cb9 \
+  --commitment-pin a6370ad52ad70d1a4727e5ffa02d3c7e069a362642d323782b84f2da6006ca62 \
+  --review-pin 4fcd22a82759a64476b1576130560dc296576edaf911b56eed4a9474711efb1c \
+  --package-pin 3bba9bb5f5803eb1ceed67eedd0ed59095021ba0f46253f90598b44ff388eec6
+```
+
+These SQL rows are derived from verified evidence, not new proofs. The
+explicit flags `mainnet_anchored`, `bitcoin_finality_verified`,
+`independent_administration_verified`, and `operational_authority` remain
+false even if the optional regtest inclusion check succeeds.
+
+### Standalone adversarial qualification
+
+`cargo test --offline --locked --all-targets` (with locked dependencies
+already cached) exercises 69 preserved negative cases, including 35
+coherently re-signed mutations, plus three exact fee-rounding cases in
+`tests/collective_cases/`. All are synthetic public evidence, with exact
+package, policy, commitment and reviewed-terms pins. The crate requires
+neither Python nor Bitcoin Core to reject them. These additive case fixtures
+do not alter the frozen Wire Spec v1 conformance suite.
+
 ## Research foundations & scientific publications
 
-The AILEE research series is publicly available on Zenodo. These four technical
-reports document the architecture, mathematical foundations, qualification methods,
+The AILEE research series is documented through these five technical reports
+and companion notes on Zenodo. They describe the architecture, mathematical foundations, qualification methods,
 experimental results, and explicit verification boundaries, from the original
 dual-clock concept to the current runtime and independently versioned verifier. Each
 report has a DOI for citation and reproducibility.
@@ -18,7 +90,10 @@ report has a DOI for citation and reproducibility.
 
 4. [Explicit Trust Boundaries in Offline Verifiable Computing: Architecture, Adversarial Evaluation, and Bitcoin Mainnet Anchoring in ailee-verify v1.8.0](https://doi.org/10.5281/zenodo.25701210) — technical evaluation of the published 1.8.0 verifier, with archived and fresh web evidence, bounded SQL refusals, Ignite provenance, existing mainnet inclusion proof replay, and executable supplementary evidence.
 
+5. [Collective anchoring and fee amortization in ailee-verify v1.9.0 — companion technical note](https://doi.org/10.5281/zenodo.25703320) — native Rust collective checkpoint replay, low-S P-256 offers, rollback continuity, deduplicated modeled fee amortization, and the adversarial reproducibility supplement. The qualified evidence is limited to a bounded local research candidate and isolated regtest inclusion; it does not establish paid mainnet fee savings or independently administered production deployment.
+
 [![Paper IV DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25701210.svg)](https://doi.org/10.5281/zenodo.25701210)
+[![Paper V DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25703320.svg)](https://doi.org/10.5281/zenodo.25703320)
 
 These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
 
@@ -236,7 +311,7 @@ verification requires no network; explicit live HTTPS observation does. Installa
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.8.1 --locked
+cargo install ailee-verify --version 1.9.0 --locked
 ailee-verify --version
 ailee-verify --help
 ```
@@ -247,8 +322,8 @@ To build from the repository instead, from its root:
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
-The verifier has its own release numbering. Version 1.8.0 adds web evidence
-interchange and graph verification without changing Runtime Protocol
+The verifier has its own release numbering. Version 1.9.0 adds collective
+checkpoint verification to the web evidence and graph foundation without changing Runtime Protocol
 51.0.0, the frozen Wire Spec v1, the v48 operator artifact pin to 1.2.0,
 or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier
 requires a separately authorized and qualified configuration change.
@@ -281,6 +356,7 @@ appears in the evidence being verified.
 | `verify-bitcoin-anchor` | Offline Bitcoin JSON proof | Internal evidence consistency; conditional inclusion with independent tip |
 | `verify-bridge-anchor` | v49 regtest attachment + independently pinned commitment/tip | Conditional inclusion and confirmation depth, not live chain selection |
 | `verify-bridge-pair-anchors` | Two v49 attachments + distinct commitment pins + common tip | Conditional paired inclusion and block order, not execution order |
+| `verify-collective-package` | Bounded signed cohort package, recipient plan and independent policy/commitment/review pins; optional exact regtest proof | Independent simulated-prefix replay, ordered membership and historical modeled fee consent; not actual execution, spending authority or mainnet settlement |
 | `verify-compact-evidence-pair` | Compact manifest + member proofs at indices 0 and 1 + independent commitment | Exact two-member cryptographic membership and declared count consistency, not execution replay or Bitcoin inclusion |
 | `verify-dual-clock` | Dual-clock JSON bundle | Observation journal and checkpoint consistency; conditional Bitcoin inclusion |
 | `verify-federated-round` | Federated round JSON | Deterministic aggregation, model-hash and accounting consistency |

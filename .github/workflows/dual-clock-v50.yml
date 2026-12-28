@@ -12,6 +12,7 @@ on:
       - 'pilots/execution_history/**'
       - 'sdk/ailee-interop/**'
       - 'sdk/ailee-verify/**'
+      - 'research/collective/**'
       - 'src/ailee/dual_clock/**'
       - 'include/ailee/dual_clock/**'
       - 'src/tools/ailee_dual_clock_cli.cpp'
@@ -124,6 +125,17 @@ jobs:
           assert not any(child.tag in {'skipped','failure','error'} for test in tests for child in test)
           print(f'V50_OFFLINE_QUALIFICATION_PASS {len(tests)} tests, zero skips')
           PY
+          # The collective lab is separate from operational code and uses
+          # synthetic keys, local native snapshots and loopback TLS only.
+          python -B -m pytest -o addopts='' -q -p no:cacheprovider --basetemp="$RUN_ROOT/collective" --junitxml="$RUN_ROOT/collective.xml" research/collective
+          python - "$RUN_ROOT/collective.xml" <<'PY_COLLECTIVE'
+          import sys
+          import xml.etree.ElementTree as ET
+          tests = list(ET.parse(sys.argv[1]).getroot().iter('testcase'))
+          assert len(tests) >= 167, f'Incomplete collective suite: {len(tests)}'
+          assert not any(child.tag in {'skipped', 'failure', 'error'} for test in tests for child in test)
+          print(f'COLLECTIVE_RESEARCH_PASS {len(tests)} tests, zero skips')
+          PY_COLLECTIVE
           node --test tests/test_observatory_v50.cjs
           ctest --test-dir "$RUN_ROOT/build" --no-tests=error --output-on-failure -R '^DualClockTests$'
           env -i PATH='' "$BRIDGE_VERIFY" conformance --conformance-dir conformance/v1
