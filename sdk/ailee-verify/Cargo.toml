@@ -1,6 +1,6 @@
 [package]
 name = "ailee-verify"
-# Tracks frozen spec/v1 compatibility independently of repo releases; additive verifier features use minor releases.
+# Independent verifier version track; major 2 adds the research service interface while frozen spec/v1 remains supported.
 version = "2.0.0"
 edition = "2021"
 license = "MIT"

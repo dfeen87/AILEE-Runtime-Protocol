@@ -1,4 +1,4 @@
-# `ailee-verify` (`2.0.0`)
+# `ailee-verify` (`v2.0.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
