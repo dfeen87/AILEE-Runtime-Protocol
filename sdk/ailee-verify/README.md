@@ -11,6 +11,8 @@ The experimental Unix command `verify-collective-package` independently checks
 verification profile; the previous 1.8.1 executable does not include this command.
 The AILEE Runtime Protocol remains independently versioned at 51.0.0.
 
+**Companion technical note (Paper V):** [Collective anchoring and fee amortization in ailee-verify v1.9.0](https://doi.org/10.5281/zenodo.25703320). The associated reproducibility evidence evaluates the bounded collective checkpoint candidate, modeled anchoring costs, and explicit trust boundaries.
+
 From this crate directory, with a local build, replay the public
 four-member regression fixture using these **test-only** pins.
 
@@ -76,8 +78,8 @@ do not alter the frozen Wire Spec v1 conformance suite.
 
 ## Research foundations & scientific publications
 
-The AILEE research series is publicly available on Zenodo. These four technical
-reports document the architecture, mathematical foundations, qualification methods,
+The AILEE research series is documented through these five technical reports
+and companion notes on Zenodo. They describe the architecture, mathematical foundations, qualification methods,
 experimental results, and explicit verification boundaries, from the original
 dual-clock concept to the current runtime and independently versioned verifier. Each
 report has a DOI for citation and reproducibility.
@@ -88,7 +90,10 @@ report has a DOI for citation and reproducibility.
 
 4. [Explicit Trust Boundaries in Offline Verifiable Computing: Architecture, Adversarial Evaluation, and Bitcoin Mainnet Anchoring in ailee-verify v1.8.0](https://doi.org/10.5281/zenodo.25701210) — technical evaluation of the published 1.8.0 verifier, with archived and fresh web evidence, bounded SQL refusals, Ignite provenance, existing mainnet inclusion proof replay, and executable supplementary evidence.
 
+5. [Collective anchoring and fee amortization in ailee-verify v1.9.0 — companion technical note](https://doi.org/10.5281/zenodo.25703320) — native Rust collective checkpoint replay, low-S P-256 offers, rollback continuity, deduplicated modeled fee amortization, and the adversarial reproducibility supplement. The qualified evidence is limited to a bounded local research candidate and isolated regtest inclusion; it does not establish paid mainnet fee savings or independently administered production deployment.
+
 [![Paper IV DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25701210.svg)](https://doi.org/10.5281/zenodo.25701210)
+[![Paper V DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25703320.svg)](https://doi.org/10.5281/zenodo.25703320)
 
 These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
 
