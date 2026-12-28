@@ -18,6 +18,7 @@ use std::{
 mod book;
 mod core;
 mod discovery;
+mod exchange;
 pub(crate) mod onboarding;
 mod payment;
 mod proof;
@@ -371,6 +372,9 @@ pub struct Replay {
 }
 #[derive(Subcommand)]
 pub enum Service {
+    /// Explicit offline service handoffs with local trust and no wallet access.
+    #[command(subcommand)]
+    Exchange(exchange::Command),
     /// Plan matches from explicitly supplied opt-in request and capability catalogs.
     Discover {
         #[arg(long)]
@@ -473,6 +477,7 @@ pub enum Service {
 }
 pub fn run(cmd: Service) -> Result<Value> {
     match cmd {
+        Service::Exchange(command) => exchange::run(command),
         Service::Discover {
             requests,
             providers,

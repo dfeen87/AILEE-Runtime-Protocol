@@ -124,6 +124,7 @@ fn verify_canonical_observation_journal(entries: &[Value]) -> Result<usize> {
 struct CheckpointReport {
     checked: usize,
     unverified_settlement_claims: usize,
+    unverified_inclusion_claims: usize,
     consistent_inclusion_proofs: usize,
     trusted_mainnet_inclusions: usize,
 }
@@ -176,6 +177,7 @@ fn verify_checkpoints(doc: &Value, trusted_tip: Option<&str>, minimum: u64) -> R
 
         let Some(proof) = item.get("bitcoin_anchor_proof") else {
             report.unverified_settlement_claims += usize::from(settled);
+            report.unverified_inclusion_claims += usize::from(inclusion_claimed);
             continue;
         };
         need(inclusion_claimed, "ERR_CKPT_INVARIANT", "proof requires an inclusion claim")?;
@@ -183,7 +185,7 @@ fn verify_checkpoints(doc: &Value, trusted_tip: Option<&str>, minimum: u64) -> R
             .ok_or_else(|| VerifyError::new("ERR_CKPT_INVARIANT", "proof requires a local anchor commitment"))?;
         let commitment_hex = hex::encode(decode_hex_exact(commit.strip_prefix("0x").unwrap_or(commit), Some(32))?);
         let anchor = verify_bitcoin_anchor_with_trusted_tip(
-            proof, trusted_tip, if settled { minimum.max(required) } else { 1 },
+            proof, trusted_tip, if settled { minimum.max(required) } else { minimum },
         )?;
         need(
             anchor["txid"].as_str() == Some(txid)
@@ -193,6 +195,7 @@ fn verify_checkpoints(doc: &Value, trusted_tip: Option<&str>, minimum: u64) -> R
             "ERR_CKPT_INVARIANT", "Bitcoin proof does not match checkpoint evidence",
         )?;
         report.consistent_inclusion_proofs += 1;
+        report.unverified_inclusion_claims += usize::from(anchor["mainnet_anchored"] != true);
         report.trusted_mainnet_inclusions += usize::from(anchor["mainnet_anchored"] == true);
         report.unverified_settlement_claims += usize::from(settled && anchor["mainnet_anchored"] != true);
     }
@@ -287,7 +290,8 @@ pub fn verify_dual_clock_with_trusted_tip(doc: &Value, trusted_tip: Option<&str>
     )?;
 
     Ok(json!({
-        "verified": checkpoints.unverified_settlement_claims == 0,
+        "verified": checkpoints.unverified_inclusion_claims == 0,
+        "unverified_inclusion_claims": checkpoints.unverified_inclusion_claims,
         "bundle_consistency_verified": true,
         "journal_entries_checked": journal_entries_checked,
         "checkpoints_checked": checkpoints.checked,

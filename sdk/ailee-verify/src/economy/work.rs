@@ -1,7 +1,22 @@
 //! Only these typed verification profiles are reachable, never arbitrary CLI/paths.
 use super::*;
+pub(super) fn predicate(driver: &str) -> Result<&'static str> {
+    match driver {
+        "history" => Ok("replay_verified"),
+        "web" => Ok("graph_verified"),
+        "reuse" => Ok("local_deterministic_output_matched"),
+        "custody" => Ok("custody_chain_verified"),
+        "collective" => Ok("bitcoin_inclusion_verified"),
+        _ => Err("no such driver".into()),
+    }
+}
+
 impl Task {
     pub fn replay(&self, dir: &Path) -> Result<String> {
+        id("native-report", &self.native_report(dir, 64 * 1024 * 1024)?)
+    }
+
+    pub(super) fn native_report(&self, dir: &Path, mut remaining: u64) -> Result<Value> {
         let root = dir.canonicalize()?;
         // Replay precisely the bytes we pinned, even if a supplier replaces
         // files in the inbound directory after the first bounded read.
@@ -15,7 +30,8 @@ impl Task {
         let mut used = BTreeSet::new();
         let mut file = |name: &'static str| -> Result<String> {
             let path = root.join(name);
-            let data = read_bounded(&path, 16 * 1024 * 1024, true)?;
+            let data = read_bounded(&path, remaining.min(16 * 1024 * 1024), true)?;
+            remaining -= data.len() as u64;
             check(
                 self.files.get(name) == Some(&hash(&data)),
                 "customer evidence pin failed",
@@ -37,7 +53,8 @@ impl Task {
         };
         let mut args = vec!["ailee-verify".to_string()];
         macro_rules! add {($($x:expr),*)=>{$(args.push($x.into());)*};}
-        let field = match self.driver.as_str() {
+        let field = predicate(&self.driver)?;
+        match self.driver.as_str() {
             "history" => {
                 add!(
                     "verify-history-interchange",
@@ -52,7 +69,6 @@ impl Task {
                     "--witness-key",
                     pin("witness_key")?
                 );
-                "replay_verified"
             }
             "web" => {
                 add!(
@@ -68,7 +84,6 @@ impl Task {
                     "--expected-graph-sha256",
                     pin("graph")?
                 );
-                "graph_verified"
             }
             "reuse" => {
                 add!(
@@ -82,7 +97,6 @@ impl Task {
                     "--chunk-bytes",
                     pin("chunk")?
                 );
-                "local_deterministic_output_matched"
             }
             "custody" => {
                 add!("verify-custody-chain", "--receipts", file("chain")?);
@@ -99,7 +113,6 @@ impl Task {
                 ] {
                     add!(format!("--{}", k.replace('_', "-")), pin(k)?);
                 }
-                "custody_chain_verified"
             }
             "collective" => {
                 add!(
@@ -119,7 +132,6 @@ impl Task {
                     "--trusted-regtest-tip",
                     pin("tip")?
                 );
-                "bitcoin_inclusion_verified"
             }
             _ => return Err("no such driver".into()),
         };
@@ -132,6 +144,6 @@ impl Task {
             .cmd;
         let report = crate::run_verification(command)?;
         check(report[field] == true, "work predicate false")?;
-        id("native-report", &report)
+        Ok(report)
     }
 }

@@ -276,10 +276,18 @@ impl Book {
         for s in &self.log {
             let e = &s.event;
             let link = id("link", s)?;
+            let (state, report) = if e.kind == exchange::EVENT {
+                (
+                    e.payload.pointer("/change/state"),
+                    e.payload.pointer("/change/data/claim/report"),
+                )
+            } else {
+                (e.payload.get("state"), e.payload.get("report"))
+            };
             edges.push(
                 json!({"tick":e.seq,"parent":e.prev,"node":link,"kind":e.kind,"request":e.scope,
-                         "checkpoint":e.payload.get("root"),"state":e.payload.get("state"),
-                         "report":e.payload.get("report"),"txid":e.payload.get("txid"),"net_sat":e.payload.get("net_sat")}),
+                         "checkpoint":e.payload.get("root"),"state":state,
+                         "report":report,"txid":e.payload.get("txid"),"net_sat":e.payload.get("net_sat")}),
             );
             if let Some(t) = &e.tip {
                 let seq = journal.len() + 1;
@@ -301,10 +309,23 @@ impl Book {
         let clock = if journal.is_empty() {
             Value::Null
         } else {
-            ailee_verify::dual_clock::verify_dual_clock_bundle(&bundle)?
+            // A rejected observation projection cannot veto the local journal commit.
+            // Preserve the exact bundle for independent strict replay.
+            match ailee_verify::dual_clock::verify_dual_clock_bundle(&bundle) {
+                Ok(report) => report,
+                Err(e) => {
+                    json!({"verified":false,"bundle_consistency_verified":false,"error":e.code})
+                }
+            }
+        };
+        let earned = if clock["verified"] == true {
+            self.balance()?["confirmed_sat"].clone()
+        } else {
+            json!(0)
         };
         Ok(
-            json!({"head":self.head,"edges":edges,"clock":clock,"dual_clock":bundle,"earned_sat":self.balance()?["net_sat"]}),
+            json!({"head":self.head,"edges":edges,"clock":clock,"dual_clock":bundle,
+                "earned_sat":earned,"last_observation_only":true,"live_settlement_checked":false}),
         )
     }
 }
@@ -324,5 +345,104 @@ pub fn verify_journal(path: &Path, key: &str, head: &str) -> Result<Value> {
         prev = id("link", s)?;
     }
     check(prev == head, "truncated or different history")?;
+    exchange::check_history(&me, &log)?;
     Ok(json!({"verified":true,"head":prev,"events":log.len(),"global_non_equivocation":false}))
+}
+
+#[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    #[test]
+    fn projected_batch_observations_remain_separate_from_exchange_work() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        // macOS TMPDIR may contain the /var -> /private/var platform alias.
+        // Match the production home() path resolution before SQLite NOFOLLOW.
+        let path = dir.path().canonicalize().unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        Book::initialize(&path, "fixture".into(), "regtest".into()).unwrap();
+        // Synthetic observations only. No wallet or RPC.
+        Book::open(&path,Access::Update,|b|{
+            let pin="ab".repeat(32);
+            b.append("claim",&pin,&json!({"signature":"private-test-data"}),None)?;
+            b.append("position",&pin,&json!({"state":"pending","net_sat":30,"txid":"cd".repeat(32),"funding":"private-test-data"}),
+                Some(json!({"blocks":100,"bestblockhash":"11".repeat(32)})))?;
+            b.append("tick","",&0,None)?;
+            Ok(Value::Null)
+        }).unwrap();
+        let v = Book::open(&path, Access::Inspect, |b| exchange::inbox_view(b)).unwrap();
+        assert_eq!(v["tick"], 4);
+        assert_eq!(v["last_bitcoin_observation"]["tick"], 3);
+        assert_eq!(v["native_settlement_records"][0]["state"], "pending");
+        assert_eq!(v["native_settlement_records"][1]["state"], "claim_signed");
+        assert_eq!(v["orders"], json!([]));
+        assert_eq!(v["earned_sat"], 0);
+        assert_eq!(v["live_settlement_checked"], false);
+        assert!(!v.to_string().contains("private-test-data"));
+    }
+}
+
+#[cfg(test)]
+mod clock_review {
+    use super::*;
+
+    fn fixture(f: impl FnOnce(&mut Book) -> Result<Value>) -> Result<Value> {
+        let d = tempfile::tempdir()?;
+        let path = d.path().canonicalize()?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        Book::initialize(&path, "clock".into(), "regtest".into())?;
+        Book::open(&path, Access::Update, f)
+    }
+    fn tip(work: u8) -> Value {
+        json!({"blocks":123,"bestblockhash":format!("{work:064x}"),"parent":"ab".repeat(32),"chainwork":format!("{work:064x}")})
+    }
+    #[test]
+    fn graph_excludes_unconfirmed_and_superseded_positions() {
+        fixture(|b| {
+            for (state, earned) in [
+                ("claimable", 0),
+                ("pending", 0),
+                ("confirmed", 30),
+                ("quarantined", 0),
+            ] {
+                b.append(
+                    "position",
+                    "batch",
+                    &json!({"state":state,"net_sat":30,"expenses_sat":1}),
+                    Some(tip(10)),
+                )?;
+                assert_eq!(b.graph()?["earned_sat"], earned, "{state}");
+            }
+            Ok(Value::Null)
+        })
+        .unwrap();
+    }
+    #[test]
+    fn inconsistent_observations_cannot_block_local_tick() {
+        fixture(|b| {
+            for work in [10, 9] {
+                b.append("test", "", &0, Some(tip(work)))?;
+            }
+            b.append("tick", "", &0, None)?;
+            let view = b.graph()?;
+            assert_eq!(view["edges"][3]["kind"], "tick");
+            assert_eq!(view["clock"]["verified"], false);
+            assert_eq!(view["earned_sat"], 0);
+            assert!(
+                ailee_verify::dual_clock::verify_dual_clock_bundle(&view["dual_clock"]).is_err()
+            );
+            Ok(Value::Null)
+        })
+        .unwrap();
+    }
+    #[test]
+    fn inclusion_flag_without_proof_is_not_verified() {
+        let v = ailee_verify::dual_clock::verify_dual_clock_bundle(&json!({"checkpoints":[{
+            "state":"EXTERNALLY_OBSERVED","anchor_inclusion_verified":true,
+            "settlement_txid":"12".repeat(32),"settlement_block_hash":"13".repeat(32)
+        }]}))
+        .unwrap();
+        assert_eq!(v["verified"], false);
+        assert_eq!(v["unverified_settlement_claims"], 0);
+    }
 }

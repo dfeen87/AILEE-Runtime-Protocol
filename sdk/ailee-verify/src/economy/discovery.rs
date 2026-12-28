@@ -447,3 +447,103 @@ fn plan_signed_listings(
     }
     Ok(report)
 }
+
+// The order builder consumes one explicit pair, reusing discovery authentication
+// and matching. A signed request alone cannot select or authorize an operator.
+pub(super) struct Pair {
+    pub requester: String,
+    pub provider: String,
+    pub request_id: String,
+    pub quote: u64,
+    pub ceiling: u64,
+    pub expiry: u64,
+}
+
+pub(super) fn exchange_pair(
+    path: &Path,
+    trust: &Path,
+    at: u64,
+    driver: &str,
+    commitment: &str,
+) -> Result<Pair> {
+    let data = ailee_verify::files::read_bounded(path, 16384, false)?;
+    let listings = crate::web_io::named(&data).ok_or("expected signed listing pair")?;
+    let feed = authenticate(listings, recipient_trust(trust)?, at)?;
+    check(
+        feed.network == "regtest" && feed.requests.len() == 1 && feed.providers.len() == 1,
+        "one regtest requester and provider required",
+    )?;
+    let req = &feed.requests[0];
+    let ceiling = req.max_quote_sat;
+    check(
+        json!(req.driver) == driver && req.evidence_sha256 == commitment,
+        "different driver or manifest",
+    )?;
+    let request_id = req.request_id.clone();
+    let requester = feed.request_sources[&request_id].clone();
+    let provider = feed.providers[0].provider_id.clone();
+    let plan = match_catalogs(
+        Requests {
+            version: "ailee-request-catalog/1".into(),
+            requests: feed.requests,
+        },
+        Providers {
+            version: "ailee-provider-catalog/1".into(),
+            providers: feed.providers,
+        },
+        at,
+    )?;
+    let selected = &plan["matches"][0];
+    Ok(Pair {
+        requester,
+        provider,
+        request_id,
+        ceiling,
+        quote: selected["proposed_quote_sat"]
+            .as_u64()
+            .ok_or("no eligible proposal")?,
+        expiry: selected["expires_at"].as_u64().ok_or("no expiry")?,
+    })
+}
+
+pub(super) fn exchange_roles(trust: &Path, requester: &str, provider: &str) -> Result<()> {
+    let keys = recipient_trust(trust)?;
+    check(
+        keys.network == "regtest"
+            && keys.requesters.contains(requester)
+            && keys.providers.contains(provider),
+        "untrusted exchange roles",
+    )
+}
+
+/// Check one locally chosen ad before the customer's quote and deadline prompts.
+/// Reuse the exact authenticated envelope when building the two-listing feed.
+pub(super) fn publication_ad(
+    path: &Path,
+    trust: &Path,
+    at: u64,
+) -> Result<(Value, String, u64, u64)> {
+    let data = ailee_verify::files::read_bounded(path, 16384, false)?;
+    let ad: SignedListing = crate::web_io::named(&data).ok_or("signed ad")?;
+    let envelope = value(&ad)?;
+    let mut feed = authenticate(vec![ad], recipient_trust(trust)?, at)?;
+    let provider = feed.providers.pop().ok_or("provider listing required")?;
+    check(
+        feed.network == "regtest"
+            && provider.opt_in
+            && provider.capacity > 0
+            && provider.expires_at > at,
+        "inactive provider",
+    )?;
+    let offer = provider
+        .offers
+        .iter()
+        .find(|o| o.driver == Driver::Web)
+        .ok_or("no web offer")?;
+    Ok((
+        envelope,
+        provider.provider_id,
+        offer.quote_sat,
+        provider.expires_at,
+    ))
+}
