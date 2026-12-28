@@ -287,9 +287,9 @@ pub(in crate::economy) fn dashboard(
             writeln!(out, "A matching replay records a signed local review.")?;
         }
         if ask!(&format!("Type {word} to verify offline: "), 16) == word {
-            match delivery::replay(packet,&decision,Path::new(&evidence),review){
-                Ok(v)=>writeln!(out,"Replay verified | {} | local review recorded = {review}",v["report"])?,
-                Err(_)=>writeln!(out,"Replay or review failed. Check evidence, trust and local authorization. Inspect the inbox before continuing.")?,
+            match delivery::replay(packet, &decision, Path::new(&evidence), review) {
+                Ok(v) => writeln!(out, "Replay verified | {} | local review recorded = {review}", v["report"])?,
+                Err(_) => writeln!(out, "Replay or review failed. Check evidence, trust and local authorization. Inspect the inbox before continuing.")?,
             }
         }
     }

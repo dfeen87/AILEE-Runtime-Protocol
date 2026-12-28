@@ -85,7 +85,48 @@ def prepare(cli, driver, f):
     return dict(driver=driver, files={p.name: sha(p.read_bytes()) for p in f.iterdir()}, pins=pins)
 
 
-def exercise(binary, root, driver, tmp):
+def interrupt(binary, tmp, root, args, exchange, cli):
+    """Only target this child, during the gap between durable commits."""
+    import signal
+    import sqlite3
+    home = tmp / "worker"
+    env = dict(PATH="", HOME=str(tmp), TMPDIR=str(tmp), AILEE_HOME=str(home))
+    before = exchange("worker", "inbox")
+    db = sqlite3.connect((home / "book.sqlite").as_uri() + "?mode=ro", uri=True, timeout=2)
+    cmd = [binary, "service", "exchange", *map(str, args)]
+    try:
+        with subprocess.Popen(cmd, env=env, cwd=tmp, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL) as child:
+            try:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and child.poll() is None:
+                    seq, = db.execute("SELECT max(seq) FROM entries").fetchone()
+                    if seq > before["tick"]:
+                        child.kill()
+                        break
+                    time.sleep(0.0005)
+                require(child.wait(timeout=5) == -signal.SIGKILL, "missed interruption window")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        db.close()
+    after = exchange("worker", "inbox")
+    require(after["orders"][0]["state"] == "indeterminate"
+            and after["tick"] == before["tick"] + 1, "missed attempt window")
+    # Deliberate negative test on the disposable fixture, never a recovery action.
+    refused = subprocess.run(cmd, env=env, cwd=tmp, timeout=15, capture_output=True, stdin=subprocess.DEVNULL)
+    require(refused.returncode == 1 and not refused.stdout and b"duplicate transition" in refused.stderr
+            and exchange("worker", "inbox") == after, "second dispatch not refused")
+    save(root / "worker-inbox.json", after)
+    log = save(root / "worker-journal.json", cli("worker", "service", "journal"))
+    check = cli(None, "service", "verify-journal", log, "--key", after["operator"], "--head", after["head"])
+    require(check["verified"], "recovered journal")
+    return dict(driver="web", signal="SIGKILL", state="indeterminate", tick_before=before["tick"],
+                tick_after=after["tick"], duplicate_refused=True, unchanged_head=after["head"])
+
+
+def exercise(binary, root, driver, tmp, crash=False):
     root.mkdir()
     retained = root / "retained"
     retained.mkdir()
@@ -145,9 +186,12 @@ def exercise(binary, root, driver, tmp):
     auth = save(root / "authorization.json", exchange("buyer", "authorize", agreement, *customer, "--at", 103))
     exchange("worker", "accept", auth, *local, "--at", 104)
     require(cli("worker", "service", "tick")["clock"] is None, "unexpected Bitcoin observation")
+    dispatch = ["deliver", *local, "--at", 105, "--evidence", inbound]
+    if crash:
+        return interrupt(binary, tmp, root, dispatch, exchange, cli)
     start = time.perf_counter_ns()
     # Lose stdout on purpose. Only the committed receipt is recoverable.
-    exchange("worker", "deliver", *local, "--at", 105, "--evidence", inbound, discard=True)
+    exchange("worker", *dispatch, discard=True)
     delivered = time.perf_counter_ns()
     receipt = save(root / "delivery.json", exchange("worker", "export", "--pin", pin))
     start_verify = time.perf_counter_ns()
@@ -185,7 +229,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path, help="fresh private directory")
-    parser.add_argument("--all", action="store_true", help="also exercise the four other fixtures")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--interrupt", action="store_true", help="interrupt this disposable Web worker (debug build)")
+    mode.add_argument("--all", action="store_true", help="also exercise the four other fixtures")
     args = parser.parse_args()
     os.umask(0o077)
     output = args.output.resolve()
@@ -193,7 +239,7 @@ def main():
     results = []
     for driver in (["web", "history", "custody", "reuse", "collective"] if args.all else ["web"]):
         with tempfile.TemporaryDirectory() as tmp:
-            row = exercise(args.binary.resolve(strict=True), output / driver, driver, Path(tmp).resolve())
+            row = exercise(args.binary.resolve(strict=True), output / driver, driver, Path(tmp).resolve(), args.interrupt)
             results.append(row)
             print(json.dumps(row), flush=True)
     save(output / "results.json", results)

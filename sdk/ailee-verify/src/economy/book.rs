@@ -276,10 +276,18 @@ impl Book {
         for s in &self.log {
             let e = &s.event;
             let link = id("link", s)?;
+            let (state, report) = if e.kind == exchange::EVENT {
+                (
+                    e.payload.pointer("/change/state"),
+                    e.payload.pointer("/change/data/claim/report"),
+                )
+            } else {
+                (e.payload.get("state"), e.payload.get("report"))
+            };
             edges.push(
                 json!({"tick":e.seq,"parent":e.prev,"node":link,"kind":e.kind,"request":e.scope,
-                         "checkpoint":e.payload.get("root"),"state":e.payload.get("state"),
-                         "report":e.payload.get("report"),"txid":e.payload.get("txid"),"net_sat":e.payload.get("net_sat")}),
+                         "checkpoint":e.payload.get("root"),"state":state,
+                         "report":report,"txid":e.payload.get("txid"),"net_sat":e.payload.get("net_sat")}),
             );
             if let Some(t) = &e.tip {
                 let seq = journal.len() + 1;
@@ -326,4 +334,34 @@ pub fn verify_journal(path: &Path, key: &str, head: &str) -> Result<Value> {
     check(prev == head, "truncated or different history")?;
     exchange::check_history(&me, &log)?;
     Ok(json!({"verified":true,"head":prev,"events":log.len(),"global_non_equivocation":false}))
+}
+
+#[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    #[test]
+    fn projected_batch_observations_remain_separate_from_exchange_work() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        Book::initialize(dir.path(), "fixture".into(), "regtest".into()).unwrap();
+        // Synthetic observations only. No wallet or RPC.
+        Book::open(dir.path(),Access::Update,|b|{
+            let pin="ab".repeat(32);
+            b.append("claim",&pin,&json!({"signature":"private-test-data"}),None)?;
+            b.append("position",&pin,&json!({"state":"pending","net_sat":30,"txid":"cd".repeat(32),"funding":"private-test-data"}),
+                Some(json!({"blocks":100,"bestblockhash":"11".repeat(32)})))?;
+            b.append("tick","",&0,None)?;
+            Ok(Value::Null)
+        }).unwrap();
+        let v = Book::open(dir.path(), Access::Inspect, |b| exchange::inbox_view(b)).unwrap();
+        assert_eq!(v["tick"], 4);
+        assert_eq!(v["last_bitcoin_observation"]["tick"], 3);
+        assert_eq!(v["native_settlement_records"][0]["state"], "pending");
+        assert_eq!(v["native_settlement_records"][1]["state"], "claim_signed");
+        assert_eq!(v["orders"], json!([]));
+        assert_eq!(v["earned_sat"], 0);
+        assert_eq!(v["live_settlement_checked"], false);
+        assert!(!v.to_string().contains("private-test-data"));
+    }
 }

@@ -2,7 +2,6 @@
 //! Event sequence and predecessor hashes belong to Book. Reference seconds are
 //! scoped to an order and never substitute for either journal ticks or chain data.
 use super::*;
-const EVENT: &str = "exchange/1";
 
 #[derive(Args, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -238,8 +237,8 @@ impl Jobs {
         }
     }
     pub fn inbox(&self, b: &Book) -> Result<Value> {
-        let mut orders:Vec<_>=self.orders.values().map(|j|{
-            let o=&j.packet.order;
+        let mut orders: Vec<_> = self.orders.values().map(|j| {
+            let o = &j.packet.order;
             json!({"pin":j.packet.pin,"state":j.state,"driver":o.manifest.driver,"tick":j.tick,
                 "as_of":j.at,"expires_at":o.expires_at,"request_id":o.request_id,"quote_sat":o.quote_sat,
                 "requester_key":o.requester_key,"provider_id":o.provider_id,"evidence_sha256":o.evidence_sha256,
@@ -248,13 +247,13 @@ impl Jobs {
         orders.sort_by_key(|j| std::cmp::Reverse(j["tick"].as_u64()));
         // Show observations separately. Do not sum old positions, expose wallet
         // destinations, or infer a relationship from matching quote amounts.
-        let settlements:Vec<_>=b.log.iter().rev().filter_map(|s|{
-            let e=&s.event;
-            match e.kind.as_str(){
-                "position"=>Some(json!({"tick":e.seq,"batch":e.scope,"kind":"position","state":e.payload["state"],
+        let settlements: Vec<_> = b.log.iter().rev().filter_map(|s| {
+            let e = &s.event;
+            match e.kind.as_str() {
+                "position" => Some(json!({"tick":e.seq,"batch":e.scope,"kind":"position","state":e.payload["state"],
                     "net_sat":e.payload["net_sat"],"txid":e.payload["txid"]})),
-                "claim"=>Some(json!({"tick":e.seq,"batch":e.scope,"kind":"claim","state":"claim_signed"})),
-                _=>None
+                "claim" => Some(json!({"tick":e.seq,"batch":e.scope,"kind":"claim","state":"claim_signed"})),
+                _ => None
             }
         }).collect();
         let checkpoint = b.log.iter().rev().find_map(|s| {
@@ -265,7 +264,7 @@ impl Jobs {
         });
         Ok(
             json!({"head":b.head,"tick":b.log.len(),"operator":b.me.key,"network":b.me.network,
-            "orders":orders,"funding_verified":false,"earned_sat":0,"last_bitcoin_observation":checkpoint,
+            "orders":orders,"funding_status":"unfunded_rehearsal","funding_verified":false,"earned_sat":0,"last_bitcoin_observation":checkpoint,
             "native_settlement_records":settlements,"live_settlement_checked":false}),
         )
     }

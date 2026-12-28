@@ -9,6 +9,7 @@ mod manifest;
 use journal::{Change, Jobs, Policy, State};
 use manifest::Manifest;
 
+pub(super) const EVENT: &str = "exchange/1";
 const PROPOSAL: &str = "exchange-proposal/1";
 const SCOPE: &str = "unpaid-offline-rehearsal";
 
@@ -300,7 +301,8 @@ impl Packet {
             json!({"order":self.order,"pin":self.pin,"authenticated":true,"stage":self.stage(),
                   "within_window":(self.latest()..self.order.expires_at).contains(&ctx.at),
                   "delivery":self.delivery,
-                  "rehearsal_authorization_signed":self.authorization.is_some(),"work_authorized":false,"funding_verified":false,"earned_sat":0,
+                  "rehearsal_authorization_signed":self.authorization.is_some(),
+                  "work_authorized":false,"funding_status":"unfunded_rehearsal","funding_verified":false,"earned_sat":0,
                   "evidence_verified":false,"independent_administration_verified":false}),
         )
     }
@@ -320,7 +322,7 @@ pub(super) fn run(command: Command) -> Result<Value> {
             ctx,
         } => Book::with(|b| {
             let p = Packet::propose(b, &feed, &manifest, &ctx)?;
-            Jobs::load(b)?.commit(b, &p.pin, ctx.at, Change::Proposed(p.clone()))
+            Jobs::load(b)?.commit(b, &p.pin.clone(), ctx.at, Change::Proposed(p))
         }),
         Command::Inspect { path, ctx } => read::<Packet>(&path)?.inspect(&ctx),
 
@@ -385,13 +387,16 @@ pub(super) fn run(command: Command) -> Result<Value> {
         Command::Expire { pin, at } => {
             Book::with(|b| Jobs::load(b)?.commit(b, &pin, at, Change::Expired))
         }
-        Command::Inbox => Book::inspect(|b| Jobs::load(b)?.inbox(b)),
+        Command::Inbox => Book::inspect(inbox_view),
         Command::Export { pin } => Book::inspect(|b| {
             let jobs = Jobs::load(b)?;
             let job = jobs.get(&pin)?;
             check(
-                !matches!(job.state, State::Cancelled | State::Expired),
-                "closed order",
+                !matches!(
+                    job.state,
+                    State::Cancelled | State::Expired | State::Indeterminate
+                ),
+                "closed or indeterminate order",
             )?;
             value(&job.packet)
         }),
@@ -426,4 +431,8 @@ fn admit(p: Packet, d: Decision, policy: Policy) -> Result<Value> {
             },
         )
     })
+}
+
+pub(super) fn inbox_view(b: &Book) -> Result<Value> {
+    Jobs::load(b)?.inbox(b)
 }

@@ -763,3 +763,47 @@ fn inbox_review_and_export_do_not_overwrite_or_accept_new_work() {
     assert_eq!(l.read("existing"), "unchanged");
     assert!(!l.root.path().join("buyer/unsafe").exists());
 }
+
+#[test]
+fn graph_records_distinct_attempt_and_completion_links() {
+    let l = Lab::new();
+    let pin = l.completed();
+    let graph = l.ok("worker", &["service", "graph"]);
+    let receipt = l.read("delivery");
+    let claim = &receipt["delivery"]["claim"];
+    let edges = graph["edges"].as_array().unwrap();
+    let attempt = &edges[claim["attempt_tick"].as_u64().unwrap() as usize - 1];
+    assert_eq!(attempt["node"], claim["attempt_head"]);
+    assert_eq!(attempt["state"], "indeterminate");
+    assert_eq!(attempt["request"], pin);
+    assert!(attempt["report"].is_null());
+    let end = edges.last().unwrap();
+    assert_eq!(end["state"], "completed");
+    assert_eq!(end["report"], claim["report"]);
+    assert!(graph["clock"].is_null());
+}
+
+#[test]
+fn changed_role_policy_blocks_dispatch_before_attempt() {
+    let l = Lab::new();
+    let pin = l.web();
+    l.accept(&pin);
+    let mut t = l.read("trust");
+    t["providers"] = json!([]);
+    l.write("trust", t);
+    l.no(
+        "worker",
+        &[
+            "deliver",
+            "--pin",
+            &pin,
+            "--trust",
+            "trust",
+            "--at",
+            "105",
+            "--evidence",
+            ".",
+        ],
+    );
+    assert_eq!(l.x("worker", &["inbox"])["orders"][0]["state"], "accepted");
+}
