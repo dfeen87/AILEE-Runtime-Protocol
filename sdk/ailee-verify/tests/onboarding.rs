@@ -240,3 +240,32 @@ fn listing_wizard_cancel_and_existing_file_do_not_export() {
     assert!(cli(Some(&h), &["dashboard"], &input).status.success());
     assert_eq!(fs::read_to_string(&output).unwrap(), "keep");
 }
+
+#[test]
+fn connectivity_overview_distinguishes_archive_success_and_later_failure() {
+    let d = tempfile::tempdir().unwrap();
+    let feed = d.path().join("feed.json");
+    let trust = d.path().join("trust.json");
+    fs::write(&feed, "[]").unwrap();
+    fs::write(&trust, r#"{"version":"ailee-discovery-trust/1","network":"regtest","requesters":[],"providers":[]}"#).unwrap();
+    let input = format!(
+        "1\n5\n{}\n10\n1\n5\nmissing.json\n10\n1\n0\n",
+        feed.display()
+    );
+    let o = cli(
+        None,
+        &["dashboard", "--trust", trust.to_str().unwrap()],
+        &input,
+    );
+    assert!(o.status.success());
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("directory not checked in this session"));
+    assert!(s.contains("offline catalog, last signature check succeeded"));
+    assert!(s.contains("expiry reference time: 10"));
+    assert!(s.contains("Authenticated listings (including expired): 0"));
+    assert!(s.contains("Independent freshness and administration: unverified"));
+    assert!(s.contains("last offline catalog check failed"));
+    let last = s.split("last offline catalog check failed").last().unwrap();
+    assert!(!last.contains("last signature check succeeded"));
+    assert!(!last.contains("Catalog proposals at reference time"));
+}

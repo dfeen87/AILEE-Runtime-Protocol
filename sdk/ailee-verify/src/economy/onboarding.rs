@@ -179,7 +179,7 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
 
 const DIRECTORY: &str = "https://dfeen87.github.io/AILEE-Service-Directory/feed.json";
 const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
-1. Local operator and receiving registration status\n\
+1. Operator, connectivity and rewards overview\n\
 2. Guided onboarding or resume setup\n\
 3. Check public service directory (one HTTPS observation)\n\
 4. Inspect last-observed rewards\n\
@@ -267,6 +267,7 @@ pub fn dashboard(
         out,
         "Local/offline by default. No automatic network scans, payments, or execution."
     )?;
+    let mut directory = DirectoryState::NotChecked;
     for _ in 0..128 {
         writeln!(out, "{MENU}")?;
         let Some(action) = prompt(input, out, "Select: ", 16)? else {
@@ -274,13 +275,19 @@ pub fn dashboard(
         };
         match action.as_str() {
             "0" => return Ok(()),
-            "1" => match status() {
-                Ok(s) => summary(out, &s)?,
-                Err(_) => writeln!(
-                    out,
-                    "Local operator status unavailable; inspect AILEE_HOME and permissions."
-                )?,
-            },
+            "1" => {
+                match status() {
+                    Ok(s) => {
+                        summary(out, &s)?;
+                        rewards_summary(out, &s)?;
+                        directory.display(out, Some(&s))?;
+                    }
+                    Err(_) => {
+                        writeln!(out, "Local operator status unavailable; inspect AILEE_HOME and permissions.")?;
+                        directory.display(out, None)?;
+                    }
+                }
+            }
             "2" => {
                 // Keep a failed setup from becoming a new identity or a
                 // directory observation. End on errors or invalid inputs.
@@ -303,6 +310,11 @@ pub fn dashboard(
                         continue;
                     }
                     PathBuf::from(path)
+                };
+                let source = if action == "3" {
+                    "public HTTPS directory"
+                } else {
+                    "offline catalog"
                 };
                 let result = if action == "3" {
                     writeln!(out, "One read-only request to {DIRECTORY}")?;
@@ -346,8 +358,10 @@ pub fn dashboard(
                     };
                     discovery::plan_signed(Path::new(&path), &local_path, at)
                 };
+                let checked_at = unix_now()?;
                 match result {
                     Ok(plan) => {
+                        directory = DirectoryState::checked(source, checked_at, &plan)?;
                         writeln!(out, "Catalog checked against supplied keys (not independent funding or freshness).")?;
                         writeln!(out, "Authenticated listings: {} | Proposed matches: {} | Unmatched requests: {}",
                             plan["authenticated_listing_count"].as_u64().ok_or("listing count unavailable")?,
@@ -356,7 +370,10 @@ pub fn dashboard(
                         emit(out, &plan)?;
                         writeln!(out, "Matches are proposals only. No jobs accepted, earnings credited or funds moved.")?;
                     }
-                    Err(_) => writeln!(out, "Catalog not verified: check the feed, trust file, network and expiry. No plan retained.")?,
+                    Err(_) => {
+                        directory = DirectoryState::Failed { source, checked_at };
+                        writeln!(out, "Catalog not verified: check the feed, trust file, network and expiry. No plan retained.")?;
+                    }
                 }
             }
             "4" => match status() {
@@ -523,4 +540,120 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
         "No listing published, work accepted, or Bitcoin spent."
     )?;
     Ok(())
+}
+
+// A session-local observation summary only. It never carries an executable
+// plan or a payment claim. Failure replaces the prior result, not merely a badge.
+enum DirectoryState {
+    NotChecked,
+    Failed {
+        source: &'static str,
+        checked_at: u64,
+    },
+    Checked {
+        source: &'static str,
+        checked_at: u64,
+        reference_time: u64,
+        network: String,
+        listings: u64,
+        proposed_providers: Vec<String>,
+        unmatched: usize,
+    },
+}
+impl DirectoryState {
+    fn checked(source: &'static str, checked_at: u64, plan: &Value) -> Result<Self> {
+        check(
+            plan["catalog_authenticity_verified"] == true,
+            "unauthenticated catalog",
+        )?;
+        let proposed_providers = plan["matches"]
+            .as_array()
+            .ok_or("matches")?
+            .iter()
+            .map(|m| {
+                m["provider_id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or("provider")
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(Self::Checked {
+            source,
+            checked_at,
+            reference_time: plan["as_of"].as_u64().ok_or("reference time")?,
+            network: plan["network"].as_str().ok_or("network")?.to_owned(),
+            listings: plan["authenticated_listing_count"]
+                .as_u64()
+                .ok_or("listing count")?,
+            proposed_providers,
+            unmatched: plan["unmatched"].as_array().ok_or("unmatched")?.len(),
+        })
+    }
+    fn display(&self, out: &mut impl Write, operator: Option<&Value>) -> Result<()> {
+        match self {
+            Self::NotChecked => {
+                writeln!(out, "Connectivity: directory not checked in this session.")?
+            }
+            Self::Failed { source, checked_at } => {
+                writeln!(out, "Connectivity: last {source} check failed at Unix time {checked_at}. No verified observation retained.")?;
+            }
+            Self::Checked {
+                source,
+                checked_at,
+                reference_time,
+                network,
+                listings,
+                proposed_providers,
+                unmatched,
+            } => {
+                writeln!(
+                    out,
+                    "Connectivity: {source}, last signature check succeeded ({}).",
+                    crate::explorer::terminal_text(network)
+                )?;
+                writeln!(out, "Local check time: {checked_at}; expiry reference time: {reference_time} (Unix seconds).")?;
+                let age = unix_now()?.checked_sub(*checked_at);
+                match age {
+                    Some(age) => writeln!(
+                        out,
+                        "Local elapsed age: {age}s; not proof of feed freshness."
+                    )?,
+                    None => writeln!(out, "Local clock moved backwards; observation age unknown.")?,
+                }
+                writeln!(
+                    out,
+                    "Authenticated listings (including expired): {listings}"
+                )?;
+                writeln!(
+                    out,
+                    "Catalog proposals at reference time: {} | Unmatched requests: {unmatched}",
+                    proposed_providers.len()
+                )?;
+                match operator.and_then(|s| {
+                    if s["network"].as_str() == Some(network.as_str()) {
+                        s["operator_public_key"].as_str()
+                    } else {
+                        None
+                    }
+                }) {
+                    Some(key) => {
+                        let count = proposed_providers
+                            .iter()
+                            .filter(|p| p.as_str() == key)
+                            .count();
+                        writeln!(
+                            out,
+                            "Proposals for this operator at reference time: {count}"
+                        )?;
+                    }
+                    None => writeln!(
+                        out,
+                        "Operator-specific proposals: unavailable (no matching local identity)."
+                    )?,
+                }
+                writeln!(out, "Independent freshness and administration: unverified. Not an active peer connection or authorized work.")?;
+            }
+        }
+        Ok(())
+    }
 }
