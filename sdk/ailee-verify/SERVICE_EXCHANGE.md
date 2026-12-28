@@ -1,8 +1,8 @@
-# Verifiable service exchange · local research candidate
+# Verifiable service exchange · 2.2.0 research-qualified
 
-This guide applies to the research source and its unpacked crate. The manifest
-still says **2.1.0**. The published 2.1.0 binary does not include the exchange.
-Keep the research binary and all rehearsal identities in a new private directory.
+This guide applies to **2.2.0** and its source or unpacked crate. Version
+2.1.0 did not include the exchange. Keep all rehearsal identities in a new
+private directory. The exchange is limited to local unpaid regtest rehearsals.
 
 The exercise transfers signed messages between two disposable Ed25519 service
 identities. The recipient verifies a delivery without a private identity. All
@@ -14,7 +14,7 @@ deposit, remote endpoint or Bitcoin fee is needed.
 
 Use Unix, Python 3.11+, Rust 1.93.1, native build tools and cached locked
 dependencies. Start beside Cargo.toml. The absolute binary path prevents
-accidental use of the published CLI. Use a clean shell or the subshell below.
+accidental use of an older installation. Use a clean shell or the subshell below.
 
 ```sh
 (

@@ -1,15 +1,30 @@
-# `ailee-verify` (`v2.1.0`)
+# `ailee-verify` (`v2.2.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## Local research preview · service exchange
+## What’s new in 2.2.0 · Verifiable Service Exchange
 
-This checkout adds `service exchange` and dashboard **I**. The research build
-keeps the released version number. Use only a separate private build and new
-disposable identities for the [offline handoff](SERVICE_EXCHANGE.md). The
-published 2.1.0 installation below covers the earlier guided experience.
+Version 2.2.0 adds the native `service exchange` workflow and dashboard
+**C** (Customer services) and **I** (Service inbox). Signed work orders,
+durable local decisions, committed attempt records, recoverable delivery
+receipts and independent recipient replay connect the five native verification
+drivers. Interrupted dispatch remains indeterminate rather than automatically
+retrying. Phase F separates confirmed reward observations, local clock
+continuity and proof-backed Bitcoin inclusion claims.
+
+```sh
+cargo install ailee-verify --version 2.2.0 --locked
+ailee-verify dashboard
+```
+
+The new exchange is a **research-qualified, unpaid offline rehearsal**.
+Use new disposable regtest identities for the [offline handoff](SERVICE_EXCHANGE.md).
+No production paid operation, wallet access, automatic execution or mainnet
+broadcast is introduced. Existing operators should preserve their original
+identity for status and directory discovery. Separate authorized customer
+funding and independently verified settlement remain necessary for paid services.
 
 ### Try a Web publication integrity comparison
 
@@ -61,7 +76,7 @@ regtest requester home. Supply an approved signed ad, two authorized archived
 packages and your own policy file. See [customer instructions](SERVICE_EXCHANGE.md#customer-files).
 Choose **I** for inbox decisions. No action publishes or funds a request.
 
-## Start here · 2.1.0 Guided Operator Experience
+## Guided Operator Experience · introduced in 2.1.0
 
 **Start with a sample verification offline.** No identity, wallet, address,
 node or trust file is needed. Version 2.1.0 introduces three native commands:
@@ -69,7 +84,7 @@ node or trust file is needed. Version 2.1.0 introduces three native commands:
 from crates.io:
 
 ```sh
-cargo install ailee-verify --version 2.1.0 --locked
+cargo install ailee-verify --version 2.2.0 --locked
 ailee-verify dashboard
 ```
 
@@ -148,8 +163,8 @@ wallet control. No operator deposit or Bitcoin fee is required.
 | 5 | Check a saved JSON array of signed listings against independently authenticated role keys at a chosen Unix time. Use paths as entered, without shell variables. |
 | 3 | After you type `connect`, check one public HTTPS feed. The local trust file stays on your machine. |
 | 8 or 0 | Replay offline evidence or exit. |
-| C (research checkout only) | Prepare a Web comparison or read a delivery after independent replay. |
-| I (research checkout only) | Inspect the offline service inbox, import an approved proposal, replay or review a receipt, or export a signed message. |
+| C (2.2.0 offline rehearsal) | Prepare a Web comparison or read a delivery after independent replay. |
+| I (2.2.0 offline rehearsal) | Inspect the offline service inbox, import an approved proposal, replay or review a receipt, or export a signed message. |
 
 For discovery, enter the trust path when prompted or start with
 `"$v" dashboard --trust /path/to/trusted-keys.json`. See the
@@ -188,7 +203,7 @@ This documentation and packaging release links the independently hosted, opt-in 
 
 ### Manual operator setup (historical 2.0.2 example)
 
-For guided 2.1.0 onboarding, use the quick-start above instead. The commands below target a new manual installation. Existing operators must retain their original home.
+For guided onboarding, use the latest quick-start above instead. The commands below target a new manual installation. Existing operators must retain their original home.
 
 ```sh
 cargo install ailee-verify --version 2.0.2 --locked
@@ -620,7 +635,7 @@ This complements authenticated execution replay, portable histories, and signed 
 
 ## Historical 1.9.0 installation
 
-For guided 2.1.0 setup, use the installation instructions at the top of this file.
+For guided setup, use the installation instructions at the top of this file.
 
 Use the standalone executable on a verifier-controlled machine; it does not
 need the AILEE runtime, a Python installation, Node.js, or an account. Offline
