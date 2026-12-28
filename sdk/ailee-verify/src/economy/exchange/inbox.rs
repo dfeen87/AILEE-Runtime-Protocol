@@ -219,6 +219,13 @@ pub(in crate::economy) fn dashboard(
         "Requester {}\nProvider  {}\nOrder     {}\nManifest  {}\nRequires  {} = true",
         o.requester_key, o.provider_id, packet.pin, o.evidence_sha256, o.required_true
     )?;
+    if let Some(rule) = o.publication {
+        writeln!(
+            out,
+            "Web publication integrity comparison | {}",
+            rule.description()
+        )?;
+    }
     if at < packet.latest() || at >= o.expires_at {
         writeln!(out, "Outside dispatch window. Historical replay only.")?;
     }

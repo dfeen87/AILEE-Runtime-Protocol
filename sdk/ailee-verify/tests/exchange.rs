@@ -452,7 +452,7 @@ fn one_writer_wins_and_interrupted_dispatch_stays_indeterminate() {
 }
 
 impl Lab {
-    fn web(&self) -> String {
+    fn web_inputs(&self) {
         let dir = self.root.path();
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let receipt = fixtures.join("web-observation-v1/byte-profile-256-receipt.json");
@@ -507,6 +507,9 @@ impl Lab {
         manifest["pins"]["graph"] = json!(approved);
         self.write("manifest", manifest);
         self.feed(12);
+    }
+    fn web(&self) -> String {
+        self.web_inputs();
         self.propose()
     }
     fn completed(&self) -> String {
@@ -806,4 +809,276 @@ fn changed_role_policy_blocks_dispatch_before_attempt() {
         ],
     );
     assert_eq!(l.x("worker", &["inbox"])["orders"][0]["state"], "accepted");
+}
+
+impl Lab {
+    fn customer() -> Self {
+        let l = Self::new();
+        l.web_inputs();
+        let now = seconds();
+        let mut ad = l.read("ad");
+        ad["entry"]["expires_at"] = json!(now + 7200);
+        l.write("ad", ad);
+        l.write(
+            "signed",
+            l.ok(
+                "worker",
+                &[
+                    "service",
+                    "sign-listing",
+                    "ad",
+                    "--issued-at",
+                    &now.to_string(),
+                ],
+            ),
+        );
+        l
+    }
+    fn request(&self) -> String {
+        let text = self.dashboard("buyer", PREPARE);
+        assert!(text.contains("Prepared proposal.json"), "{text}");
+        self.read("request-folder/proposal.json")["pin"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+}
+const PREPARE: &str =
+    "C\n1\nsigned\n15\n30\n2\napproved\norigin\nmirror\npolicies\nrequest-folder\nprepare\n0\n";
+fn seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn customer_cancellation_never_creates_an_order() {
+    let l = Lab::customer();
+    for line in [
+        PREPARE.replace("approved\n", "no\n"),
+        PREPARE.replace("prepare\n0\n", "cancel\n0\n"),
+        PREPARE.replace("prepare\n0\n", "prepare"),
+    ] {
+        l.dashboard("buyer", &line);
+        assert_eq!(l.x("buyer", &["inbox"])["tick"], 1);
+        assert!(!l.root.path().join("request-folder").exists());
+    }
+    let pin = l.request();
+    l.x(
+        "buyer",
+        &["cancel", "--pin", &pin, "--at", &seconds().to_string()],
+    );
+    assert_eq!(l.x("buyer", &["inbox"])["orders"][0]["state"], "cancelled");
+}
+
+#[test]
+fn customer_invalid_terms_and_incomplete_inputs_fail_closed() {
+    let l = Lab::customer();
+    for (old, new) in [
+        ("15\n", "11\n"),
+        ("15\n", "-1\n"),
+        ("30\n", "0\n"),
+        ("30\n", "121\n"),
+        ("2\napproved", "3\napproved"),
+        ("mirror\n", "missing\n"),
+        ("mirror\n", "origin\n"),
+        ("policies\n", "trust\n"),
+        ("request-folder", "buyer/blocked"),
+        ("request-folder", "worker"),
+    ] {
+        let input = PREPARE.replace(old, new);
+        let text = l.dashboard("buyer", &input);
+        assert!(!text.contains("Prepared proposal.json"), "{text}");
+        assert_eq!(l.x("buyer", &["inbox"])["tick"], 1);
+        assert!(!l.root.path().join("request-folder").exists());
+    }
+    assert!(!l.root.path().join("buyer/blocked").exists());
+}
+
+#[test]
+fn publication_rule_is_part_of_the_approved_order() {
+    let l = Lab::customer();
+    let text = l.dashboard("buyer", &PREPARE.replace("2\napproved", "1\napproved"));
+    assert!(text.contains("Either outcome qualifies"));
+    let mut proposal = l.read("request-folder/proposal.json");
+    assert_eq!(proposal["order"]["publication"], "compare_bodies");
+    assert_eq!(proposal["order"]["quote_sat"], 12);
+    assert_eq!(proposal["order"]["max_quote_sat"], 15);
+    assert!(proposal["authorization"].is_null() && proposal["agreement"].is_null());
+    proposal["order"]["publication"] = json!("require_equal_bodies");
+    l.write("proposal", proposal);
+    l.no("none", INSPECT);
+    assert_eq!(l.x("worker", &["inbox"])["orders"], json!([]));
+}
+
+#[test]
+fn customer_offline_handoff_recovers_and_summarizes_only_verified_delivery() {
+    let l = Lab::customer();
+    let pin = l.request();
+    let p = l.read("request-folder/proposal.json");
+    assert_eq!(p["order"]["publication"], "require_equal_bodies");
+    assert_eq!(l.x("buyer", &["export", "--pin", &pin]), p);
+    let at = seconds().to_string();
+    let args = ["--pin", &pin, "--at", &at, "--trust", "trust"];
+    let step = |role: &str, cmd: &[&str]| l.x(role, &[cmd, &args[..]].concat());
+    step(
+        "worker",
+        &[
+            "import",
+            "request-folder/proposal.json",
+            "--max-input-bytes",
+            "10000",
+            "--min-quote-sat",
+            "10",
+        ],
+    );
+    l.write("agreement", step("worker", &["agree"]));
+    l.write("auth", step("buyer", &["authorize", "agreement"]));
+    step("worker", &["accept", "auth"]);
+    step(
+        "worker",
+        &["deliver", "--evidence", "request-folder/evidence"],
+    );
+    l.write("delivery", l.x("worker", &["export", "--pin", &pin]));
+    let read = "C\n2\ndelivery\nrequest-folder/order.pin\n.\nreplay\n0\n";
+    let text = l.dashboard("none", read);
+    assert!(
+        text.contains("match byte for byte")
+            && text.contains("Recorded URLs are different")
+            && text.contains("live page"),
+        "{text}"
+    );
+    let replay = step("none", &["verify", "delivery", "--evidence", "."]);
+    assert_eq!(replay["native_report"]["graph_verified"], true);
+    assert_eq!(
+        replay["report"],
+        l.read("delivery")["delivery"]["claim"]["report"]
+    );
+    assert_eq!(replay["earned_sat"], 0);
+    assert_eq!(
+        step("buyer", &["review", "delivery", "--evidence", "."])["local_review"]["state"],
+        "reviewed"
+    );
+    fs::write(l.root.path().join("origin"), b"incomplete").unwrap();
+    let bad = l.dashboard("none", read);
+    assert!(bad.contains("Unverified delivery") && !bad.contains("Criterion met"));
+}
+
+#[test]
+fn valid_different_content_qualifies_only_for_report_only_rule() {
+    use ailee_verify::crypto::sha256_hex;
+    let l = Lab::customer();
+    let mut snapshot: Value =
+        serde_json::from_str(include_str!("fixtures/web-graph-v1/mirror-snapshot.json")).unwrap();
+    let obs = &mut snapshot["observation"];
+    let digest = sha256_hex(b"different");
+    obs["body_sha256"] = json!(digest);
+    obs["body_bytes"] = json!(9);
+    let fields = [
+        "profile",
+        "url",
+        "observed_at_unix_seconds",
+        "remote_ip",
+        "status_code",
+        "media_type",
+        "body_bytes",
+        "body_sha256",
+        "tls_leaf_certificate_sha256",
+        "redirect_not_followed",
+    ];
+    let typed = fields
+        .iter()
+        .map(|k| format!("\"{k}\":{}", obs[k]))
+        .collect::<Vec<_>>()
+        .join(",");
+    snapshot["observation_sha256"] = json!(sha256_hex(
+        format!("ailee-web-observation/1\0{{{typed}}}").as_bytes()
+    ));
+    snapshot["body_base64"] = json!("ZGlmZmVyZW50");
+    l.write("changed", snapshot);
+    l.write(
+        "computation",
+        l.ok(
+            "none",
+            &[
+                "compute-web",
+                "--snapshot",
+                "changed",
+                "--chunk-bytes",
+                "256",
+            ],
+        ),
+    );
+    let package = l.ok(
+        "none",
+        &[
+            "export-web-package",
+            "--snapshot",
+            "changed",
+            "--receipt",
+            "computation",
+            "--chunk-bytes",
+            "256",
+            "--output",
+            "different",
+        ],
+    );
+    let mut policies = l.read("policies");
+    assert_eq!(policies["nodes"][0]["id"], "mirror");
+    policies["nodes"][0]["policy"]["expected_sha256"] = json!(digest);
+    policies["nodes"][0]["policy"]["expected_package_sha256"] = package["package_sha256"].clone();
+    l.write("policies", policies);
+    let ask = PREPARE.replace("mirror\n", "different\n");
+    assert!(l.dashboard("buyer", &ask).contains("No request signed"));
+    assert_eq!(l.x("buyer", &["inbox"])["tick"], 1);
+    assert!(l
+        .dashboard("buyer", &ask.replace("2\napproved", "1\napproved"))
+        .contains("Prepared proposal.json"));
+    let p = l.read("request-folder/proposal.json");
+    let at = seconds().to_string();
+    let args = [
+        "--pin",
+        p["pin"].as_str().unwrap(),
+        "--at",
+        &at,
+        "--trust",
+        "trust",
+    ];
+    let step = |role: &str, cmd: &[&str]| l.x(role, &[cmd, &args[..]].concat());
+    step(
+        "worker",
+        &[
+            "import",
+            "request-folder/proposal.json",
+            "--max-input-bytes",
+            "12000",
+            "--min-quote-sat",
+            "10",
+        ],
+    );
+    l.write("agreement", step("worker", &["agree"]));
+    l.write("auth", step("buyer", &["authorize", "agreement"]));
+    step("worker", &["accept", "auth"]);
+    l.write(
+        "delivery",
+        step(
+            "worker",
+            &["deliver", "--evidence", "request-folder/evidence"],
+        ),
+    );
+    let report = step(
+        "none",
+        &[
+            "verify",
+            "delivery",
+            "--evidence",
+            "request-folder/evidence",
+        ],
+    );
+    assert_eq!(report["native_report"]["links"][0]["same_body"], false);
+    assert!(report["publication_summary"]
+        .as_str()
+        .unwrap()
+        .contains("response bodies differ."));
 }

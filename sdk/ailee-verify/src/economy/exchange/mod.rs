@@ -1,5 +1,7 @@
 //! Portable signatures are separate from local decisions and from funded batches.
 use super::*;
+mod customer;
+pub(super) use customer::requester;
 mod delivery;
 mod inbox;
 mod journal;
@@ -128,6 +130,8 @@ struct Order {
     manifest: Manifest,
     evidence_sha256: String,
     required_true: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publication: Option<customer::Criterion>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -171,7 +175,8 @@ impl Order {
             "order lifetime or price",
         )?;
         check(
-            self.manifest.predicate()? == self.required_true
+            (self.publication.is_none() || self.manifest.driver == "web")
+                && self.manifest.predicate()? == self.required_true
                 && self.manifest.commitment()? == self.evidence_sha256,
             "acceptance or manifest mismatch",
         )
@@ -179,7 +184,13 @@ impl Order {
 }
 
 impl Packet {
-    fn propose(b: &Book, feed: &Path, path: &Path, ctx: &Context) -> Result<Self> {
+    fn propose(
+        b: &Book,
+        feed: &Path,
+        path: &Path,
+        ctx: &Context,
+        publication: Option<customer::Criterion>,
+    ) -> Result<Self> {
         let manifest: Manifest = read(path)?;
         let required_true = manifest.predicate()?.to_owned();
         let evidence_sha256 = manifest.commitment()?;
@@ -203,6 +214,7 @@ impl Packet {
             manifest,
             evidence_sha256,
             required_true,
+            publication,
         };
         order.validate()?;
         let pin = id("exchange-order/1", &order)?;
@@ -321,7 +333,7 @@ pub(super) fn run(command: Command) -> Result<Value> {
             manifest,
             ctx,
         } => Book::with(|b| {
-            let p = Packet::propose(b, &feed, &manifest, &ctx)?;
+            let p = Packet::propose(b, &feed, &manifest, &ctx, None)?;
             Jobs::load(b)?.commit(b, &p.pin.clone(), ctx.at, Change::Proposed(p))
         }),
         Command::Inspect { path, ctx } => read::<Packet>(&path)?.inspect(&ctx),
@@ -405,11 +417,16 @@ pub(super) fn run(command: Command) -> Result<Value> {
 
 impl Order {
     fn task(&self) -> Task {
+        self.manifest.task(self.provider_id.clone())
+    }
+}
+impl Manifest {
+    fn task(&self, operator: String) -> Task {
         Task {
-            driver: self.manifest.driver.clone(),
-            operator: self.provider_id.clone(),
-            files: self.manifest.files.clone(),
-            pins: self.manifest.pins.clone(),
+            driver: self.driver.clone(),
+            operator,
+            files: self.files.clone(),
+            pins: self.pins.clone(),
         }
     }
 }

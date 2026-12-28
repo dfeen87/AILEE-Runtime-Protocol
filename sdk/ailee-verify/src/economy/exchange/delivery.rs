@@ -13,11 +13,10 @@ pub(super) fn deliver(d: Decision, evidence: &Path) -> Result<Value> {
         jobs.commit(b, &d.pin, d.ctx.at, Change::Indeterminate)
     })?;
     let (job, me) = attempt.ok_or("no attempt")?;
-    let report = job
+    let (report, _) = job
         .packet
         .order
-        .task()
-        .replay_bounded(
+        .assess(
             evidence,
             job.policy.ok_or("missing local policy")?.max_input_bytes,
         )
@@ -109,8 +108,13 @@ pub(super) fn replay(mut p: Packet, d: &Decision, evidence: &Path, review: bool)
     if review {
         Book::inspect(|b| local(b).map(|_| Value::Null))?;
     }
-    let report = p.order.task().replay(evidence)?;
+    let (report, native) = p.order.assess(evidence, 64 * 1024 * 1024)?;
     check(report == receipt.claim.report, "native report mismatch")?;
+    let summary = p
+        .order
+        .publication
+        .map(|c| c.summary(&p, &native, &report))
+        .transpose()?;
     let record = if review {
         Some(Book::with(|b| {
             local(b)?.commit(b, &p.pin, d.ctx.at, Change::Reviewed(receipt))
@@ -118,10 +122,23 @@ pub(super) fn replay(mut p: Packet, d: &Decision, evidence: &Path, review: bool)
     } else {
         None
     };
-    Ok(
-        json!({"pin":p.pin,"driver":p.order.manifest.driver,"predicate":p.order.required_true,
+    let mut result = json!({"pin":p.pin,"driver":p.order.manifest.driver,"predicate":p.order.required_true,
             "report":report,"evidence_sha256":p.order.evidence_sha256,"recipient_replay_verified":true,
             "local_review":record,"provider_journal_verified":false,"funding_verified":false,
-            "settlement_verified":false,"earned_sat":0,"independent_administration_verified":false}),
-    )
+            "settlement_verified":false,"earned_sat":0,"independent_administration_verified":false});
+    if let Some(text) = summary {
+        result["publication_summary"] = json!(text);
+        result["native_report"] = native;
+    }
+    Ok(result)
+}
+
+impl Order {
+    fn assess(&self, evidence: &Path, limit: u64) -> Result<(String, Value)> {
+        let native = self.task().native_report(evidence, limit)?;
+        if let Some(criterion) = self.publication {
+            criterion.check(&native)?;
+        }
+        Ok((id("native-report", &native)?, native))
+    }
 }

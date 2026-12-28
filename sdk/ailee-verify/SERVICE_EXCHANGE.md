@@ -211,3 +211,57 @@ or power loss. No verification result alone establishes an earning.
 Real work requires consensual customer funding and independent settlement
 checks under [the separate native batch contract](SERVICE.md). An exchange
 receipt cannot reserve funds, issue a grant, settle a batch or spend Bitcoin.
+
+## Customer files
+
+Start with the [guided customer exercise](README.md#try-a-web-publication-integrity-comparison).
+For this one template the dashboard creates the request listing, manifest,
+graph and signed proposal using the same Web driver as the generic exchange.
+
+**Prepare.** In a disposable regtest requester home, use dashboard **C** then
+**1**. Choose a separate role trust file, a signed provider listing with
+available Web capacity, a quote ceiling in whole sat and a dispatch deadline
+in whole minutes. The deadline is computed from the local reference time at
+offer inspection, bounded by the offer and seven days. It is checked again
+when signing. The clock does not confer authority. Confirm you have permission
+to process and share both archives. Supply two distinct local `.aweb` packages
+for origin and mirror plus your independently retained graph policy file
+using those exact aliases. Paths are local. No live site is contacted.
+
+The practice example creates `provider.json`, `retained/trust.json` and
+`retained/evidence/{origin,mirror,policies}` for its own identities.
+The policy contains each approved package and body commitment, workload,
+chunk size and any required anchor policy. Use [Web graph inputs](WEB_GRAPH_V1.md)
+for the file contract. Never import trust from incoming evidence.
+
+**Acceptance.** The optional signed Web order field `publication` chooses
+`compare_bodies` or `require_equal_bodies`. Both require complete native replay
+of origin, mirror and their one verified link. The first permits a verified
+difference. The second also requires the native `same_body` result. The
+customer preview refuses incomplete or incompatible evidence before signing.
+The provider and recipient repeat the same checks. Orders without this
+field keep their earlier encoding, signatures and predicates.
+
+**Review and transfer.** Type `prepare` only after reviewing the terms. Choose
+a fresh private output folder outside the identity directory. The wizard
+stages verified copies, signs the request and commits the proposal. It never
+accepts or dispatches work. The folder contains the signed request listing
+`request.json`, its two-listing `feed.json`, `manifest.json`, the signed
+`proposal.json`, `order.pin` and the four files under `evidence/`. Retain your
+original inputs, independent role file and order pin separately. Transfer
+only consented files such as the proposal and exact evidence to the intended
+provider. The provider must independently approve that pin. Continue with
+import, agree, authorize, accept and deliver in the manual transcript, using
+current reference seconds instead of the synthetic times. A lost folder
+export does not undo a committed proposal. Recover the message from the
+inbox and compare the retained archives before proceeding.
+
+**Read.** Dashboard **C** then **2** replays a delivery against the original
+order pin file, role approvals and retained evidence folder. No identity
+home is needed. The `service exchange verify` and `review` commands include
+`publication_summary` and `native_report` for this template. The tutorial
+saves the former as `summary.txt` and the complete result as `verified.json`.
+The text is a readable rendering. Recreate it from the signed receipt and
+your own approvals whenever authenticity matters. Review records remain
+local. Public availability, capture history, control of a website and
+payment all require separate evidence.

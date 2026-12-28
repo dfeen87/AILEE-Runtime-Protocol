@@ -515,3 +515,35 @@ pub(super) fn exchange_roles(trust: &Path, requester: &str, provider: &str) -> R
         "untrusted exchange roles",
     )
 }
+
+/// Check one locally chosen ad before the customer's quote and deadline prompts.
+/// Reuse the exact authenticated envelope when building the two-listing feed.
+pub(super) fn publication_ad(
+    path: &Path,
+    trust: &Path,
+    at: u64,
+) -> Result<(Value, String, u64, u64)> {
+    let data = ailee_verify::files::read_bounded(path, 16384, false)?;
+    let ad: SignedListing = crate::web_io::named(&data).ok_or("signed ad")?;
+    let envelope = value(&ad)?;
+    let mut feed = authenticate(vec![ad], recipient_trust(trust)?, at)?;
+    let provider = feed.providers.pop().ok_or("provider listing required")?;
+    check(
+        feed.network == "regtest"
+            && provider.opt_in
+            && provider.capacity > 0
+            && provider.expires_at > at,
+        "inactive provider",
+    )?;
+    let offer = provider
+        .offers
+        .iter()
+        .find(|o| o.driver == Driver::Web)
+        .ok_or("no web offer")?;
+    Ok((
+        envelope,
+        provider.provider_id,
+        offer.quote_sat,
+        provider.expires_at,
+    ))
+}

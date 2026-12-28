@@ -13,10 +13,10 @@ pub(super) fn predicate(driver: &str) -> Result<&'static str> {
 
 impl Task {
     pub fn replay(&self, dir: &Path) -> Result<String> {
-        self.replay_bounded(dir, 64 * 1024 * 1024)
+        id("native-report", &self.native_report(dir, 64 * 1024 * 1024)?)
     }
 
-    pub(super) fn replay_bounded(&self, dir: &Path, mut remaining: u64) -> Result<String> {
+    pub(super) fn native_report(&self, dir: &Path, mut remaining: u64) -> Result<Value> {
         let root = dir.canonicalize()?;
         // Replay precisely the bytes we pinned, even if a supplier replaces
         // files in the inbound directory after the first bounded read.
@@ -144,6 +144,6 @@ impl Task {
             .cmd;
         let report = crate::run_verification(command)?;
         check(report[field] == true, "work predicate false")?;
-        id("native-report", &report)
+        Ok(report)
     }
 }

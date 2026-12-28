@@ -11,6 +11,56 @@ keeps the released version number. Use only a separate private build and new
 disposable identities for the [offline handoff](SERVICE_EXCHANGE.md). The
 published 2.1.0 installation below covers the earlier guided experience.
 
+### Try a Web publication integrity comparison
+
+Run this from the unpacked research crate or this crate directory on Unix.
+Use Python 3.11+, Rust 1.93.1, native build tools and cached dependencies.
+This guided exercise prepares the sample archives, roles and approval files
+for you. No SQL, wallet, Web connection or key handling is needed.
+
+```sh
+umask 077
+practice=$(mktemp -d)
+practice=$(cd "$practice" && pwd -P)
+RUSTUP_TOOLCHAIN=1.93.1 CARGO_TARGET_DIR="$practice/target" cargo build --offline --locked --release
+v="$practice/target/release/ailee-verify"
+python3 -I -B qualification/customer.py "$v" "$practice/comparison"
+```
+
+1. Type `start` to use two synthetic archives. The practice quote is 120 sat.
+   Try **140** as the price ceiling and **30** minutes as the dispatch deadline.
+   These are example terms. No money moves.
+2. Choose **1** to report a match or difference, or **2** to require a match.
+   Both choices require two valid packages and a verified comparison link.
+   Review the terms and type `prepare` to save the proposal locally.
+3. You play both roles. Each prompt names the action and asks you to type
+   its word. The provider imports and agrees. The requester authorizes. The
+   provider accepts and delivers. A fresh process recovers the receipt even
+   though the original reply was discarded. Type `replay` as the recipient
+   and `review` as the requester. To stop, leave a decision blank. The
+   exercise removes temporary signing identities on exit. Use a new output
+   directory for another exercise.
+4. Read `$practice/comparison/summary.txt`. The two recorded URLs differ and
+   both archived bodies contain the same 64 bytes. The summary describes
+   exactly what replay checked. It cannot establish what is live now.
+   The signed receipt is `delivery.json`. The independently reproduced
+   machine report is in `verified.json` beside it.
+
+To revisit the delivery after restarting, keep the original practice path.
+Open the dashboard using the commands below. Choose **C**, then **2**.
+Enter `delivery.json`, `retained/order.pin` and `retained/evidence` in that
+order, then type `replay`. This uses your earlier approvals. Access to the
+disposable signing keys is unnecessary.
+
+```sh
+(cd "$practice/comparison" && "$v" dashboard --trust retained/trust.json)
+```
+
+For a separate manual rehearsal choose **C**, then **1** in a new private
+regtest requester home. Supply an approved signed ad, two authorized archived
+packages and your own policy file. See [customer instructions](SERVICE_EXCHANGE.md#customer-files).
+Choose **I** for inbox decisions. No action publishes or funds a request.
+
 ## Start here · 2.1.0 Guided Operator Experience
 
 **Start with a sample verification offline.** No identity, wallet, address,
@@ -98,6 +148,7 @@ wallet control. No operator deposit or Bitcoin fee is required.
 | 5 | Check a saved JSON array of signed listings against independently authenticated role keys at a chosen Unix time. Use paths as entered, without shell variables. |
 | 3 | After you type `connect`, check one public HTTPS feed. The local trust file stays on your machine. |
 | 8 or 0 | Replay offline evidence or exit. |
+| C (research checkout only) | Prepare a Web comparison or read a delivery after independent replay. |
 | I (research checkout only) | Inspect the offline service inbox, import an approved proposal, replay or review a receipt, or export a signed message. |
 
 For discovery, enter the trust path when prompted or start with
