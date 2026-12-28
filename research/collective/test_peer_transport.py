@@ -29,7 +29,7 @@ def credentials(root):
     ca_path=root/"ca.pem"
     ca_path.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
     leaves={}
-    for actor in ("server","b","c","d","intruder"):
+    for actor in ("server","b","c","d","intruder","both"):
         key=ec.generate_private_key(ec.SECP256R1())
         leaf=(x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,actor)]))
               .issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
@@ -37,7 +37,7 @@ def credentials(root):
               .add_extension(x509.BasicConstraints(ca=False,path_length=None),critical=True)
               .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),critical=False)
               .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH if actor=="server" else
-                                                      ExtendedKeyUsageOID.CLIENT_AUTH]),critical=False)
+                                                      ExtendedKeyUsageOID.CLIENT_AUTH]+([ExtendedKeyUsageOID.SERVER_AUTH] if actor=="both" else [])),critical=False)
               .sign(ca_key,hashes.SHA256()))
         cert=root/(actor+".pem"); cert.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
         secret=root/(actor+".key")
@@ -146,7 +146,7 @@ def test_stalled_client_bounded_by_deadline(case):
         assert time.monotonic()-start<2
 
 
-@pytest.mark.parametrize("attack",["nonce","oversize","truncated","digest","trailing"])
+@pytest.mark.parametrize("attack",["nonce","oversize","truncated","digest","trailing","second","abrupt"])
 def test_malicious_authenticated_peer_refused(case,attack):
     from . import peer_transport as p
     plan,pins,blob,leaves=case
@@ -163,6 +163,7 @@ def test_malicious_authenticated_peer_refused(case,attack):
             elif attack=="truncated":tls.sendall((len(blob)).to_bytes(4,"big")+blob[:50])
             else:
                 p.send_frame(tls,blob+(b"x" if attack=="trailing" else b""),i.MAX_PACKAGE,end)
+                if attack=="second":p.send_frame(tls,blob,i.MAX_PACKAGE,end)
     with p.listener() as listener,ThreadPoolExecutor(max_workers=1) as pool:
         future=pool.submit(malicious,listener)
         with pytest.raises((cv.ViewRefused,OSError,ssl.SSLError)):
@@ -220,3 +221,7 @@ def test_two_process_recipient_retains_exact_package(case,tmp_path):
             p.fetch(listener.getsockname()[1],client,plan,*pins,timeout=3,retain=retained)
         assert future.result(timeout=4)
     assert retained.read_bytes()==blob
+
+
+def test_dual_role_leaf_refused(case):
+    assert exchange(case,guest="both") == (None,None)
