@@ -8,6 +8,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python-green.svg)](https://fastapi.tiangolo.com/)
 [![CI](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/workflows/ci.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25637669.svg)](https://doi.org/10.5281/zenodo.25637669)
+[![Verifier Paper IV DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25701210.svg)](https://doi.org/10.5281/zenodo.25701210)
 
 
 **[Documentation](docs/)** | **[Quick Start](#quick-start)** | **[API Reference](docs/API_QUICKSTART.md)** | **[Architecture](docs/ARCHITECTURE_CONCEPTUAL.md)** | **[Contributing](docs/CONTRIBUTING.md)**
@@ -15,6 +16,9 @@
 ---
 
 Current Version number: 51.0.0
+
+**Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
+
 
 ## v51.0.0 — Governed Node Operations & Verification Efficiency
 

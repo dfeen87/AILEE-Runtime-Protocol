@@ -1,4 +1,4 @@
-# `ailee-verify` (`v1.8.0`)
+# `ailee-verify` (`v1.8.1`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
@@ -6,7 +6,7 @@ Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Speci
 
 ## Research foundations & scientific publications
 
-The AILEE research series is publicly available on Zenodo. These three technical
+The AILEE research series is publicly available on Zenodo. These four technical
 reports document the architecture, mathematical foundations, qualification methods,
 experimental results, and explicit verification boundaries, from the original
 dual-clock concept to the current runtime and independently versioned verifier. Each
@@ -16,7 +16,78 @@ report has a DOI for citation and reproducibility.
 2. [Evidence Without Authority on Untrusted Networks: Layered Transparency, Continuity, and Federated Idempotency in the AILEE Runtime Protocol](https://doi.org/10.5281/zenodo.25637669) — v40.0.0–v43.0.0; transparency, crash recovery, durable dispatch, witness quorum analysis, and the frozen adoption kit.
 3. [Evidence Without Authority II: Bitcoin-Anchored Verifiable Execution Histories, Dual-Clock Continuity, and Adaptive Distributed Intelligence](https://doi.org/10.5281/zenodo.25693764) — v44.0.0–v51.0.0, including ailee-verify 1.7.0 qualification; independent replay, custody, reorganization-aware anchoring, compact evidence, and adaptive intelligence.
 
+4. [Explicit Trust Boundaries in Offline Verifiable Computing: Architecture, Adversarial Evaluation, and Bitcoin Mainnet Anchoring in ailee-verify v1.8.0](https://doi.org/10.5281/zenodo.25701210) — technical evaluation of the published 1.8.0 verifier, with archived and fresh web evidence, bounded SQL refusals, Ignite provenance, existing mainnet inclusion proof replay, and executable supplementary evidence.
+
+[![Paper IV DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25701210.svg)](https://doi.org/10.5281/zenodo.25701210)
+
 These reports are technical research and reproducibility records, not claims of formal peer review or production qualification. The verifier implements only the capabilities and evidence boundaries described in its version-specific documentation.
+
+## What's new in 1.8.1 — research and reproducibility update
+
+This documentation-only patch adds the fourth AILEE technical report and its
+Zenodo-hosted supplementary evidence. The 1.8.0 Rust verification implementation,
+CLI contracts, dependency versions, and frozen conformance vectors remain
+unchanged. Runtime Protocol 51.0.0 and operational verifier pins are unchanged.
+
+### Paper IV: explicit trust boundaries
+
+The report evaluates the **published 1.8.0** binary and emphasizes that
+verification reports expose command-specific positive checks and explicit
+limits rather than conferring blanket trust or operational authority.
+
+- **57 expected CLI outcomes:** 32 exit-0 commands, 24 expected refusals
+  (including all 11 adversarial SQL probes), and one expected exit-3
+  graph diagnostic.
+- **179 published-crate tests and 43 frozen conformance verdicts** passed.
+- **Bounded SQL:** a Cartesian join representing 11,019,960,576 virtual
+  rows was interrupted in 7.969 ms in the fresh macOS replay, including
+  process startup and verification. Timing is workload- and host-specific.
+- **Portable web evidence:** exact package reconstruction, corruption
+  refusal, deterministic replay and comparison graph fault isolation.
+- **Ignite:** separately qualified synthetic chains and the first hosted
+  signed Beacon ([main run #1683](https://github.com/dfeen87/AILEE-Runtime-Protocol/actions/runs/52183879515)),
+  verified against a separately retrieved recipient pin.
+- **Bitcoin:** offline verification of an existing public transaction and
+  the six-header proof-of-work segment at heights 981,892–981,897, plus
+  byte-identical recorded responses from two HTTPS endpoints. No new
+  transaction, wallet access, fees, or Bitcoin consensus change occurred.
+
+The [supplement](https://doi.org/10.5281/zenodo.25701210) contains 130 ZIP
+entries, 129 checked SHA-256 hashes, retained artifacts, fresh transcripts,
+a claim matrix and executable reproduction scripts. After downloading and
+extracting the supplementary ZIP, run from the extracted directory:
+
+```sh
+cargo install ailee-verify --version 1.8.0 --locked
+shasum -a 256 -c SHA256SUMS.txt
+python3 scripts/verify_offline.py
+```
+
+The harness intentionally requires **1.8.0**, the version evaluated in the
+paper; it does not accept 1.8.1 as a substitute for those measurements.
+Live observations are separate, opt-in, and may change. Verification is
+relative to independently trusted pins; it does not establish capture-time
+authenticity, physical execution, operator independence, current Bitcoin
+consensus, or test-report truth. A public witness may independently anchor
+a specific commitment subject to their own policy and funds; this verifier
+does not submit or authorize transactions.
+
+### Cite Paper IV
+
+```bibtex
+@techreport{feeney2026explicit,
+  author    = {Feeney, Don},
+  title     = {Explicit Trust Boundaries in Offline Verifiable Computing:
+               Architecture, Adversarial Evaluation, and Bitcoin Mainnet
+               Anchoring in ailee-verify v1.8.0},
+  year      = {2026},
+  month     = dec,
+  publisher = {Zenodo},
+  version   = {1.8.0},
+  doi       = {10.5281/zenodo.25701210},
+  url       = {https://doi.org/10.5281/zenodo.25701210}
+}
+```
 
 ## What's new in 1.8.0
 
@@ -165,7 +236,7 @@ verification requires no network; explicit live HTTPS observation does. Installa
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.8.0 --locked
+cargo install ailee-verify --version 1.8.1 --locked
 ailee-verify --version
 ailee-verify --help
 ```
