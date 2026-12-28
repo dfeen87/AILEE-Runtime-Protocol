@@ -123,7 +123,7 @@ def test_same_author_conflict_requires_two_authentic_bodies(case):
 def test_consent_is_exact_and_one_shot(case, tmp_path, attack):
     from . import lab, model as m
     plan, batch, keys = case
-    terms, approvals, now = lab.consent(case)
+    terms, approvals, now = lab.consent(case, tmp_path)
     after = now
     if attack == "expired": now = replace(now, time=terms.expiry)
     if attack == "late": after = replace(now, time=terms.expiry)
@@ -174,7 +174,7 @@ def _interrupted(path, plan, batch, terms, approvals, now, count):
 def test_crash_restart_and_replay(tmp_path, case, count):
     from . import lab, model as m
     plan, batch, _ = case
-    terms, approvals, now = lab.consent(case)
+    terms, approvals, now = lab.consent(case, tmp_path)
     child = multiprocessing.get_context("spawn").Process(target=_interrupted,
         args=(tmp_path, plan, batch, terms, approvals, now, count))
     child.start()
@@ -211,3 +211,13 @@ def test_exact_cost():
     assert m.shares(("a","b","c"), 469) == (157,156,156)
     with pytest.raises(cv.ViewRefused):
         m.shares(("a","a"), 469)
+
+
+def test_approval_cannot_move_to_another_directory(case, tmp_path):
+    from . import lab, model as m
+    other = tmp_path/"other"
+    other.mkdir(mode=0o700)
+    terms, approvals, now = lab.consent(case, tmp_path)
+    with pytest.raises(cv.ViewRefused):
+        m.record(other, *case[:2], terms, approvals, lambda: now)
+    assert m.status(other) == "unused"
