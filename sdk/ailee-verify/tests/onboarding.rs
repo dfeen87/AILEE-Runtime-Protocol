@@ -144,14 +144,17 @@ fn dashboard_replays_empty_offline_catalog_and_never_credits_earnings() {
     let o = cli(
         None,
         &["dashboard", "--trust", trust.to_str().unwrap()],
-        &format!("5\n{}\n10\n0\n", feed.display()),
+        &format!("5\n{}\n10\n1\n0\n", feed.display()),
     );
     assert!(o.status.success());
     let s = String::from_utf8(o.stdout).unwrap();
-    assert!(s.contains("Catalog checked against supplied keys"));
-    assert!(s.contains("\"earned_sat\": 0"));
-    assert!(s.contains("\"work_authorized\": false"));
-    assert!(s.contains("\"funding_verified\": false"));
+    assert!(s.contains("Empty catalog"));
+    assert!(s.contains("no signatures to verify"));
+    assert!(
+        !s.contains("signature check succeeded") && !s.contains("catalog_authenticity_verified")
+    );
+    assert!(!s.contains("earned_sat") && !s.contains("Proposals for this operator"));
+    assert!(s.contains("No work authorized") && s.contains("funding unverified"));
 }
 #[test]
 fn dashboard_refuses_unreadable_catalog_and_does_not_retain_a_plan() {
@@ -246,10 +249,22 @@ fn connectivity_overview_distinguishes_archive_success_and_later_failure() {
     let d = tempfile::tempdir().unwrap();
     let feed = d.path().join("feed.json");
     let trust = d.path().join("trust.json");
-    fs::write(&feed, "[]").unwrap();
-    fs::write(&trust, r#"{"version":"ailee-discovery-trust/1","network":"regtest","requesters":[],"providers":[]}"#).unwrap();
+    let h = d.path().join("worker");
+    initialized(&h);
+    let offer = d.path().join("offer.json");
+    let o = cli(
+        Some(&h),
+        &["dashboard"],
+        &format!("7\nweb\n12\n1\n1\n{}\nexport\n0\n", offer.display()),
+    );
+    assert!(o.status.success());
+    let signed: Value = serde_json::from_slice(&fs::read(offer).unwrap()).unwrap();
+    let at = signed["body"]["issued_at"].as_u64().unwrap();
+    fs::write(&trust, serde_json::json!({"version":"ailee-discovery-trust/1","network":"regtest","requesters":[],"providers":[status(Some(&h))["operator_public_key"]]}).to_string()).unwrap();
+    fs::write(&feed, serde_json::json!([signed]).to_string()).unwrap();
     let input = format!(
-        "1\n5\n{}\n10\n1\n5\nmissing.json\n10\n1\n0\n",
+        "1\n5\n{}\n{at}\n1\n5\n{}\nbad\n1\n5\nmissing.json\n10\n1\n0\n",
+        feed.display(),
         feed.display()
     );
     let o = cli(
@@ -261,8 +276,11 @@ fn connectivity_overview_distinguishes_archive_success_and_later_failure() {
     let s = String::from_utf8(o.stdout).unwrap();
     assert!(s.contains("directory not checked in this session"));
     assert!(s.contains("offline catalog, last signature check succeeded"));
-    assert!(s.contains("expiry reference time: 10"));
-    assert!(s.contains("Authenticated listings (including expired): 0"));
+    assert!(s.contains(&format!("expiry reference time: {at}")));
+    let after_bad_time = s.split_once("Invalid reference time").unwrap().1;
+    assert!(!after_bad_time.contains("last signature check succeeded"));
+    assert!(!after_bad_time.contains("Catalog proposals at reference time"));
+    assert!(s.contains("Authenticated listings (including expired): 1"));
     assert!(s.contains("Independent freshness and administration: unverified"));
     assert!(s.contains("last offline catalog check failed"));
     let last = s.split("last offline catalog check failed").last().unwrap();
@@ -385,7 +403,8 @@ fn overview_counts_proposals_only_for_the_matching_operator_key() {
         assert!(text.contains(&format!(
             "Proposals for this operator at reference time: {count}"
         )));
-        assert!(text.contains("\"funding_verified\": false"));
+        assert!(text.contains("funding unverified") && text.contains("No work authorized"));
+        assert!(!text.contains("earned_sat"));
     }
 }
 
@@ -530,4 +549,193 @@ fn existing_directory_is_never_claimed_even_if_empty() {
     assert!(!o.status.success());
     assert_eq!(fs::read_dir(&h).unwrap().count(), 0);
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn listing_quotes_follow_input_order_and_renewal_is_a_new_export() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("identity");
+    initialized(&h);
+    let first = d.path().join("first.json");
+    let next = d.path().join("next.json");
+    let mut original = Vec::new();
+    for (path, hours) in [(&first, 1), (&next, 168)] {
+        let o = cli(
+            Some(&h),
+            &["dashboard"],
+            &format!(
+                "7\nweb,custody\n101\n202\n2\n{hours}\n{}\nexport\n0\n",
+                path.display()
+            ),
+        );
+        assert!(o.status.success());
+        let data = fs::read(path).unwrap();
+        if path == &first {
+            original = data.clone();
+        }
+        let signed: Value = serde_json::from_slice(&data).unwrap();
+        let body = &signed["body"];
+        let entry = &body["listing"]["entry"];
+        let expiry = entry["expires_at"].as_u64().unwrap();
+        assert_eq!(expiry - body["issued_at"].as_u64().unwrap(), hours * 3600);
+        assert_eq!(
+            entry["offers"][0],
+            serde_json::json!({"driver":"web","quote_sat":101})
+        );
+        assert_eq!(
+            entry["offers"][1],
+            serde_json::json!({"driver":"custody","quote_sat":202})
+        );
+        let s = String::from_utf8(o.stdout).unwrap();
+        assert!(s.contains(&expiry.to_string()) && s.contains("To renew"));
+        assert!(s.contains("https://github.com/dfeen87/AILEE-Service-Directory"));
+        assert!(s.contains("No listing published"));
+    }
+    assert_eq!(fs::read(first).unwrap(), original);
+}
+
+#[test]
+fn listing_stays_out_of_private_state_and_invalid_input_never_exports() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("identity");
+    initialized(&h);
+    let alias = d.path().join("alias");
+    std::os::unix::fs::symlink(&h, &alias).unwrap();
+    let private = alias.join("listing.json");
+    let o = cli(
+        Some(&h),
+        &["dashboard"],
+        &format!("7\nweb\n10\n1\n24\n{}\nexport\n0\n", private.display()),
+    );
+    assert!(!private.exists());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("outside AILEE_HOME"));
+    let dest = d.path().join("listing.json");
+    for answers in [
+        "0\n1\n24",
+        "1\n129\n24",
+        "1\n1\n169",
+        "2100000000000001\n1\n1",
+    ] {
+        let o = cli(
+            Some(&h),
+            &["dashboard"],
+            &format!("7\nweb\n{answers}\n{}\nexport\n0\n", dest.display()),
+        );
+        assert!(!o.status.success());
+        assert!(!dest.exists());
+    }
+    let o = cli(
+        Some(&h),
+        &["dashboard"],
+        &format!("7\nweb\n1\n1\n24\n{}\nexport", dest.display()),
+    );
+    assert!(o.status.success() && !dest.exists());
+}
+
+#[test]
+fn blank_fields_cancel_wizards_and_return_to_menu() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("operator");
+    initialized(&h);
+    for prefix in [
+        "2\nregister\n",
+        "7\nweb\n",
+        "7\nweb\n1\n",
+        "7\nweb\n1\n1\n",
+        "8\n2\na\nb\n",
+    ] {
+        let o = cli(Some(&h), &["dashboard"], &format!("{prefix}\n8\n1\n0\n"));
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert!(out.contains("PASS: snapshot") && !out.contains("Signed listing exported"));
+    }
+    assert_eq!(status(Some(&h))["registration_authenticated"], false);
+}
+
+#[test]
+fn trust_is_checked_before_url_processing_without_network() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("trust.json");
+    fs::write(&path,serde_json::json!({"version":"ailee-discovery-trust/1","network":"regtest","requesters":["a".repeat(64)],"providers":["a".repeat(64)]}).to_string()).unwrap();
+    let o = cli(
+        None,
+        &[
+            "service",
+            "discover-url",
+            "--url",
+            "invalid-url",
+            "--trust",
+            path.to_str().unwrap(),
+            "--at",
+            "10",
+        ],
+        "",
+    );
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("trust roles"));
+}
+
+#[test]
+fn bounded_input_and_action_limit_never_trigger_the_following_command() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("operator");
+    for input in ["a".repeat(20), "x\u{1b}".into()] {
+        let result = cli(
+            Some(&h),
+            &["dashboard"],
+            &format!("{input}\n2\ndemo\nregtest\ncreate\n"),
+        );
+        assert!(!result.status.success());
+        assert!(!h.exists());
+    }
+    let result = cli(
+        Some(&h),
+        &["dashboard"],
+        &format!("{}2\ndemo\nregtest\ncreate\n", "9\n".repeat(128)),
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Session action limit reached"));
+    assert!(!h.exists());
+}
+
+#[test]
+fn wrong_workload_and_oversized_inputs_never_show_a_receipt() {
+    let d = tempfile::tempdir().unwrap();
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web-observation-v1");
+    let snapshot = base.join("synthetic-snapshot.json");
+    let receipt = base.join("byte-profile-256-receipt.json");
+    let pin = "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796";
+    let oversized = d.path().join("oversized");
+    fs::File::create(&oversized)
+        .unwrap()
+        .set_len(4_194_305)
+        .unwrap();
+    for (snap, proof, chunk) in [
+        (&snapshot, &receipt, 512),
+        (&snapshot, &receipt, 257),
+        (&snapshot, &oversized, 256),
+        (&oversized, &receipt, 256),
+    ] {
+        let input = format!(
+            "8\n2\n{}\n{}\n{pin}\n{chunk}\n0\n",
+            snap.display(),
+            proof.display()
+        );
+        let o = cli(None, &["dashboard"], &input);
+        let text = String::from_utf8(o.stdout).unwrap();
+        assert!(
+            text.contains("Verification did not qualify") || text.contains("Invalid chunk size")
+        );
+        assert!(!text.contains("PASS:") && !text.contains("Receipt SHA-256:"));
+    }
+    let trust = d.path().join("trust.json");
+    fs::write(&trust,r#"{"version":"ailee-discovery-trust/1","network":"regtest","requesters":[],"providers":[]}"#).unwrap();
+    let o = cli(
+        None,
+        &["dashboard", "--trust", trust.to_str().unwrap()],
+        &format!("5\n{}\n10\n1\n0\n", oversized.display()),
+    );
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        text.contains("Catalog not verified") && text.contains("No verified observation retained")
+    );
 }

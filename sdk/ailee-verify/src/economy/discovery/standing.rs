@@ -178,7 +178,7 @@ impl LocalSelection {
         check(hash(&data) == self.operator_pin, "operator approval pin")?;
         let terms: Agreement = serde_json::from_slice(&data)?;
         let listings = serde_json::from_slice(&read_bounded(&self.feed, 1_048_576, false)?)?;
-        let catalog = authenticate(listings, &self.trust, self.at)?;
+        let catalog = authenticate(listings, recipient_trust(&self.trust)?, self.at)?;
         let mut result = terms.select(catalog, &self.operator_pin, self.at)?;
         if let Some(path) = self.cost_policy {
             let policy: costs::Policy = serde_json::from_slice(&read_bounded(&path, 4096, false)?)?;

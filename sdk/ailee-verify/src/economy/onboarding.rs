@@ -75,15 +75,6 @@ fn same_operator(book: &Book, report: &Value) -> Result<()> {
     )
 }
 
-fn emit(out: &mut impl Write, report: &Value) -> Result<()> {
-    writeln!(
-        out,
-        "{}",
-        crate::explorer::terminal_text(&serde_json::to_string_pretty(report)?)
-    )?;
-    Ok(())
-}
-
 pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
     use crate::explorer::prompt;
     writeln!(out, "AILEE VERIFY | Guided operator setup")?;
@@ -235,15 +226,26 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
 
 const DIRECTORY: &str = "https://dfeen87.github.io/AILEE-Service-Directory/feed.json";
 const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
-1. Operator, connectivity and rewards overview\n\
-2. Guided onboarding or resume setup\n\
-3. Check public service directory (one HTTPS observation)\n\
-4. Inspect last-observed rewards\n\
-5. Replay a local signed service catalog (offline)\n\
-6. Participation and connectivity guide\n\
-7. Prepare signed service listing (local export only)\n\
-8. Guided first evidence verification (offline)\n\
+1. Operator status, rewards and last directory check\n\
+2. Set up or resume a local identity\n\
+3. Check the public directory (HTTPS, confirmation required)\n\
+4. View local reward records\n\
+5. Check a saved signed catalog (offline)\n\
+6. How to participate, publish or renew\n\
+7. Sign and export a provider listing (local file only)\n\
+8. Verify evidence offline (start here for the tutorial)\n\
 0. Exit";
+
+fn listing_guide(out: &mut impl Write) -> Result<()> {
+    writeln!(
+        out,
+        "Optional submission instructions: https://github.com/dfeen87/AILEE-Service-Directory"
+    )?;
+    writeln!(out, "Review the network, public key, prices, capacity and expiry. Share only the signed JSON file. Keep AILEE_HOME private.")?;
+    writeln!(out, "To renew, use 7 with the same identity and a new filename. Request replacement of the old listing before expiry. Duplicate provider keys invalidate a feed.")?;
+    writeln!(out, "To stop advertising, withhold renewal and request removal. Copies may persist. Existing agreements remain separate.")?;
+    Ok(())
+}
 
 fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
     if s["identity_initialized"] == false {
@@ -297,10 +299,7 @@ fn rewards_summary(out: &mut impl Write, s: &Value) -> Result<()> {
         return Ok(());
     }
     let network = s["network"].as_str().ok_or("network unavailable")?;
-    writeln!(
-        out,
-        "Local reward records ({network})"
-    )?;
+    writeln!(out, "Local reward records ({network})")?;
     if network == "regtest" {
         writeln!(out, "Regtest amounts have no real-world value.")?;
     }
@@ -325,7 +324,7 @@ fn rewards_summary(out: &mut impl Write, s: &Value) -> Result<()> {
     }
     writeln!(
         out,
-        "Last observation only. Pending includes claimable amounts. Quarantined amounts are excluded from net rewards."
+        "Last observation only. Confirmed is the last recorded settlement state. Pending includes claimable amounts. Quarantined amounts are excluded from net rewards."
     )?;
     Ok(())
 }
@@ -340,7 +339,7 @@ pub fn dashboard(
     use crate::explorer::prompt;
     writeln!(
         out,
-        "Local/offline by default. No automatic network scans, payments, or execution."
+        "Offline by default. Only option 3 can connect, after confirmation. No automatic work or payments."
     )?;
     let mut directory = DirectoryState::NotChecked;
     for _ in 0..128 {
@@ -359,7 +358,7 @@ pub fn dashboard(
                     }
                     Err(_) => {
                         writeln!(out, "Local operator status unavailable; inspect AILEE_HOME and permissions.")?;
-                        directory.display(out, None)?;
+                        directory.display(out, Some(&Value::Null))?;
                     }
                 }
             }
@@ -401,10 +400,7 @@ pub fn dashboard(
                     if choice != "connect" {
                         continue;
                     }
-                    let at = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)?
-                        .as_secs();
-                    discovery::plan_url(DIRECTORY, &local_path, at)
+                    discovery::plan_url(DIRECTORY, &local_path, unix_now()?)
                 } else {
                     let Some(path) = prompt(
                         input,
@@ -421,14 +417,21 @@ pub fn dashboard(
                     let Some(at) = prompt(
                         input,
                         out,
-                        "Reference Unix time for expiry evaluation: ",
+                        "Reference Unix seconds for expiry (Enter to cancel): ",
                         20,
                     )?
                     else {
                         return Ok(());
                     };
+                    if at.is_empty() {
+                        continue;
+                    }
                     let Ok(at) = at.parse::<u64>() else {
-                        writeln!(out, "Invalid reference time; no catalog evaluated.")?;
+                        directory = DirectoryState::Failed {
+                            source,
+                            checked_at: unix_now()?,
+                        };
+                        writeln!(out, "Invalid reference time. Use whole Unix seconds. Previous observation cleared.")?;
                         continue;
                     };
                     discovery::plan_signed(Path::new(&path), &local_path, at)
@@ -437,17 +440,21 @@ pub fn dashboard(
                 match result {
                     Ok(plan) => {
                         directory = DirectoryState::checked(source, checked_at, &plan)?;
-                        writeln!(out, "Catalog checked against supplied keys (not independent funding or freshness).")?;
-                        writeln!(out, "Authenticated listings: {} | Proposed matches: {} | Unmatched requests: {}",
-                            plan["authenticated_listing_count"].as_u64().ok_or("listing count unavailable")?,
-                            plan["matches"].as_array().ok_or("matches unavailable")?.len(),
-                            plan["unmatched"].as_array().ok_or("unmatched unavailable")?.len())?;
-                        emit(out, &plan)?;
-                        writeln!(out, "Matches are proposals only. No jobs accepted, earnings credited or funds moved.")?;
+                        directory.display(out, None)?;
+                        preview_proposals(out, &plan)?;
+                        writeln!(out, "No work authorized, funding unverified. Discovery credits no earnings and moves no funds.")?;
                     }
                     Err(_) => {
                         directory = DirectoryState::Failed { source, checked_at };
-                        writeln!(out, "Catalog not verified: check the feed, trust file, network and expiry. No plan retained.")?;
+                        writeln!(out, "Catalog not verified. Check readable JSON files, network, issue time and independently trusted role keys. No plan retained.")?;
+                        if action == "3" {
+                            writeln!(
+                                out,
+                                "Check connectivity or use 5 to replay a saved feed offline."
+                            )?;
+                        } else {
+                            writeln!(out, "Use a JSON array with one listing per provider. Unknown issuers fail the entire check.")?;
+                        }
                     }
                 }
             }
@@ -466,9 +473,13 @@ pub fn dashboard(
                     "Directory: https://dfeen87.github.io/AILEE-Service-Directory/"
                 )?;
                 writeln!(out, "Verify issuer public keys independently before discovery. Never import trust from a feed automatically.")?;
-                writeln!(out, "Use the directory's reviewed opt-in listing process to advertise capability. Your receiving address stays local.")?;
+                listing_guide(out)?;
                 writeln!(out, "Five drivers: history, custody, web, reuse, collective. Use ailee-verify --help for advanced verification.")?;
-                writeln!(out, "Bitcoin checkpoints and actual customer-funded work are separate from directory availability.")?;
+                writeln!(out, "Matches are proposals only. Paid service needs a separate agreement, customer funding, verified delivery, acceptance and settlement. No operator deposit.")?;
+                writeln!(
+                    out,
+                    "Bitcoin checkpoints establish separate evidence. They do not create earnings."
+                )?;
             }
             _ => writeln!(out, "Choose one of the listed menu numbers.")?,
         }
@@ -477,6 +488,39 @@ pub fn dashboard(
         out,
         "Session action limit reached. Reopen the dashboard to continue."
     )?;
+    Ok(())
+}
+
+// Keep terminal output short. The advanced commands retain the full native JSON.
+fn preview_proposals(out: &mut impl Write, plan: &Value) -> Result<()> {
+    const LIMIT: usize = 5;
+    let proposals = plan["matches"].as_array().ok_or("matches unavailable")?;
+    for m in proposals.iter().take(LIMIT) {
+        writeln!(
+            out,
+            "Proposed {} at {} sat, expires {} (Unix seconds)",
+            m["driver"].as_str().ok_or("driver")?,
+            m["proposed_quote_sat"].as_u64().ok_or("quote")?,
+            m["expires_at"].as_u64().ok_or("expiry")?
+        )?;
+        writeln!(
+            out,
+            "  Request  {}",
+            m["request_id"].as_str().ok_or("request")?
+        )?;
+        writeln!(
+            out,
+            "  Provider {}",
+            m["provider_id"].as_str().ok_or("provider")?
+        )?;
+    }
+    if proposals.len() > LIMIT {
+        writeln!(
+            out,
+            "Showing the first {LIMIT} of {} proposals.",
+            proposals.len()
+        )?;
+    }
     Ok(())
 }
 
@@ -497,7 +541,7 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
         out,
         "Prepare a nonbinding signed public capability offer. No payment or publication."
     )?;
-    writeln!(out, "Drivers: history, custody, web, reuse, collective.")?;
+    writeln!(out, "Drivers: history, custody, web, reuse, collective. Enter a blank line at any prompt to cancel.")?;
     let Some(selected) = prompt(
         input,
         out,
@@ -510,27 +554,31 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
     if selected.is_empty() {
         return Ok(());
     }
-    let mut chosen = BTreeSet::new();
+    let mut chosen = Vec::new();
     for driver in selected.split(',').map(str::trim) {
         check(
             matches!(
                 driver,
                 "history" | "custody" | "web" | "reuse" | "collective"
-            ) && chosen.insert(driver),
-            "invalid or duplicate driver",
+            ) && !chosen.contains(&driver),
+            "invalid or duplicate driver. Reopen option 7 and list each driver once",
         )?;
+        chosen.push(driver);
     }
     let mut offers = Vec::new();
     for driver in chosen {
         let Some(quote) = prompt(
             input,
             out,
-            &format!("Indicative satoshis per {driver} job: "),
+            &format!("Indicative satoshis per {driver} job (positive whole number): "),
             16,
         )?
         else {
             return Ok(());
         };
+        if quote.is_empty() {
+            return Ok(());
+        }
         let quote: u64 = quote.parse().map_err(|_| "invalid quote")?;
         check((1..=MONEY).contains(&quote), "quote out of range")?;
         offers.push((driver.to_owned(), quote));
@@ -538,11 +586,17 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
     let Some(capacity) = prompt(input, out, "Combined available job slots (1-128): ", 3)? else {
         return Ok(());
     };
+    if capacity.is_empty() {
+        return Ok(());
+    }
     let capacity: u16 = capacity.parse().map_err(|_| "invalid capacity")?;
     check((1..=128).contains(&capacity), "capacity out of range")?;
     let Some(hours) = prompt(input, out, "Offer lifetime in hours (1-168): ", 3)? else {
         return Ok(());
     };
+    if hours.is_empty() {
+        return Ok(());
+    }
     let hours: u64 = hours.parse().map_err(|_| "invalid lifetime")?;
     check((1..=168).contains(&hours), "lifetime out of range")?;
     let Some(path) = prompt(
@@ -562,6 +616,30 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
         writeln!(out, "Output already exists. Nothing overwritten.")?;
         return Ok(());
     }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|_| "Choose a new filename in an existing directory")?;
+    if parent.starts_with(book::home()?.canonicalize()?) {
+        writeln!(
+            out,
+            "Choose an output folder outside AILEE_HOME. No listing exported."
+        )?;
+        return Ok(());
+    }
+    let path = parent.join(path.file_name().ok_or("Choose a filename")?);
+    writeln!(
+        out,
+        "Output file: {}",
+        crate::explorer::terminal_text(&path.to_string_lossy()).replace('\n', "\\n")
+    )?;
+    writeln!(
+        out,
+        "Public service key: {}",
+        current["operator_public_key"].as_str().ok_or("key")?
+    )?;
     writeln!(
         out,
         "Review: {capacity} combined slots, {hours} hours, network {}.",
@@ -574,7 +652,7 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
     let Some(confirm) = prompt(
         input,
         out,
-        "Opt in and export a signed local listing? Type export: ",
+        "Type export to sign and save locally, or Enter to cancel: ",
         16,
     )?
     else {
@@ -585,27 +663,24 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
         return Ok(());
     }
     let now = unix_now()?;
+    let expiry = now.checked_add(hours * 3600).ok_or("expiry")?;
     let signed = Book::inspect(|book| {
         same_operator(book, &current)?;
-        discovery::sign_provider(
-            book,
-            offers,
-            capacity,
-            now.checked_add(hours * 3600).ok_or("expiry")?,
-            now,
-        )
+        discovery::sign_provider(book, offers, capacity, expiry, now)
     })?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| {
+        "Cannot create an export. Check output directory permissions and available space."
+    })?;
     serde_json::to_writer_pretty(&mut temp, &signed)?;
     temp.write_all(b"\n")?;
     temp.as_file().sync_all()?;
     temp.persist_noclobber(&path)
         .map_err(|_| "cannot create new output file")?;
-    writeln!(out, "Signed listing exported locally. Review it before submitting through the directory's opt-in process.")?;
+    writeln!(
+        out,
+        "Signed listing exported locally. Issued {now}, expires {expiry} (Unix seconds)."
+    )?;
+    listing_guide(out)?;
     writeln!(
         out,
         "No listing published, work accepted, or Bitcoin spent."
@@ -677,10 +752,14 @@ impl DirectoryState {
                 proposed_providers,
                 unmatched,
             } => {
+                if *listings == 0 {
+                    writeln!(out, "Empty catalog ({source}, {network}) at {checked_at}. Expiry reference {reference_time} (Unix seconds).")?;
+                    writeln!(out, "There were no signatures to verify. Availability and demand remain unknown.")?;
+                    return Ok(());
+                }
                 writeln!(
                     out,
-                    "Connectivity: {source}, last signature check succeeded ({}).",
-                    crate::explorer::terminal_text(network)
+                    "Last observation: {source}, last signature check succeeded ({network})."
                 )?;
                 writeln!(out, "Local check time: {checked_at}; expiry reference time: {reference_time} (Unix seconds).")?;
                 let age = unix_now()?.checked_sub(*checked_at);
@@ -700,14 +779,11 @@ impl DirectoryState {
                     "Catalog proposals at reference time: {} | Unmatched requests: {unmatched}",
                     proposed_providers.len()
                 )?;
-                match operator.and_then(|s| {
-                    if s["network"].as_str() == Some(network.as_str()) {
-                        s["operator_public_key"].as_str()
-                    } else {
-                        None
-                    }
-                }) {
-                    Some(key) => {
+                if let Some(s) = operator {
+                    let key = s["operator_public_key"]
+                        .as_str()
+                        .filter(|_| s["network"].as_str() == Some(network.as_str()));
+                    if let Some(key) = key {
                         let count = proposed_providers
                             .iter()
                             .filter(|p| p.as_str() == key)
@@ -716,13 +792,13 @@ impl DirectoryState {
                             out,
                             "Proposals for this operator at reference time: {count}"
                         )?;
+                    } else {
+                        writeln!(out, "Operator-specific proposals: unavailable (no matching local identity).")?;
                     }
-                    None => writeln!(
-                        out,
-                        "Operator-specific proposals: unavailable (no matching local identity)."
-                    )?,
+                } else {
+                    writeln!(out, "Choose 1 for your operator's proposals. Use service discover-signed for the full offline plan.")?;
                 }
-                writeln!(out, "Independent freshness and administration: unverified. Not an active peer connection or authorized work.")?;
+                writeln!(out, "Independent freshness and administration: unverified. No active peer connection or authorized work.")?;
             }
         }
         Ok(())
@@ -779,7 +855,7 @@ fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result
             let Some(receipt) = prompt(
                 input,
                 out,
-                "Saved deterministic computation receipt JSON: ",
+                "Saved deterministic computation receipt JSON (Enter to cancel): ",
                 4096,
             )?
             else {
@@ -797,6 +873,9 @@ fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result
             else {
                 return Ok(());
             };
+            if pin.is_empty() {
+                return Ok(());
+            }
             if !digest(&pin) {
                 writeln!(
                     out,
@@ -813,10 +892,20 @@ fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result
             else {
                 return Ok(());
             };
+            if chunk.is_empty() {
+                return Ok(());
+            }
             let Ok(chunk) = chunk.parse::<u32>() else {
                 writeln!(out, "Invalid chunk size; no replay performed.")?;
                 return Ok(());
             };
+            if crate::web_compute::validate_chunk(chunk).is_err() {
+                writeln!(
+                    out,
+                    "Invalid chunk size. Choose a power of two from 256 through 65536."
+                )?;
+                return Ok(());
+            }
             crate::web_compute::verify_snapshot_computation(
                 Path::new(&path),
                 Some(&pin),
@@ -855,11 +944,58 @@ fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result
             )?;
             writeln!(out, "Not established: pin-source independence, historical capture, publisher claims, physical execution or Bitcoin anchoring.")?;
             writeln!(out, "No authority, payment, or earnings established. This is a local evidence verification.")?;
-            writeln!(out, "Next: prepare an opt-in service listing (option 7) or check the directory (option 3).")?;
+            writeln!(
+                out,
+                "Next, choose 2 for local setup, 5 for a saved catalog, or 0 to exit."
+            )?;
         }
         Err(_) => {
-            writeln!(out, "Verification did not qualify. Check the selected files, digest and workload. No success receipt or earnings recorded.")?;
+            writeln!(out, "Verification did not qualify. Check the snapshot (up to 2 MiB), receipt (up to 32 KiB), expected digest and chunk size. No success receipt or earnings recorded.")?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reward_buckets_are_distinct_and_incomplete_data_has_no_zero_fallback() {
+        let mut report = json!({
+            "network":"regtest","reward_observations_recorded":true,
+            "rewards":{"confirmed_sat":40,"pending_sat":30,"quarantined_sat":20,"expenses_sat":10}
+        });
+        let mut output = Vec::new();
+        rewards_summary(&mut output, &report).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        for expected in [
+            "Confirmed: 40 sat",
+            "Pending: 30 sat",
+            "Quarantined: 20 sat",
+            "Recorded expenses: 10 sat",
+            "no real-world value",
+            "wallet balance: unknown",
+        ] {
+            assert!(text.contains(expected));
+        }
+        report["rewards"]["confirmed_sat"] = Value::Null;
+        let mut output = Vec::new();
+        assert!(rewards_summary(&mut output, &report).is_err());
+        assert!(!String::from_utf8(output).unwrap().contains("Confirmed: 0"));
+    }
+
+    #[test]
+    fn proposal_preview_is_bounded_without_dropping_counts() {
+        let proposals = vec![
+            json!({"driver":"web","proposed_quote_sat":5,"expires_at":40,
+            "request_id":"aa".repeat(32),"provider_id":"bb".repeat(32)});
+            128
+        ];
+        let mut output = Vec::new();
+        preview_proposals(&mut output, &json!({"matches":proposals})).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(text.matches("Proposed web at 5 sat").count(), 5);
+        assert!(text.contains("first 5 of 128"));
+    }
 }
