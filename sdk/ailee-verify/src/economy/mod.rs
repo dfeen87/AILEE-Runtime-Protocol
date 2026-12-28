@@ -18,6 +18,7 @@ use std::{
 mod book;
 mod core;
 mod discovery;
+pub(crate) mod onboarding;
 mod payment;
 mod proof;
 mod receiving;

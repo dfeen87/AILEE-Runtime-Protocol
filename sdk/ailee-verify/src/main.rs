@@ -48,6 +48,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     #[cfg(unix)]
+    /// Guided private operator setup; never publishes listings or spends Bitcoin.
+    Onboard,
+    #[cfg(unix)]
+    /// Inspect local operator readiness and last-observed rewards, without networking.
+    OperatorStatus,
+    #[cfg(unix)]
     /// Local service identities, funded requests, signed delivery and audit.
     #[command(subcommand)]
     Service(economy::Service),
@@ -639,6 +645,10 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         #[cfg(unix)]
         Commands::Wallet(cmd) => economy::wallet(cmd).map_err(economy::error),
         #[cfg(unix)]
+        Commands::OperatorStatus => economy::onboarding::status().map_err(economy::error),
+        #[cfg(unix)]
+        Commands::Onboard => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
+        #[cfg(unix)]
         Commands::Rewards(cmd) => economy::rewards(cmd).map_err(economy::error),
         #[cfg(unix)]
         Commands::VerifySettlement(cmd) => economy::verify_settlement(cmd).map_err(economy::error),
@@ -816,6 +826,16 @@ fn main() {
         e.exit()
     });
     let res = match cli.cmd {
+        #[cfg(unix)]
+        Commands::Onboard => {
+            if let Err(err) = economy::onboarding::run(
+                &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
+            ) {
+                eprintln!("ERR_ONBOARDING: {}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
+                std::process::exit(1);
+            }
+            return;
+        }
         Commands::VerifyWebGraph(args) if args.explore => {
             let result = web_graph::verify(args).and_then(|graph| {
                 let complete = graph.report["graph_verified"] == true;

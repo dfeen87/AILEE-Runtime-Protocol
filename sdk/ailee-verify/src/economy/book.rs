@@ -28,7 +28,7 @@ pub(super) struct Book {
     pub log: Vec<Signed>,
     pub head: String,
 }
-fn home() -> Result<PathBuf> {
+pub(super) fn home() -> Result<PathBuf> {
     let p = PathBuf::from(
         env::var_os("AILEE_HOME").ok_or("set AILEE_HOME to an absolute private directory")?,
     );
