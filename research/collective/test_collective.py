@@ -281,3 +281,57 @@ def test_outage_and_withheld_evidence():
     assert data["outage"]["batch"]["first_breach"] == 6
     assert data["withheld"]["separate"]["served"] == 3
     assert data["withheld"]["batch"]["served"] == 0
+
+
+def test_frozen_peer_restart_and_rollback(case, tmp_path):
+    from . import lab, measure, model as m
+    plan, batch, keys = case
+    retained = m.policy(plan)
+    pin = measure.pin(batch)
+    data = measure.export(batch)
+    # After a restart, trust still comes from the receiver.
+    assert measure.replay(plan, retained, pin, data).records == 12
+    with pytest.raises(cv.ViewRefused):
+        measure.replay(plan, BAD, pin, data)
+    with pytest.raises(cv.ViewRefused):
+        measure.replay(plan, retained, pin, data[:-1])
+    with pytest.raises(cv.ViewRefused):
+        measure.replay(plan, retained, pin, measure.export(replace(batch, proofs=batch.proofs[:-1])))
+    assert measure.replay(plan, retained, pin, data).records == 12
+    terms, approvals, now = lab.consent(case, tmp_path)
+    m.record(tmp_path, plan, batch, terms, approvals, lambda: now)
+    # Loss of either half cannot recreate an empty slot.
+    (tmp_path/"reserved").unlink()
+    assert m.status(tmp_path) == "held"
+    with pytest.raises(cv.ViewRefused):
+        m.record(tmp_path, plan, batch, terms, approvals, lambda: now)
+
+
+def test_re_signed_and_locally_re_pinned_corrupt_prefix(case):
+    from . import lab, model as m
+    plan, batch, keys = case
+    a = batch.offers[0]
+    raw = json.loads(a.raw)
+    raw["checkpoints"][1]["local_state_root"] = "0x"+BAD
+    raw = cv.canonical(raw)
+    bad = lab.resign(keys[0], replace(a, raw=raw), {"sample": cv.sha(raw)})
+    p = replace(plan.roster[0], raw_pin=cv.sha(raw))
+    plan = replace(plan, roster=(p, *plan.roster[1:]))
+    with pytest.raises(cv.ViewRefused, match="ERR_RUNTIME_ROOT"):
+        m.assemble(plan, (bad, *batch.offers[1:]))
+
+
+def test_exact_replay_race(case, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from . import lab, model as m
+    terms, approvals, now = lab.consent(case, tmp_path)
+
+    def submit(_):
+        try:
+            m.record(tmp_path, *case[:2], terms, approvals, lambda: now)
+            return True
+        except (cv.ViewRefused, op.OperatorError):
+            return False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sum(pool.map(submit, range(2))) == 1
+    assert m.status(tmp_path) == "recorded"
