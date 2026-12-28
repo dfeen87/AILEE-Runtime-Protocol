@@ -82,3 +82,16 @@ age and count limit including the unselected tail. A missing tail blocks
 recording. Exact terms include a provisioned directory identity. A single
 trusted retained directory must outlive the experiment. Status is a local
 file observation only, never a fresh verification or transferable receipt.
+
+### Denominator refinement after inspecting actual native bytes
+
+The native simulator repeats checkpoint content across scopes. Track both
+R, unique signed scope/ordinal bindings, and K, the union of normalized
+(local_state_root, local_anchor_commitment) pairs inside replayed prefixes.
+Use K for conservative per-payload accounting and R only for scoped density
+and the explicitly hypothetical disjoint-work comparator. Neither is a count
+of independently verified executions or confirmed Bitcoin records. Matching
+payloads do not make one operator's signature stand for another's. The slot
+never retires and does not credit a second round. Cross-round incremental
+accounting would require a separately retained set of previously qualified
+record identifiers.

@@ -20,7 +20,8 @@ def check(data):
         cv.require(n == run["operators"] == len(plan.roster) and run["records"] == result.records == 4*n
                    and run["commitment"] == result.commitment == vec["terms"]["commitment"]
                    and n*len(frame) == run["batch_delivery_bytes"]
-                   and run["fees"] == measure.charges(n, result.records)
+                   and run["unique_payloads"] == result.unique_payloads == 4
+                   and run["fees"] == measure.charges(n, result.records, result.unique_payloads)
                    and run["quantiles"] == measure.summary(run["recipients"])
                    and run["scenarios"] == json.loads(json.dumps(measure.scenarios(n))), "result")
         for p, sig in zip(plan.roster, vec["sigs"], strict=True):

@@ -111,12 +111,15 @@ def summary(rows):
     return out
 
 
-def charges(n, records):
+def charges(n, records, unique):
+    cv.require(cv.strict_int(n, 1, 4) and cv.strict_int(records, 1, 8*n)
+               and cv.strict_int(unique, 1, records), "denominator")
     result = []
     for rate in (2000, 20000):
         f = m.fee(m.SIZE, rate)
         result.append(dict(msat_per_vbyte=rate, estimated_vbytes=m.SIZE, minimum_confirmations=3,
-            separate=n*f, batch=f, separate_per_record=n*f/records, batch_per_record=f/records,
+            separate=n*f, batch=f, separate_per_record=n*f/unique, batch_per_record=f/unique,
+            disjoint_model=dict(unique=records, batch_per_record=f/records, separate_per_record=n*f/records),
             members=list(m.shares(tuple("abcd"[:n]), f)), break_even_extra_sat=(n-1)*f))
     return result
 
@@ -151,7 +154,7 @@ def scenarios(n):
                         breaches.append(step)
             result[case][arm] = dict(served=len(waits), failed=n-len(waits), wait=max(waits, default=None),
                 first_breach=min(breaches, default=None), proposed_sats=paid if waits else None,
-                per_served_record=paid/(4*len(waits)) if waits else None, trace=log)
+                per_unique_payload=paid/4 if waits else None, trace=log)
     return result
 
 
@@ -188,7 +191,8 @@ def experiment(directory, n, rounds=24):
         for w in workers:
             w.join(10)
             cv.require(w.exitcode == 0, "operator interrupted")
-        records = m.verify(plan, batch, reference).records
+        result = m.verify(plan, batch, reference)
+        records = result.records
         m.record(slot, plan, batch, terms, sigs, lambda: now)
         try:
             m.record(slot, plan, batch, terms, sigs, lambda: now)
@@ -198,7 +202,7 @@ def experiment(directory, n, rounds=24):
             raise AssertionError("replayed consent")
         sizes = size(batch)
         archive = export(batch)
-        cv.require(replay(plan, m.policy(plan), reference, archive).records == records, "archive")
+        cv.require(replay(plan, m.policy(plan), reference, archive) == result, "archive")
         vector = dict(plan=asdict(plan), policy_pin=m.policy(plan), commitment=reference,
                       frame_hex=archive.hex(), terms=asdict(terms), sigs=sigs)
         sep = sum(size(b)["framed"] for b in solo)
@@ -207,8 +211,8 @@ def experiment(directory, n, rounds=24):
                                    if p.is_file()), receipt_bytes=sum(p.stat().st_size for p in slot.iterdir()),
             vector=vector, envelope_bytes=sizes, separate_bytes=sep, batch_delivery_bytes=n*len(archive),
             separate_delivery_bytes=n*sep, self_delivery_bytes=sep, repeated_source_checks=n*(n-1),
-            slot_state=m.status(slot), replayed_approval_refused=True, recipients=recipients,
-            quantiles=summary(recipients), fees=charges(n, records), scenarios=scenarios(n))
+            slot_state=m.status(slot), replayed_approval_refused=True, recipients=recipients, unique_payloads=result.unique_payloads,
+            quantiles=summary(recipients), fees=charges(n, records, result.unique_payloads), scenarios=scenarios(n))
     finally:
         for c in ends:
             c.close()

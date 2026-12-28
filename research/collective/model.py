@@ -60,7 +60,8 @@ class Batch:
 @dataclass(frozen=True)
 class Replay:
     commitment: str
-    records: int
+    records: int  # authenticated scope and ordinal
+    unique_payloads: int  # conservative cross-scope credit
     slack: int
     remaining: tuple[int, ...]
     execution_records: None = None
@@ -90,7 +91,7 @@ def bounded(raw, limit=LIMIT):
     require(type(raw) is bytes and 0 < len(raw) <= limit, "size")
 
 
-def assertion(plan, p, offer):
+def _inspect(plan, p, offer):
     require(type(offer) is Offer, "offer")
     bounded(offer.raw, 262144)
     bounded(offer.meta, 65536)
@@ -106,9 +107,18 @@ def assertion(plan, p, offer):
             and selected["external_tip_height"] == x["external_height"], "ineligible prefix")
     age = x["tick"]-x["checkpoints"][0]["fast_tick_index"]
     require(age <= p.max_age, "age")
-    return dict(member=p.member, generation=plan.generation, round=plan.round_id, scope=p.scope,
+    body = dict(member=p.member, generation=plan.generation, round=plan.round_id, scope=p.scope,
                 sequence=p.sequence, previous=p.previous, sample=p.raw_pin, snapshot=p.meta_pin,
                 root=x["root"], selection=selected["selection_id"], count=x["count"], age=age)
+    # Synthetic scopes can replay identical native work. Deduplicate normalized
+    # state/anchor pairs before dividing any cost by the underlying workload.
+    payloads = {(obs.native_digest(cp["local_state_root"]),
+                 obs.native_digest(cp["local_anchor_commitment"])) for cp in x["checkpoints"]}
+    return body, payloads
+
+
+def assertion(plan, p, offer):
+    return _inspect(plan, p, offer)[0]
 
 
 def signed(p, offer):
@@ -156,10 +166,12 @@ def _rebuild(plan, offers):
     context = policy(plan)
     n = len(plan.roster)
     require(type(offers) is tuple and len(offers) == n, "membership")
-    bodies = []
+    bodies, unique = [], set()
     for p, offer in zip(plan.roster, offers, strict=True):
         b = signed(p, offer)
-        require(encode(b) == encode(assertion(plan, p, offer)), "replay")
+        expected, payloads = _inspect(plan, p, offer)
+        require(encode(b) == encode(expected), "replay")
+        unique.update(payloads)
         bodies.append(b)
     for key in ("root", "selection"):
         require(len({b[key] for b in bodies}) == n, "duplicate history")
@@ -169,7 +181,7 @@ def _rebuild(plan, offers):
     commitment = digest("manifest", doc)
     proofs = tuple(encode(dict(index=i, member=b["member"], commitment=commitment,
                                siblings=paths[i])) for i, b in enumerate(bodies))
-    replay = Replay(commitment, sum(b["count"] for b in bodies),
+    replay = Replay(commitment, sum(b["count"] for b in bodies), len(unique),
                     min(p.max_age-b["age"] for p, b in zip(plan.roster, bodies, strict=True)),
                     tuple(p.max_count-b["count"] for p, b in zip(plan.roster, bodies, strict=True)))
     return Batch(offers, encode(doc), proofs), replay
