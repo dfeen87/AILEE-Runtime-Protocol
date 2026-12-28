@@ -43,23 +43,24 @@ def resign(key, offer, changes):
     return replace(offer, envelope=cv.canonical(dict(body=body, signature=sig)))
 
 
+def produce(directory, member, round_id):
+    key = ec.generate_private_key(ec.SECP256R1())
+    scope = m.digest("synthetic-scope", member)
+    path = directory/member
+    first = tick(path, scope, 100, outage=True)
+    sample = tick(path, scope, 100, first)
+    pin = m.Pin(member, public(key.public_key()), scope, sample.sha256, cv.sha(sample.snapshot_meta))
+    item = m.Offer(sample.raw, sample.snapshot_meta, b"")
+    body = m.assertion(m.Plan(round_id, 1, (pin,)), pin, item)
+    return pin, resign(key, replace(item, envelope=cv.canonical({"body": body})), {}), key
+
+
 def cohort(directory, n):
     cv.require(cv.strict_int(n, 1, 4), "cohort size")
-    keys, pins, offers = [], [], []
-    for member in "abcd"[:n]:
-        key = ec.generate_private_key(ec.SECP256R1())
-        keys.append(key)
-        scope = m.digest("synthetic-scope", member)
-        path = directory/member
-        first = tick(path, scope, 100, outage=True)
-        sample = tick(path, scope, 100, first)
-        pins.append(m.Pin(member, public(key.public_key()), scope, sample.sha256, cv.sha(sample.snapshot_meta)))
-        offers.append(m.Offer(sample.raw, sample.snapshot_meta, b""))
-    plan = m.Plan(m.digest("synthetic-round", n), 1, tuple(pins))
-    for i, (key, pin, item) in enumerate(zip(keys, pins, offers, strict=True)):
-        body = m.assertion(plan, pin, item)
-        offers[i] = resign(key, replace(item, envelope=cv.canonical({"body": body})), {})
-    return plan, m.assemble(plan, tuple(offers)), keys
+    round_id = m.digest("synthetic-round", n)
+    pins, offers, keys = zip(*(produce(directory, member, round_id) for member in "abcd"[:n]))
+    plan = m.Plan(round_id, 1, pins)
+    return plan, m.assemble(plan, offers), keys
 
 
 def approve(keys, terms):
