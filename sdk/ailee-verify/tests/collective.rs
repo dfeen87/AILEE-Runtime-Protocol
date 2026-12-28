@@ -297,9 +297,9 @@ fn collective_command_is_one_additive_cli_entry() {
         .filter(|cmd| *cmd != "help")
         .collect();
     // Keep every release command, including ordering, and enumerate the additions.
-    assert_eq!(commands.len(), 37);
-    assert_eq!(commands[0], "service");
-    assert_eq!(&commands[1..], &[
+    assert_eq!(commands.len(), 40);
+    assert_eq!(&commands[..4], &["service","wallet","rewards","verify-settlement"]);
+    assert_eq!(&commands[4..], &[
         "export-ignite-graph",
         "verify-ignite-graph",
         "export-ignite-beacon",

@@ -246,6 +246,6 @@ impl Book {
         } else {
             ailee_verify::dual_clock::verify_dual_clock_bundle(&bundle)?
         };
-        Ok(json!({"head":self.head,"edges":edges,"clock":clock,"dual_clock":bundle,"earned_sat":0}))
+        Ok(json!({"head":self.head,"edges":edges,"clock":clock,"dual_clock":bundle,"earned_sat":self.balance()?["net_sat"]}))
     }
 }

@@ -18,6 +18,12 @@ use std::{
 mod book;
 mod core;
 mod work;
+mod payment;
+mod proof;
+mod receiving;
+mod wallet;
+pub use proof::{VerifySettlement,verify_settlement};
+pub use wallet::{Wallet,Rewards,wallet,rewards};
 use self::{book::Book, core::Node};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
