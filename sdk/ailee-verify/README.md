@@ -4,6 +4,13 @@ Independent Rust verifier for web evidence graphs, execution histories, and Bitc
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
+## Local research preview · service exchange
+
+This checkout adds `service exchange` and dashboard **I**. The research build
+keeps the released version number. Use only a separate private build and new
+disposable identities for the [offline handoff](SERVICE_EXCHANGE.md). The
+published 2.1.0 installation below covers the earlier guided experience.
+
 ## Start here · 2.1.0 Guided Operator Experience
 
 **Start with a sample verification offline.** No identity, wallet, address,
@@ -91,6 +98,7 @@ wallet control. No operator deposit or Bitcoin fee is required.
 | 5 | Check a saved JSON array of signed listings against independently authenticated role keys at a chosen Unix time. Use paths as entered, without shell variables. |
 | 3 | After you type `connect`, check one public HTTPS feed. The local trust file stays on your machine. |
 | 8 or 0 | Replay offline evidence or exit. |
+| I (research checkout only) | Inspect the offline service inbox, import an approved proposal, replay or review a receipt, or export a signed message. |
 
 For discovery, enter the trust path when prompted or start with
 `"$v" dashboard --trust /path/to/trusted-keys.json`. See the
