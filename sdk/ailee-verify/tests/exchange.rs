@@ -167,3 +167,286 @@ fn closed_manifest_and_byte_bounds() {
         l.no("none", &["manifest", "manifest"]);
     }
 }
+
+impl Lab {
+    fn admit(&self, pin: &str) {
+        let result = self.x(
+            "worker",
+            &[
+                "import",
+                "proposal",
+                "--trust",
+                "trust",
+                "--pin",
+                pin,
+                "--at",
+                "101",
+                "--max-input-bytes",
+                "1048576",
+                "--min-quote-sat",
+                "10",
+            ],
+        );
+        assert_eq!(result["state"], "admitted");
+    }
+    fn agree(&self, pin: &str) {
+        self.admit(pin);
+        let a = self.x(
+            "worker",
+            &["agree", "--pin", pin, "--trust", "trust", "--at", "102"],
+        );
+        self.write("agreement", a)
+    }
+    fn accept(&self, pin: &str) {
+        self.agree(pin);
+        self.write(
+            "auth",
+            self.x(
+                "buyer",
+                &[
+                    "authorize",
+                    "agreement",
+                    "--pin",
+                    pin,
+                    "--trust",
+                    "trust",
+                    "--at",
+                    "103",
+                ],
+            ),
+        );
+        let a = self.x(
+            "worker",
+            &[
+                "accept", "auth", "--pin", pin, "--trust", "trust", "--at", "104",
+            ],
+        );
+        assert_eq!(a["state"], "accepted");
+    }
+}
+
+#[test]
+fn recover_signed_stages_and_verify_continuity_offline() {
+    let l = Lab::new();
+    let pin = l.propose();
+    l.accept(&pin);
+    let worker = l.x("worker", &["inbox"]);
+    assert_eq!(worker["orders"][0]["state"], "accepted");
+    assert_eq!(worker["tick"], 4);
+    assert_eq!(l.x("buyer", &["export", "--pin", &pin]), l.read("auth"));
+    let graph = l.ok("worker", &["service", "tick"]);
+    assert_eq!(graph["clock"], Value::Null);
+    assert_eq!(graph["earned_sat"], 0);
+    let journal = l.ok("worker", &["service", "journal"]);
+    l.write("log", journal);
+    let key = worker["operator"].as_str().unwrap();
+    assert_eq!(
+        l.ok(
+            "none",
+            &[
+                "service",
+                "verify-journal",
+                "log",
+                "--key",
+                key,
+                "--head",
+                graph["head"].as_str().unwrap()
+            ]
+        )["events"],
+        5
+    );
+    assert!(!l
+        .output(
+            "none",
+            &[
+                "service",
+                "verify-journal",
+                "log",
+                "--key",
+                key,
+                "--head",
+                worker["head"].as_str().unwrap()
+            ]
+        )
+        .status
+        .success());
+}
+
+#[test]
+fn duplicate_conflict_and_wrong_policy_do_not_advance() {
+    let l = Lab::new();
+    let pin = l.propose();
+    l.no("buyer", PROPOSE);
+    l.feed(11);
+    l.no("buyer", PROPOSE);
+    for (expected, at, floor, cap) in [
+        ("bad", "101", "10", "10"),
+        (&pin, "99", "10", "10"),
+        (&pin, "190", "10", "10"),
+        (&pin, "101", "13", "10"),
+        (&pin, "101", "10", "0"),
+    ] {
+        l.no(
+            "worker",
+            &[
+                "import",
+                "proposal",
+                "--trust",
+                "trust",
+                "--pin",
+                expected,
+                "--at",
+                at,
+                "--min-quote-sat",
+                floor,
+                "--max-input-bytes",
+                cap,
+            ],
+        );
+    }
+    assert_eq!(l.x("worker", &["inbox"])["tick"], 1);
+    l.admit(&pin);
+    l.no(
+        "worker",
+        &[
+            "import",
+            "proposal",
+            "--trust",
+            "trust",
+            "--pin",
+            &pin,
+            "--at",
+            "101",
+            "--min-quote-sat",
+            "0",
+            "--max-input-bytes",
+            "2",
+        ],
+    );
+    assert_eq!(l.x("worker", &["inbox"])["tick"], 2);
+}
+
+#[test]
+fn expiry_and_cancellation_are_explicit_and_terminal() {
+    for state in ["cancelled", "expired"] {
+        let l = Lab::new();
+        let pin = l.propose();
+        l.admit(&pin);
+        l.no("worker", &["expire", "--pin", &pin, "--at", "189"]);
+        for t in ["100", "190"] {
+            l.no(
+                "worker",
+                &["agree", "--pin", &pin, "--trust", "trust", "--at", t],
+            );
+        }
+        let (op, at) = if state == "cancelled" {
+            ("cancel", "103")
+        } else {
+            ("expire", "190")
+        };
+        l.x("worker", &[op, "--pin", &pin, "--at", at]);
+        l.no(
+            "worker",
+            &["agree", "--pin", &pin, "--trust", "trust", "--at", "104"],
+        );
+        assert_eq!(l.x("worker", &["inbox"])["orders"][0]["state"], state);
+    }
+}
+
+#[test]
+fn agreement_alone_never_dispatches() {
+    let l = Lab::new();
+    let pin = l.propose();
+    l.agree(&pin);
+    l.no(
+        "worker",
+        &[
+            "accept",
+            "agreement",
+            "--pin",
+            &pin,
+            "--trust",
+            "trust",
+            "--at",
+            "106",
+        ],
+    );
+    l.no(
+        "worker",
+        &[
+            "deliver",
+            "--evidence",
+            ".",
+            "--pin",
+            &pin,
+            "--trust",
+            "trust",
+            "--at",
+            "106",
+        ],
+    );
+    let mut a = l.read("agreement");
+    a["agreement"]["at"] = json!(101);
+    l.write("agreement", a);
+    l.no(
+        "buyer",
+        &[
+            "authorize",
+            "agreement",
+            "--pin",
+            &pin,
+            "--trust",
+            "trust",
+            "--at",
+            "103",
+        ],
+    );
+    assert_eq!(l.x("worker", &["inbox"])["orders"][0]["state"], "agreed");
+}
+
+#[test]
+fn one_writer_wins_and_interrupted_dispatch_stays_indeterminate() {
+    let l = Lab::new();
+    let pin = l.propose();
+    l.accept(&pin);
+    let args = [
+        "deliver",
+        "--pin",
+        &pin,
+        "--trust",
+        "trust",
+        "--at",
+        "105",
+        "--evidence",
+        "missing",
+    ];
+    let start = || {
+        l.cmd("worker")
+            .args(["service", "exchange"])
+            .args(args)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let a = start();
+    let b = start();
+    let messages = [a, b].map(|c| {
+        let out = c.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        String::from_utf8(out.stderr).unwrap()
+    });
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|s| s.contains("indeterminate"))
+            .count(),
+        1
+    );
+    l.no("worker", &args);
+    l.no("worker", &["cancel", "--pin", &pin, "--at", "106"]);
+    l.no("worker", &["expire", "--pin", &pin, "--at", "200"]);
+    let state = l.x("worker", &["inbox"]);
+    assert_eq!(state["tick"], 5);
+    assert_eq!(state["orders"][0]["state"], "indeterminate");
+    assert!(state["orders"][0]["report"].is_null());
+}

@@ -1,6 +1,8 @@
 //! Portable signatures are separate from local decisions and from funded batches.
 use super::*;
+mod journal;
 mod manifest;
+use journal::{Change, Jobs, Policy, State};
 use manifest::Manifest;
 
 const PROPOSAL: &str = "exchange-proposal/1";
@@ -14,6 +16,15 @@ pub struct Context {
     /// Caller reference seconds. This is not proof of freshness.
     #[arg(long)]
     at: u64,
+}
+
+#[derive(Args)]
+pub struct Decision {
+    /// Independently retained and approved order digest.
+    #[arg(long)]
+    pin: String,
+    #[command(flatten)]
+    ctx: Context,
 }
 
 #[derive(Subcommand)]
@@ -34,6 +45,56 @@ pub enum Command {
         path: PathBuf,
         #[command(flatten)]
         ctx: Context,
+    },
+    /// Provider admits one exact proposal under a local input budget.
+    Import {
+        path: PathBuf,
+        #[command(flatten)]
+        decision: Decision,
+        #[command(flatten)]
+        policy: Policy,
+    },
+    /// Provider countersigns an admitted proposal. No execution.
+    Agree(Decision),
+    /// Requester authorizes one offline rehearsal under the countersigned terms.
+    Authorize {
+        path: PathBuf,
+        #[command(flatten)]
+        decision: Decision,
+    },
+    /// Provider explicitly accepts the authorized rehearsal. No execution.
+    Accept {
+        path: PathBuf,
+        #[command(flatten)]
+        decision: Decision,
+    },
+    /// One explicit, fail-closed offline replay of an accepted job.
+    Deliver {
+        #[command(flatten)]
+        decision: Decision,
+        #[arg(long)]
+        evidence: PathBuf,
+    },
+    /// Close a local open job. Does not recall exported messages.
+    Cancel {
+        #[arg(long)]
+        pin: String,
+        #[arg(long)]
+        at: u64,
+    },
+    /// Record an elapsed dispatch deadline.
+    Expire {
+        #[arg(long)]
+        pin: String,
+        #[arg(long)]
+        at: u64,
+    },
+    /// Read the authenticated local projection without executing anything.
+    Inbox,
+    /// Recover the latest portable message for one order.
+    Export {
+        #[arg(long)]
+        pin: String,
     },
 }
 
@@ -66,6 +127,17 @@ struct Packet {
     order: Order,
     pin: String,
     requester_signature: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agreement: Option<Seal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization: Option<Seal>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Seal {
+    at: u64,
+    signature: String,
 }
 
 impl Order {
@@ -128,6 +200,8 @@ impl Packet {
             order,
             pin,
             requester_signature,
+            agreement: None,
+            authorization: None,
         })
     }
 
@@ -143,7 +217,31 @@ impl Packet {
             PROPOSAL,
             &self.pin,
             &self.requester_signature,
-        )
+        )?;
+        let mut last = o.issued_at;
+        if let Some(a) = &self.agreement {
+            check((last..o.expires_at).contains(&a.at), "agreement time")?;
+            verify(
+                &o.provider_id,
+                "exchange-agree/1",
+                &(&self.pin, &self.requester_signature, a.at),
+                &a.signature,
+            )?;
+            last = a.at;
+        }
+        if let Some(a) = &self.authorization {
+            check(
+                self.agreement.is_some() && (last..o.expires_at).contains(&a.at),
+                "authorization sequence",
+            )?;
+            verify(
+                &o.requester_key,
+                "exchange-authorize/1",
+                &(&self.pin, &self.agreement, a.at),
+                &a.signature,
+            )?;
+        }
+        Ok(())
     }
 
     fn trusted(&self, ctx: &Context) -> Result<()> {
@@ -155,12 +253,37 @@ impl Packet {
         )
     }
 
+    fn stage(&self) -> State {
+        if self.authorization.is_some() {
+            State::Authorized
+        } else if self.agreement.is_some() {
+            State::Agreed
+        } else {
+            State::Proposed
+        }
+    }
+
+    fn latest(&self) -> u64 {
+        self.authorization
+            .as_ref()
+            .or(self.agreement.as_ref())
+            .map_or(self.order.issued_at, |s| s.at)
+    }
+
+    fn approved(&self, d: &Decision, stage: State) -> Result<()> {
+        self.trusted(&d.ctx)?;
+        check(
+            self.pin == d.pin && self.stage() == stage,
+            "unexpected message or approval pin",
+        )
+    }
+
     fn inspect(&self, ctx: &Context) -> Result<Value> {
         self.trusted(ctx)?;
         Ok(
-            json!({"order":self.order,"pin":self.pin,"authenticated":true,"stage":"proposed",
-                  "within_window":(self.order.issued_at..self.order.expires_at).contains(&ctx.at),
-                  "work_authorized":false,"funding_verified":false,"earned_sat":0,
+            json!({"order":self.order,"pin":self.pin,"authenticated":true,"stage":self.stage(),
+                  "within_window":(self.latest()..self.order.expires_at).contains(&ctx.at),
+                  "rehearsal_authorization_signed":self.authorization.is_some(),"work_authorized":false,"funding_verified":false,"earned_sat":0,
                   "evidence_verified":false,"independent_administration_verified":false}),
         )
     }
@@ -178,7 +301,133 @@ pub(super) fn run(command: Command) -> Result<Value> {
             feed,
             manifest,
             ctx,
-        } => Book::inspect(|b| value(&Packet::propose(b, &feed, &manifest, &ctx)?)),
+        } => Book::with(|b| {
+            let p = Packet::propose(b, &feed, &manifest, &ctx)?;
+            Jobs::load(b)?.commit(b, &p.pin, ctx.at, Change::Proposed(p.clone()))
+        }),
         Command::Inspect { path, ctx } => read::<Packet>(&path)?.inspect(&ctx),
+
+        Command::Import {
+            path,
+            decision: d,
+            policy,
+        } => {
+            let p: Packet = read(&path)?;
+            p.approved(&d, State::Proposed)?;
+            Book::with(|b| {
+                Jobs::load(b)?.commit(
+                    b,
+                    &d.pin,
+                    d.ctx.at,
+                    Change::Admitted {
+                        proposal: p,
+                        policy,
+                    },
+                )
+            })
+        }
+        Command::Agree(d) => Book::with(|b| {
+            let jobs = Jobs::load(b)?;
+            let p = &jobs.get(&d.pin)?.packet;
+            p.approved(&d, State::Proposed)?;
+            let at = d.ctx.at;
+            let seal = Seal {
+                at,
+                signature: b.sign("exchange-agree/1", &(&p.pin, &p.requester_signature, at))?,
+            };
+            jobs.commit(b, &d.pin, at, Change::Agreed(seal))
+        }),
+        Command::Authorize { path, decision: d } => Book::with(|b| {
+            let p: Packet = read(&path)?;
+            p.approved(&d, State::Agreed)?;
+            let at = d.ctx.at;
+            let authorization = Seal {
+                at,
+                signature: b.sign("exchange-authorize/1", &(&p.pin, &p.agreement, at))?,
+            };
+            Jobs::load(b)?.commit(
+                b,
+                &d.pin,
+                at,
+                Change::Authorized {
+                    agreement: p.agreement.ok_or("agreement")?,
+                    authorization,
+                },
+            )
+        }),
+        Command::Accept { path, decision: d } => Book::with(|b| {
+            let p: Packet = read(&path)?;
+            p.approved(&d, State::Authorized)?;
+            let jobs = Jobs::load(b)?;
+            check(
+                p.agreement == jobs.get(&d.pin)?.packet.agreement,
+                "conflicting agreement",
+            )?;
+            jobs.commit(
+                b,
+                &d.pin,
+                d.ctx.at,
+                Change::Accepted(p.authorization.ok_or("authorization")?),
+            )
+        }),
+        Command::Deliver { decision, evidence } => deliver(decision, &evidence),
+        Command::Cancel { pin, at } => {
+            Book::with(|b| Jobs::load(b)?.commit(b, &pin, at, Change::Cancelled))
+        }
+        Command::Expire { pin, at } => {
+            Book::with(|b| Jobs::load(b)?.commit(b, &pin, at, Change::Expired))
+        }
+        Command::Inbox => Book::inspect(|b| Jobs::load(b)?.inbox(b)),
+        Command::Export { pin } => Book::inspect(|b| {
+            let jobs = Jobs::load(b)?;
+            let job = jobs.get(&pin)?;
+            check(
+                !matches!(job.state, State::Cancelled | State::Expired),
+                "closed order",
+            )?;
+            value(&job.packet)
+        }),
     }
+}
+
+// The attempt is committed before opening evidence. No resume command can obtain
+// this in-process continuation. A crash leaves an indeterminate job forever.
+fn deliver(d: Decision, evidence: &Path) -> Result<Value> {
+    let mut attempt = None;
+    Book::with(|b| {
+        let jobs = Jobs::load(b)?;
+        let job = jobs.get(&d.pin)?;
+        job.packet.approved(&d, State::Authorized)?;
+        attempt = Some((job.clone(), b.me.clone()));
+        jobs.commit(b, &d.pin, d.ctx.at, Change::Indeterminate)
+    })?;
+    let (job, me) = attempt.ok_or("no attempt")?;
+    let report = job
+        .packet
+        .order
+        .task()
+        .replay_bounded(
+            evidence,
+            job.policy.ok_or("missing local policy")?.max_input_bytes,
+        )
+        .map_err(|_| "replay did not complete successfully, order indeterminate. Do not retry")?;
+    Book::with(|b| {
+        check(b.me == me, "identity changed")?;
+        Jobs::load(b)?.commit(b, &d.pin, d.ctx.at, Change::Completed { report })
+    })
+}
+
+impl Order {
+    fn task(&self) -> Task {
+        Task {
+            driver: self.manifest.driver.clone(),
+            operator: self.provider_id.clone(),
+            files: self.manifest.files.clone(),
+            pins: self.manifest.pins.clone(),
+        }
+    }
+}
+
+pub(super) fn check_history(me: &Identity, log: &[book::Signed]) -> Result<()> {
+    Jobs::replay(me, log).map(|_| ())
 }

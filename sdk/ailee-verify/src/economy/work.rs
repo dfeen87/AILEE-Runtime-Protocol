@@ -13,6 +13,10 @@ pub(super) fn predicate(driver: &str) -> Result<&'static str> {
 
 impl Task {
     pub fn replay(&self, dir: &Path) -> Result<String> {
+        self.replay_bounded(dir, 64 * 1024 * 1024)
+    }
+
+    pub(super) fn replay_bounded(&self, dir: &Path, mut remaining: u64) -> Result<String> {
         let root = dir.canonicalize()?;
         // Replay precisely the bytes we pinned, even if a supplier replaces
         // files in the inbound directory after the first bounded read.
@@ -26,7 +30,8 @@ impl Task {
         let mut used = BTreeSet::new();
         let mut file = |name: &'static str| -> Result<String> {
             let path = root.join(name);
-            let data = read_bounded(&path, 16 * 1024 * 1024, true)?;
+            let data = read_bounded(&path, remaining.min(16 * 1024 * 1024), true)?;
+            remaining -= data.len() as u64;
             check(
                 self.files.get(name) == Some(&hash(&data)),
                 "customer evidence pin failed",

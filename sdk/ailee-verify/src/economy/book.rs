@@ -324,5 +324,6 @@ pub fn verify_journal(path: &Path, key: &str, head: &str) -> Result<Value> {
         prev = id("link", s)?;
     }
     check(prev == head, "truncated or different history")?;
+    exchange::check_history(&me, &log)?;
     Ok(json!({"verified":true,"head":prev,"events":log.len(),"global_non_equivocation":false}))
 }
