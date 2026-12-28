@@ -1,16 +1,17 @@
-# `ailee-verify` (`v1.8.1`)
+# `ailee-verify` (`v1.9.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## Local candidate for collective anchoring
+## What's new in 1.9.0 — collective checkpoint verification
 
 The experimental Unix command `verify-collective-package` independently checks
-`collective-interchange/1` offline. This checkout retains the published version
-number. The published 1.8.1 executable does not include this command.
+`collective-interchange/1` offline. Version 1.9.0 introduces the bounded collective
+verification profile; the previous 1.8.1 executable does not include this command.
+The AILEE Runtime Protocol remains independently versioned at 51.0.0.
 
-From this crate directory, with a local candidate build, replay the public
+From this crate directory, with a local build, replay the public
 four-member regression fixture using these **test-only** pins.
 
 ```sh
@@ -42,7 +43,7 @@ unverified. Signed quotes use a modeled 234-vB carrier, rounded up once per
 transaction. Repeated normalized payload pairs count once. No payment,
 signing, broadcast or automatic scheduling is available.
 
-The candidate has 36 substantive CLI commands (excluding built-in help).
+Version 1.9.0 has 36 substantive CLI commands (excluding built-in help).
 The collective report is also a supported source of bounded read-only SQL;
 the verifier always replays the package with recipient pins before projecting
 any report fields. For example, from the same crate directory:
@@ -305,7 +306,7 @@ verification requires no network; explicit live HTTPS observation does. Installa
 the dependency sources. The release is qualified with Rust 1.93.1.
 
 ```sh
-cargo install ailee-verify --version 1.8.1 --locked
+cargo install ailee-verify --version 1.9.0 --locked
 ailee-verify --version
 ailee-verify --help
 ```
@@ -316,8 +317,8 @@ To build from the repository instead, from its root:
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
-The verifier has its own release numbering. Version 1.8.0 adds web evidence
-interchange and graph verification without changing Runtime Protocol
+The verifier has its own release numbering. Version 1.9.0 adds collective
+checkpoint verification to the web evidence and graph foundation without changing Runtime Protocol
 51.0.0, the frozen Wire Spec v1, the v48 operator artifact pin to 1.2.0,
 or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier
 requires a separately authorized and qualified configuration change.
@@ -350,6 +351,7 @@ appears in the evidence being verified.
 | `verify-bitcoin-anchor` | Offline Bitcoin JSON proof | Internal evidence consistency; conditional inclusion with independent tip |
 | `verify-bridge-anchor` | v49 regtest attachment + independently pinned commitment/tip | Conditional inclusion and confirmation depth, not live chain selection |
 | `verify-bridge-pair-anchors` | Two v49 attachments + distinct commitment pins + common tip | Conditional paired inclusion and block order, not execution order |
+| `verify-collective-package` | Bounded signed cohort package, recipient plan and independent policy/commitment/review pins; optional exact regtest proof | Independent simulated-prefix replay, ordered membership and historical modeled fee consent; not actual execution, spending authority or mainnet settlement |
 | `verify-compact-evidence-pair` | Compact manifest + member proofs at indices 0 and 1 + independent commitment | Exact two-member cryptographic membership and declared count consistency, not execution replay or Bitcoin inclusion |
 | `verify-dual-clock` | Dual-clock JSON bundle | Observation journal and checkpoint consistency; conditional Bitcoin inclusion |
 | `verify-federated-round` | Federated round JSON | Deterministic aggregation, model-hash and accounting consistency |
