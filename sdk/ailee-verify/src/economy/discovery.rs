@@ -238,7 +238,41 @@ fn validate_body(body: &ListingBody) -> Result<()> {
 }
 
 pub(super) fn sign_listing(book: &Book, path: &Path, issued_at: u64) -> Result<Value> {
-    let listing: Listing = load(path)?;
+    sign_body(book, load(path)?, issued_at)
+}
+
+// The wizard shares the exact signed wire format and validation with sign-listing.
+pub(super) fn sign_provider(
+    book: &Book,
+    offers: Vec<(String, u64)>,
+    capacity: u16,
+    expires_at: u64,
+    issued_at: u64,
+) -> Result<Value> {
+    let offers = offers
+        .into_iter()
+        .map(|(driver, quote_sat)| {
+            Ok(Offer {
+                driver: serde_json::from_value(json!(driver))?,
+                quote_sat,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    check(
+        capacity > 0 && !offers.is_empty() && offers.iter().all(|o| o.quote_sat > 0),
+        "positive capacity and quotes required for interactive opt-in",
+    )?;
+    let listing = Listing::Provider(Provider {
+        provider_id: book.me.key.clone(),
+        opt_in: true,
+        expires_at,
+        capacity,
+        offers,
+    });
+    sign_body(book, listing, issued_at)
+}
+
+fn sign_body(book: &Book, listing: Listing, issued_at: u64) -> Result<Value> {
     let body = ListingBody {
         version: "ailee-service-listing/1".into(),
         network: book.me.network.clone(),
@@ -252,25 +286,28 @@ pub(super) fn sign_listing(book: &Book, path: &Path, issued_at: u64) -> Result<V
 }
 
 pub fn plan_signed(feed: &Path, trusted: &Path, at: u64) -> Result<Value> {
-    plan_signed_listings(load(feed)?, trusted, at)
+    plan_signed_listings(load(feed)?, recipient_trust(trusted)?, at)
 }
 
 /// One explicitly selected HTTPS feed; the existing web observation profile
 /// supplies the bounded response and never follows links in the feed.
 pub fn plan_url(url: &str, trusted: &Path, at: u64) -> Result<Value> {
+    // Validate one local snapshot before any network I/O. Never reload the
+    // role pins from disk (or from the response) after the observation.
+    let keys = recipient_trust(trusted)?;
     let capture = crate::web_observation::capture_url(url)?;
-    plan_capture(&capture, trusted, at)
+    plan_capture(&capture, keys, at)
 }
 
 pub fn plan_snapshot(snapshot: &Path, pin: &str, trusted: &Path, at: u64) -> Result<Value> {
     check(digest(pin), "invalid expected content digest")?;
     let capture = crate::web_observation::load_snapshot(snapshot, Some(pin))?;
-    plan_capture(&capture, trusted, at)
+    plan_capture(&capture, recipient_trust(trusted)?, at)
 }
 
 fn plan_capture(
     capture: &crate::web_observation::WebCapture,
-    trusted: &Path,
+    keys: RecipientTrust,
     at: u64,
 ) -> Result<Value> {
     let observation = &capture.report()["observation"];
@@ -285,7 +322,7 @@ fn plan_capture(
     )?;
     let (bytes, digest) = capture.content();
     let listings: Vec<SignedListing> = serde_json::from_slice(bytes)?;
-    let mut report = plan_signed_listings(listings, trusted, at)?;
+    let mut report = plan_signed_listings(listings, keys, at)?;
     report["feed_source"] = json!(capture.source());
     report["feed_body_sha256"] = json!(digest);
     report["feed_observation"] = capture.report().clone();
@@ -299,25 +336,43 @@ struct Authenticated {
     request_sources: BTreeMap<String, String>,
 }
 
-fn authenticate(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Authenticated> {
-    let keys: TrustedKeys = load(trusted)?;
+struct RecipientTrust {
+    network: String,
+    requesters: BTreeSet<String>,
+    providers: BTreeSet<String>,
+}
+
+fn recipient_trust(path: &Path) -> Result<RecipientTrust> {
+    let keys: TrustedKeys = load(path)?;
     check(
         keys.version == "ailee-discovery-trust/1"
             && keys.requesters.len() <= MAX_ITEMS
-            && keys.providers.len() <= MAX_ITEMS
-            && listings.len() <= MAX_ITEMS * 2,
+            && keys.providers.len() <= MAX_ITEMS,
         "trust or feed bounds",
     )?;
     net(&keys.network)?;
-    let rkeys: BTreeSet<_> = keys.requesters.iter().collect();
-    let pkeys: BTreeSet<_> = keys.providers.iter().collect();
+    let counts = (keys.requesters.len(), keys.providers.len());
+    let requesters: BTreeSet<_> = keys.requesters.into_iter().collect();
+    let providers: BTreeSet<_> = keys.providers.into_iter().collect();
     check(
-        rkeys.len() == keys.requesters.len()
-            && pkeys.len() == keys.providers.len()
-            && rkeys.is_disjoint(&pkeys)
-            && rkeys.iter().chain(pkeys.iter()).all(|x| digest(x)),
+        (requesters.len(), providers.len()) == counts
+            && requesters.is_disjoint(&providers)
+            && requesters.iter().chain(&providers).all(|x| digest(x)),
         "invalid or overlapping recipient trust roles",
     )?;
+    Ok(RecipientTrust {
+        network: keys.network,
+        requesters,
+        providers,
+    })
+}
+
+fn authenticate(
+    listings: Vec<SignedListing>,
+    keys: RecipientTrust,
+    at: u64,
+) -> Result<Authenticated> {
+    check(listings.len() <= MAX_ITEMS * 2, "trust or feed bounds")?;
     let mut requests = Vec::new();
     let mut providers = Vec::new();
     let mut request_sources = BTreeMap::new();
@@ -331,7 +386,10 @@ fn authenticate(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result
         verify(&b.issuer_key, LISTING_LABEL, &b, &signed.signature)?;
         match b.listing {
             Listing::Request(r) => {
-                check(rkeys.contains(&b.issuer_key), "untrusted requester")?;
+                check(
+                    keys.requesters.contains(&b.issuer_key),
+                    "untrusted requester",
+                )?;
                 check(
                     request_sources
                         .insert(r.request_id.clone(), b.issuer_key)
@@ -341,7 +399,7 @@ fn authenticate(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result
                 requests.push(r);
             }
             Listing::Provider(p) => {
-                check(pkeys.contains(&b.issuer_key), "untrusted provider")?;
+                check(keys.providers.contains(&b.issuer_key), "untrusted provider")?;
                 providers.push(p);
             }
         }
@@ -354,14 +412,18 @@ fn authenticate(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result
     })
 }
 
-fn plan_signed_listings(listings: Vec<SignedListing>, trusted: &Path, at: u64) -> Result<Value> {
+fn plan_signed_listings(
+    listings: Vec<SignedListing>,
+    keys: RecipientTrust,
+    at: u64,
+) -> Result<Value> {
     let n = listings.len();
     let Authenticated {
         network,
         requests,
         providers,
         request_sources,
-    } = authenticate(listings, trusted, at)?;
+    } = authenticate(listings, keys, at)?;
     let mut report = match_catalogs(
         Requests {
             version: "ailee-request-catalog/1".into(),

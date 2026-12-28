@@ -1,8 +1,115 @@
-# `ailee-verify` (`v2.0.2`)
+# `ailee-verify` (`v2.1.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## Start here · 2.1.0 Guided Operator Experience
+
+**Start with a sample verification offline.** No identity, wallet, address,
+node or trust file is needed. Version 2.1.0 introduces three native commands:
+`dashboard`, `onboard` and `operator-status`. Install the versioned release
+from crates.io:
+
+```sh
+cargo install ailee-verify --version 2.1.0 --locked
+ailee-verify dashboard
+```
+
+Choose **8**, then **1** for the offline tutorial. Existing operators should
+retain their original `AILEE_HOME`. The isolated source installation below
+is an alternative for a private preview without replacing an existing binary.
+
+### Install from this checkout or an unpacked crate
+
+On Unix, start in `sdk/ailee-verify` or the extracted crate root next to
+`Cargo.toml`. Use Rust 1.93.1 with native build tools and cached locked
+dependencies. If Cargo reports a missing dependency, prepare the cache on an
+approved build machine before running offline.
+
+```sh
+umask 077
+export RUSTUP_TOOLCHAIN=1.93.1
+preview=$(mktemp -d)
+preview=$(cd "$preview" && pwd -P)
+CARGO_TARGET_DIR="$preview/target" cargo install --locked --offline --path . --root "$preview"
+v="$preview/bin/ailee-verify"
+"$v" dashboard --help
+"$v" dashboard
+```
+
+Choose **8**, then **1**. Look for `PASS` and a receipt SHA-256. The verifier
+compares a bundled synthetic snapshot with its known body digest and recomputes
+the byte profile in 256-byte chunks. The example supplies its own digest.
+It cannot establish independent provenance, publisher truth, historical capture,
+physical execution or Bitcoin anchoring. Choose **0** to exit.
+
+For your own saved evidence choose **8**, then **2**. Supply the snapshot
+(up to 2 MiB), receipt (up to 32 KiB), independently retained lowercase
+SHA-256 of the body and expected chunk size (a power of two from 256 to
+65536). A failed comparison produces no success receipt.
+
+### Set up or resume an operator
+
+**Existing operators** should keep their original `AILEE_HOME` and run
+`"$v" operator-status` first. Protect both the private directory and its backups. A missing or damaged journal needs investigation. Preserve it and
+recover the complete matching state from a trusted backup. Do not initialize
+another identity over it.
+
+For a **disposable first run**, use this subshell in the same terminal. It
+preserves your previous settings. Choose a name like `demo`, type `regtest`,
+review the path, type `create` and press Enter to skip registration.
+
+```sh
+(
+  export AILEE_HOME="$preview/practice"
+  "$v" onboard &&
+  "$v" operator-status &&
+  "$v" dashboard
+)
+```
+
+For an identity you intend to retain, choose an unused absolute path under a
+private, existing parent outside the temporary directory. Leave the final
+directory uncreated. Keep that same `AILEE_HOME` for future sessions. After an
+interruption run `"$v" onboard` again with the same path. Blank answers cancel
+or skip the current step. A confirmed identity survives skipped registration.
+
+Registration is optional. Use only a public native P2WPKH receiving address
+for the selected network. Never paste a seed, password or private key. Setup
+preserves an existing registration. A registered destination does not prove
+wallet control. No operator deposit or Bitcoin fee is required.
+
+### Use the dashboard
+
+| Choose | What happens |
+| --- | --- |
+| 1 or 4 | View local status or reward records. Wallet balance stays unknown. Regtest amounts have no monetary value. |
+| 2 | Create an identity or resume setup. |
+| 7 | Prepare a signed listing locally. Enter drivers in your preferred order, a positive quote per job in satoshis, shared capacity (1–128), lifetime (1–168 hours) and a new file path outside the private home. Review the terms and type `export` to sign. |
+| 6 | Review voluntary submission, renewal and removal. Only the signed public JSON file is intended for sharing. No automatic submission or renewal occurs. |
+| 5 | Check a saved JSON array of signed listings against independently authenticated role keys at a chosen Unix time. Use paths as entered, without shell variables. |
+| 3 | After you type `connect`, check one public HTTPS feed. The local trust file stays on your machine. |
+| 8 or 0 | Replay offline evidence or exit. |
+
+For discovery, enter the trust path when prompted or start with
+`"$v" dashboard --trust /path/to/trusted-keys.json`. See the
+[trust file and wallet-free example](SERVICE_DISCOVERY.md). Unknown issuers,
+duplicate providers or overlapping roles fail the check. Never import trust
+from the feed. An empty catalog establishes no demand information. The summary
+lasts for this session only. An offline replay makes no connection. Failed
+checks clear the previous observation. A successful signature check cannot
+establish freshness or independent administration.
+
+A valid signature binds a listing to a trusted role key. Proposals are local matches at
+the supplied time. Paid work needs a separate agreement with customer funding,
+verified delivery, acceptance and settlement. Discovery cannot accept work,
+credit earnings or spend Bitcoin. The `earned_sat` field in an advanced
+discovery plan counts earnings from that action alone. Local reward totals
+come from the verified journal. When `reward_observations_recorded` is false, the zero
+totals count only the absence of recorded positions. Pending includes
+claimable amounts. Quarantined amounts are separate. Even confirmed records
+reflect only the last observation. Mainnet broadcast remains disabled.
 
 ## What's new in 2.0.2 — Research White Paper & Reproducibility Citation
 
@@ -20,7 +127,9 @@ This documentation and packaging release links the independently hosted, opt-in 
 - [Public JSON feed](https://dfeen87.github.io/AILEE-Service-Directory/feed.json)
 - [Participation and signed listing submission](https://github.com/dfeen87/AILEE-Service-Directory)
 
-### First-time operator setup (optional receiving address)
+### Manual operator setup (historical 2.0.2 example)
+
+For guided 2.1.0 onboarding, use the quick-start above instead. The commands below target a new manual installation. Existing operators must retain their original home.
 
 ```sh
 cargo install ailee-verify --version 2.0.2 --locked
@@ -450,7 +559,9 @@ This complements authenticated execution replay, portable histories, and signed 
 - Deterministic Federated Learning aggregation replay with clipping and explicitly limited proof claims (`verify-federated-round`),
 - Native bounded portable execution history interchange (`verify-history-interchange`) and offline v48 signed custody receipt chains (`verify-custody-chain`) against independently retained pins.
 
-## Installation and quick start
+## Historical 1.9.0 installation
+
+For guided 2.1.0 setup, use the installation instructions at the top of this file.
 
 Use the standalone executable on a verifier-controlled machine; it does not
 need the AILEE runtime, a Python installation, Node.js, or an account. Offline
@@ -477,13 +588,14 @@ requires a separately authorized and qualified configuration change.
 
 ## CLI Usage
 
-Each command accepts `--help` for its flags. Inputs are local artifacts unless
-an explicit HTTPS observation is requested. Obtain public keys, trust digests, retained checkpoints and Bitcoin
+Each command accepts `--help` for its flags. Verification accepts local artifacts.
+Explicit HTTPS observations and node-backed service operations have separate connection requirements. Obtain public keys, trust digests, retained checkpoints and Bitcoin
 tips through an independent channel; never use a pin solely because it
 appears in the evidence being verified.
 
 | Command | Input / purpose | What a successful verdict establishes |
 | --- | --- | --- |
+| `dashboard`, `onboard`, `operator-status` (2.1.0, Unix) | Local prompts, state and optional explicit discovery | Readiness and individual action results only |
 | `inspect-url` | Explicit public HTTPS URL | One bounded TLS-authenticated observation; not publisher truth or historical proof |
 | `inspect-web-snapshot`, `compare-web-snapshots` | Local snapshots and optional body pins | Rehashed content and comparisons, not authenticated historical ordering |
 | `explore` | URL or local snapshot | Structured interactive inspection without SQL |

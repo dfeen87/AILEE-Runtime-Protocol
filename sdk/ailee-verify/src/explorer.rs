@@ -74,7 +74,7 @@ fn emit(out: &mut impl Write, value: &Value) -> Result<()> {
     write_line(out, &terminal_text(&text))
 }
 
-fn prompt(
+pub(crate) fn prompt(
     input: &mut impl BufRead,
     out: &mut impl Write,
     label: &str,
