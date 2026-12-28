@@ -1,5 +1,6 @@
 """Executable integration tests. All wallets, keys and RPC paths are disposable."""
 import concurrent.futures
+import base64
 import copy
 import hashlib
 import json
@@ -93,6 +94,43 @@ class Lab:
         require(p.returncode == 0, (args[:2],p.stderr[:400]))
         return json.loads(p.stdout)
 
+    def peer(self,who,slot,offer):
+        """One loopback exchange with preselected role, slot and out-of-band pin.
+        Each process receives a fresh copy. No path or command is chosen by a peer.
+        Disposable public vectors only. The transport itself supplies no trust.
+        """
+        names=tuple(offer["terms"]["tasks"][slot]["files"])
+        def frame(sock,obj):
+            data=json.dumps(obj,separators=(",",":")).encode()
+            require(0<len(data)<=2000000,"frame size")
+            sock.sendall(len(data).to_bytes(4,"big")+data)
+        def receive(sock):
+            with sock.makefile("rb") as stream:
+                n=int.from_bytes(stream.read(4),"big")
+                require(0<n<=2000000,"frame size")
+                data=stream.read(n)
+                require(len(data)==n,"truncation")
+                return json.loads(data)
+        def worker(server):
+            with server.accept()[0] as peer,tempfile.TemporaryDirectory() as temp:
+                peer.settimeout(20)
+                doc=receive(peer)
+                inputs=Path(temp).resolve()
+                for name in names:
+                    (inputs/name).write_bytes(base64.b64decode(doc["files"][name],validate=True))
+                receipt=self.run(who,"service","work",save(inputs/"request",doc["offer"]),slot,
+                                 "--pin",self.pin,"--evidence",inputs)
+                frame(peer,receipt)
+        with socket.socket() as srv,concurrent.futures.ThreadPoolExecutor(1) as pool:
+            srv.bind(("127.0.0.1",0))
+            srv.listen(1)
+            srv.settimeout(20)
+            worker_task=pool.submit(worker,srv)
+            with socket.create_connection(srv.getsockname(),timeout=20) as sock:
+                frame(sock,dict(offer=offer,files={k:base64.b64encode((self.files/k).read_bytes()).decode() for k in names}))
+                worker_task.result(timeout=25)
+                return receive(sock)
+
     def evidence(self):
         f = self.files
         tasks = []
@@ -146,7 +184,7 @@ class Lab:
             self.reg[who] = reg
             if who != "customer":
                 self.run("customer","service","admit",save(self.root/"registration",reg))
-        self.miner = self.call("getnewaddress",wallet="customer")
+        self.miner = self.call("getnewaddress","","bech32",wallet="customer")
         self.mine(105)
         fund = self.call("sendtoaddress",self.addr["customer"],"0.00100000",wallet="customer")
         self.mine()
@@ -205,7 +243,7 @@ class Lab:
             path.write_bytes(data+b"!")
             work(who,i,fail="damaged "+task["driver"])
             path.write_bytes(data)
-            receipts.append(work(who,i))
+            receipts.append(self.peer(who,i,o))
         delivery = dict(offer=o,receipts=receipts)
         def review(doc,fail=None):
             return self.run("auditor","service","review",save(r/"delivery",doc),*self.opts,fail=fail)
@@ -227,7 +265,7 @@ class Lab:
         self.run("customer","service","tick",offline=True)
         graph = self.run("customer","service","graph",offline=True)
         require(graph["clock"]["journal_entries_checked"]>0 and graph["earned_sat"]==0,graph)
-        print(json.dumps(dict(gate="A",checks=self.checks,quote=quote,graph_head=graph["head"])))
+        print(json.dumps(dict(gate="A",loopback_deliveries=len(receipts),checks=self.checks,quote=quote,graph_head=graph["head"])))
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp, Lab(Path(tmp)) as lab:

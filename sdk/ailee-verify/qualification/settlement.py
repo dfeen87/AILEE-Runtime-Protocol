@@ -63,6 +63,8 @@ class Settlement(Lab):
         self.mine(1)
         claim("alice",fail="shallow claim")
         self.mine(1)
+        self.run("alice","rewards","sync",*args)
+        require(balance()["eligible_for_new_claim_sat"]==38400,balance())
         claims=[race(lambda:claim("alice",raw=True)),claim("bob"),claim("carol")]
         self.checks.append("concurrent claims")
         claim("alice",fail="duplicate claim")
@@ -74,6 +76,11 @@ class Settlement(Lab):
         payout=wallet("prepare",*args,*extra)
         require(payout["fee_sat"]==600 and payout["stage"]=="settlement",payout)
         raw=self.sign(payout)
+        changed=bytearray.fromhex(raw)
+        changed[59]^=1
+        wrong.write_text(changed.hex())
+        wallet("submit",*args,*extra,"--signed",wrong,"--txid",payout["txid"],fail="changed destination or fee")
+        wallet("submit",*args,*extra,"--signed",wrong,"--txid","0"*64,fail="wrong permit")
         # A forwarding client kills the process after Core accepts but before the acknowledgement.
         shim=r/"interrupt"
         shim.write_text("#!/bin/sh\n"+self.cli+' "$@" || exit 1\ncase "$*" in *sendrawtransaction*) kill -9 $PPID;; esac\n')
@@ -119,12 +126,22 @@ class Settlement(Lab):
         require(graph["earned_sat"]==38400 and len(hist["events"])>=5,"reward history")
         save(r/"graph",graph["dual_clock"])
         self.run(None,"verify-dual-clock","--bundle",r/"graph",offline=True)
+        journal=self.run("alice","service","journal",offline=True)
+        def verify_log(log,fail=None):
+            return self.run(None,"service","verify-journal",save(r/"events",log),"--head",graph["head"],
+                            "--key",self.reg["alice"]["identity"]["key"],offline=True,fail=fail)
+        require(verify_log(journal)["verified"],"journal verification")
+        verify_log(journal[:-1],"retained head truncation")
+        corrupt=copy.deepcopy(journal)
+        corrupt[-1]["event"]["payload"]["net_sat"]=1
+        verify_log(corrupt,"tampered reward history")
         if output:
             output.mkdir()
             shutil.copytree(self.files,output/"inputs")
             save(output/"settlement.json",proof)
             save(output/"pins.json",dict(pin=self.pin,tip=tip))
             save(output/"history.json",hist)
+            save(output/"journal.json",journal)
             save(output/"graph.json",graph)
         # Test an independently wallet-signed, higher-fee conflict. No funding substitution.
         active=self.call("getrawtransaction",payout["txid"],"true")["blockhash"]
@@ -135,9 +152,13 @@ class Settlement(Lab):
         replacement=self.call("sendrawtransaction",alternative)
         require(replacement in self.call("getrawmempool") and payout["txid"] not in self.call("getrawmempool"),"replacement")
         require(sync()["state"]=="quarantined" and balance()["net_sat"]==0,"conflict must freeze")
-        self.mine(2)
+        conflict_blocks=self.mine(2)
         submit(payout,raw,*extra,fail="replacement cannot release attempt")
         wallet("proof",*args,*extra,fail="conflicting payment has no valid proof")
+        require(sync()["state"]=="quarantined","confirmed conflict")
+        self.call("invalidateblock",conflict_blocks[0])
+        self.call("reconsiderblock",active)
+        require(self.call("getbestblockhash")==tip and sync()["state"]=="confirmed","original active-chain recovery")
         # A self-payment to a separate fresh wallet must never create earnings.
         self.call("createwallet","testonly")
         addr=self.call("getnewaddress","","bech32",wallet="testonly")
