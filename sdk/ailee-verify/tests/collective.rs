@@ -296,7 +296,47 @@ fn collective_command_is_one_additive_cli_entry() {
         })
         .filter(|cmd| *cmd != "help")
         .collect();
-    assert_eq!(commands.len(), 36);
+    // Keep every release command, including ordering, and enumerate the additions.
+    assert_eq!(commands.len(), 37);
+    assert_eq!(commands[0], "service");
+    assert_eq!(&commands[1..], &[
+        "export-ignite-graph",
+        "verify-ignite-graph",
+        "export-ignite-beacon",
+        "verify-ignite-beacon",
+        "export-web-graph",
+        "verify-web-graph",
+        "export-web-package",
+        "verify-web-package",
+        "benchmark-web-efficiency",
+        "assess-web-energy",
+        "compute-web",
+        "verify-web-computation",
+        "benchmark-web-computation",
+        "explore",
+        "inspect-url",
+        "inspect-web-snapshot",
+        "compare-web-snapshots",
+        "query",
+        "conformance",
+        "verify-public-bundle",
+        "analyze-manifests",
+        "verify-opening",
+        "verify-wire",
+        "verify-bitcoin-anchor",
+        "verify-bridge-anchor",
+        "verify-bridge-pair-anchors",
+        "verify-collective-package",
+        "verify-compact-evidence-pair",
+        "verify-dual-clock",
+        "verify-execution-assertions",
+        "verify-execution-replay",
+        "verify-operator-history",
+        "verify-history-interchange",
+        "verify-custody-transitions",
+        "verify-custody-chain",
+        "verify-federated-round",
+    ]);
     assert_eq!(
         commands
             .iter()

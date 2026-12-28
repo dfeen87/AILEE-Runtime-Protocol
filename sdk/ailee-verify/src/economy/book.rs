@@ -1,0 +1,251 @@
+//! Single-writer, replay-on-open private journal. All derived indexes are ephemeral.
+use super::*;
+use rusqlite::{Connection, OpenFlags};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Event {
+    pub seq: usize,
+    pub prev: String,
+    pub kind: String,
+    pub scope: String,
+    pub payload: Value,
+    pub tip: Option<Value>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Signed {
+    pub event: Event,
+    pub signature: String,
+}
+
+pub(super) struct Book {
+    pub me: Identity,
+    key: SigningKey,
+    db: Connection,
+    pub log: Vec<Signed>,
+    pub head: String,
+}
+fn home() -> Result<PathBuf> {
+    let p = PathBuf::from(
+        env::var_os("AILEE_HOME").ok_or("set AILEE_HOME to an absolute private directory")?,
+    );
+    check(p.is_absolute(), "absolute home required")?;
+    Ok(p)
+}
+fn private(p: &Path) -> Result<()> {
+    let m = fs::symlink_metadata(p)?;
+    check(
+        !m.is_symlink()
+            && m.permissions().mode() & 0o077 == 0
+            && m.uid() == rustix::process::geteuid().as_raw(),
+        "unsafe operator permissions",
+    )
+}
+impl Book {
+    pub fn init(principal: String, network: String) -> Result<Value> {
+        net(&network)?;
+        check(valid_name(&principal), "operator name")?;
+        let p = home()?;
+        fs::DirBuilder::new().mode(0o700).create(&p)?;
+        let mut key = [0; 32];
+        getrandom::getrandom(&mut key).map_err(|_| "OS randomness unavailable")?;
+        let signer = SigningKey::from_bytes(&key);
+        let me = Identity {
+            principal,
+            network,
+            key: hex::encode(signer.verifying_key().as_bytes()),
+        };
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .mode(0o600)
+            .create_new(true)
+            .open(p.join("operator"))?;
+        file.write_all(&serde_json::to_vec(&(&me, key))?)?;
+        file.sync_all()?;
+        let path = p.join("book.sqlite");
+        fs::OpenOptions::new()
+            .write(true)
+            .mode(0o600)
+            .create_new(true)
+            .open(&path)?;
+        let db = Connection::open(path)?;
+        db.execute_batch("CREATE TABLE entries(seq INTEGER PRIMARY KEY, body BLOB NOT NULL);
+        CREATE TRIGGER no_update BEFORE UPDATE ON entries BEGIN SELECT RAISE(ABORT,'immutable'); END;
+        CREATE TRIGGER no_delete BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT,'immutable'); END;")?;
+        drop(db);
+        Self::with(|b| {
+            b.append("init", "", &me, None)?;
+            value(&me)
+        })
+    }
+    pub fn with(f: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
+        let p = home()?;
+        private(&p)?;
+        private(&p.join("operator"))?;
+        private(&p.join("book.sqlite"))?;
+        let (me, seed): (Identity, [u8; 32]) = load(&p.join("operator"))?;
+        let key = SigningKey::from_bytes(&seed);
+        check(
+            hex::encode(key.verifying_key().as_bytes()) == me.key,
+            "wrong signer",
+        )?;
+        let db = Connection::open_with_flags(
+            p.join("book.sqlite"),
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(15))?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; BEGIN IMMEDIATE;")?;
+        let mut head = id("genesis", &me)?;
+        let mut log = vec![];
+        {
+            let mut stmt = db.prepare("SELECT seq,body FROM entries ORDER BY seq")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let buf: Vec<u8> = row.get(1)?;
+                let s: Signed = serde_json::from_slice(&buf)?;
+                check(
+                    s.event.seq == log.len() + 1
+                        && s.event.seq as i64 == row.get::<_, i64>(0)?
+                        && s.event.prev == head,
+                    "broken journal",
+                )?;
+                verify(&me.key, "event", &s.event, &s.signature)?;
+                head = id("link", &s)?;
+                log.push(s);
+            }
+        }
+        let mut b = Self {
+            me,
+            key,
+            db,
+            log,
+            head,
+        };
+        let result = f(&mut b)?;
+        b.db.execute_batch("COMMIT")?;
+        Ok(result)
+    }
+    pub fn sign(&self, label: &str, v: &impl Serialize) -> Result<String> {
+        Ok(hex::encode(self.key.sign(&bytes(label, v)?).to_bytes()))
+    }
+    pub fn append(
+        &mut self,
+        kind: &str,
+        scope: &str,
+        payload: &impl Serialize,
+        tip: Option<Value>,
+    ) -> Result<()> {
+        let event = Event {
+            seq: self.log.len() + 1,
+            prev: self.head.clone(),
+            kind: kind.into(),
+            scope: scope.into(),
+            payload: value(payload)?,
+            tip,
+        };
+        let signature = self.sign("event", &event)?;
+        let signed = Signed { event, signature };
+        self.db.execute(
+            "INSERT INTO entries VALUES (?1,?2)",
+            rusqlite::params![signed.event.seq as i64, serde_json::to_vec(&signed)?],
+        )?;
+        self.head = id("link", &signed)?;
+        self.log.push(signed);
+        Ok(())
+    }
+    pub fn last(&self, kind: &str, scope: &str) -> Option<&Value> {
+        self.log
+            .iter()
+            .rev()
+            .find(|s| s.event.kind == kind && s.event.scope == scope)
+            .map(|s| &s.event.payload)
+    }
+    pub fn registration(&self) -> Result<Registration> {
+        let r: Registration = serde_json::from_value(
+            self.last("register", "")
+                .ok_or("registration required")?
+                .clone(),
+        )?;
+        r.validate(&self.me.network)?;
+        check(r.identity == self.me, "identity mismatch")?;
+        Ok(r)
+    }
+    pub fn enroll(&mut self, address: String, rotate: bool) -> Result<Value> {
+        destination(&self.me.network, &address)?;
+        let generation = match self.last("register", "") {
+            None => 1,
+            Some(_) => {
+                check(rotate, "explicit rotation required")?;
+                self.registration()?
+                    .generation
+                    .checked_add(1)
+                    .ok_or("generation")?
+            }
+        };
+        let r = Registration {
+            identity: self.me.clone(),
+            generation,
+            signature: self.sign("registration", &(&self.me, generation, &address))?,
+            address,
+        };
+        self.append("register", "", &r, None)?;
+        value(&r)
+    }
+    pub fn matches(&self, r: &Registration) -> Result<()> {
+        check(&self.registration()? == r, "stale or unregistered operator")
+    }
+    pub fn authority(&self, t: &Terms) -> Result<()> {
+        self.matches(&t.customer)?;
+        for r in t.members() {
+            check(
+                self.last("admit", &r.identity.principal) == Some(&value(r)?),
+                "unapproved or stale generation",
+            )?;
+        }
+        Ok(())
+    }
+    pub fn reserved(&self, t: &Terms, pin: &str) -> Result<()> {
+        check(
+            self.last("reserve", &t.funding) == Some(&json!(pin)),
+            "funding not reserved",
+        )
+    }
+    pub fn graph(&self) -> Result<Value> {
+        let mut prev = hash(b"AILEE_DUAL_CLOCK_JOURNAL_GENESIS_V39B");
+        let mut journal = vec![];
+        let mut edges = vec![];
+        for s in &self.log {
+            let e = &s.event;
+            let link = id("link", s)?;
+            edges.push(
+                json!({"tick":e.seq,"parent":e.prev,"node":link,"kind":e.kind,"request":e.scope,
+                         "checkpoint":e.payload.get("root"),"state":e.payload.get("state")}),
+            );
+            if let Some(t) = &e.tip {
+                let seq = journal.len() + 1;
+                let tick = e.seq;
+                let height = t["blocks"].as_u64().ok_or("height")?;
+                let block = t["bestblockhash"].as_str().ok_or("block")?;
+                let parent = t["parent"].as_str().ok_or("parent")?;
+                let work = t["chainwork"].as_str().ok_or("work")?;
+                let network = &self.me.network;
+                let entry=hash(format!("AILEE_OBS_V1|{prev}|{seq}|core|{seq}|{tick}|{height}|{block}|{parent}|{work}|1|{network}|1|VALIDATED|OBSERVED|{link}").as_bytes());
+                journal.push(json!({"prev_entry_hash":prev,"entry_hash":entry,"journal_seq":seq,"source":"core","source_seq":seq,
+                    "observed_at_fast_tick":tick,"block":{"height":height,"block_hash":block,"prev_block_hash":parent,
+                    "chainwork":work,"confirmations":1,"chain_name":network,"connected":true},
+                    "validation_status":"VALIDATED","freshness":"OBSERVED","detail":link}));
+                prev = entry;
+            }
+        }
+        let bundle = json!({"journal_entries":journal});
+        let clock = if journal.is_empty() {
+            Value::Null
+        } else {
+            ailee_verify::dual_clock::verify_dual_clock_bundle(&bundle)?
+        };
+        Ok(json!({"head":self.head,"edges":edges,"clock":clock,"dual_clock":bundle,"earned_sat":0}))
+    }
+}
