@@ -30,10 +30,10 @@ class Settlement(Lab):
             return self.run("customer","wallet",*a,**kw)
         def policy(fee):
             wallet("policy","--max-fee-sat",fee,"--max-debit-sat",100000,"--max-rate",5,"--min-depth",2)
-        def submit(plan,raw,*extra,**kw):
+        def submit(plan,signed_bytes,*extra,**kw):
             path=r/plan["txid"]
             if not path.exists():
-                path.write_text(raw)
+                path.write_text(signed_bytes)
             return wallet("submit",*args,*extra,"--signed",path,"--txid",plan["txid"],**kw)
         def balance(who="alice"):
             return self.run(who,"rewards","balance",offline=True)
@@ -56,7 +56,9 @@ class Settlement(Lab):
         wrong=r/"bad"
         wrong.write_text(signed[:-12]+"ff"+signed[-10:])
         wallet("submit",*args,"--signed",wrong,"--txid",anchor["txid"],fail="wrong signature")
-        submit(anchor,signed)
+        (r/anchor["txid"]).write_text(signed)
+        race(lambda:submit(anchor,signed,raw=True))
+        self.checks.append("concurrent anchor payouts")
         submit(anchor,signed,fail="duplicate anchor")
         self.mine(1)
         claim("alice",fail="shallow claim")
@@ -90,6 +92,7 @@ class Settlement(Lab):
         self.call("invalidateblock",blocks[0])
         require(sync()["state"]!="confirmed" and balance()["confirmed_sat"]==0,"reorg")
         submit(payout,raw,*extra,fail="reorg retry")
+        self.miner=self.call("getnewaddress",wallet="customer")
         self.mine(3)
         tip=self.call("getbestblockhash")
         def verify(proof,fail=None):
@@ -123,7 +126,39 @@ class Settlement(Lab):
             save(output/"pins.json",dict(pin=self.pin,tip=tip))
             save(output/"history.json",hist)
             save(output/"graph.json",graph)
-        print(json.dumps(dict(gate="B",checks=self.checks,proof=checked,received_sat=actual,
+        # Test an independently wallet-signed, higher-fee conflict. No funding substitution.
+        active=self.call("getrawtransaction",payout["txid"],"true")["blockhash"]
+        self.call("invalidateblock",active)
+        conflict=self.call("createrawtransaction",json.dumps([dict(txid=anchor["txid"],vout=0)]),
+                           json.dumps({self.addr["customer"]:"0.00097000"}))
+        alternative=self.call("signrawtransactionwithwallet",conflict,wallet="customer")["hex"]
+        replacement=self.call("sendrawtransaction",alternative)
+        require(replacement in self.call("getrawmempool") and payout["txid"] not in self.call("getrawmempool"),"replacement")
+        require(sync()["state"]=="quarantined" and balance()["net_sat"]==0,"conflict must freeze")
+        self.mine(2)
+        submit(payout,raw,*extra,fail="replacement cannot release attempt")
+        wallet("proof",*args,*extra,fail="conflicting payment has no valid proof")
+        # A self-payment to a separate fresh wallet must never create earnings.
+        self.call("createwallet","testonly")
+        addr=self.call("getnewaddress","","bech32",wallet="testonly")
+        self.run("testonly","service","init","testonly","--network","regtest")
+        def test(*a,**kw):
+            return self.run("testonly","wallet",*a,**kw)
+        test("register",addr)
+        request=test("test-request","--amount-sat",5000,"--rate",2)
+        require(request["estimated_fee_sat"]==282 and request["reward_sat"]==0,"preview")
+        tx=self.call("sendtoaddress",addr,"0.00005000",wallet="customer")
+        test("reconcile-test",tx,"--tip",self.call("getbestblockhash"),fail="unconfirmed test")
+        self.mine(3)
+        view=test("discover","testonly")
+        require(view["receipts"][0]["txid"]==tx and view["receipts"][0]["sat"]==5000,"watch-only view")
+        current=self.call("getbestblockhash")
+        test("reconcile-test",tx,"--tip","0"*64,fail="wrong active test tip")
+        receipt=test("reconcile-test",tx,"--tip",current)
+        require(receipt["received_sat"]==5000 and receipt["reward_sat"]==0 and balance("testonly")["net_sat"]==0,"test is not income")
+        test("reconcile-test",tx,"--tip",current,fail="repeat self-funded test")
+        require(test("verify-test",tx,"--tip",current,offline=True)["received_sat"]==5000,"offline test verification")
+        print(json.dumps(dict(gate="B",self_funded_test=receipt,conflict_txid=replacement,checks=self.checks,proof=checked,received_sat=actual,
              funding_fee_outside_budget_sat=self.funding_fee,participant_cost_sat=99000+self.funding_fee)))
 
 if __name__=="__main__":
