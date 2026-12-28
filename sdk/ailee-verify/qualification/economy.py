@@ -169,6 +169,22 @@ class Lab:
         spoof = copy.deepcopy(t)
         spoof["operators"][0]["address"] = self.addr["bob"]
         offer(spoof,"recipient substitution")
+        # Explicit customer approval fences even an otherwise valid key with an old address.
+        new_addr = self.call("getnewaddress","","bech32",wallet="alice")
+        self.run("alice","service","enroll",new_addr,fail="implicit rotation")
+        rotated = self.run("alice","service","enroll",new_addr,"--rotate")
+        self.run("customer","service","admit",save(r/"registration",rotated))
+        self.run("customer","service","admit",save(r/"registration",self.reg["alice"]),fail="stale admission")
+        offer(t,"retired generation")
+        self.addr["alice"]=new_addr
+        self.reg["alice"]=rotated
+        t["operators"][0]=rotated
+        self.run("customer","service","quote",save(r/"terms",dict(t,min_payout_sat=50000)),fail="uneconomic")
+        for consent in [False,True]:
+            for delta in [0,1,4,7,1000000]:
+                terms=dict(t,share_savings=consent,funded_sat=t["funded_sat"]+delta)
+                q=self.run(None,"service","quote",save(r/"terms",terms),offline=True)
+                require(q["shared_sat"]==1600*consent and q["refund_sat"]==2600-1600*consent+delta,q)
         o = offer(t)
         self.pin = o["pin"]
         self.opts = ["--pin",self.pin,"--evidence",self.files]
