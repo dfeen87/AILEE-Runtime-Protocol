@@ -83,3 +83,60 @@ signature, not a re-interpretation of a previous package.
 
 This is an **offline research recipient**, not the released Rust verifier.
 Its trust policy, membership limit, and native checkpoint model are unchanged.
+
+## Authenticated peer exchange (single-host qualification)
+
+The optional `collective-peer/1` transport transfers exactly one already
+reviewed immutable package over mutually authenticated TLS 1.3. Each side
+locally provisions its own CA, certificate/key and the exact SHA-256 digest
+of the remote DER certificate. The recipient must separately retain the
+policy, aggregate commitment, review and exact package pins. Neither TLS
+credentials nor a matching package establish administrative independence.
+
+The listener is deliberately IPv4 loopback-only, ephemeral and one-request;
+no public listener, discovery, automatic enrollment, remote writes, retry,
+or background server. Bounds apply to every frame, and one monotonic
+deadline covers connection, TLS handshake, request/response and replay.
+The recipient generates a fresh random challenge; the response must echo
+it and match the exact requested digest. This authenticates the transport
+exchange, not the age of the underlying historical checkpoints. A repeated
+read of the same digest creates no additional unique history or fee credit.
+
+A locally provisioned provider can run:
+
+```sh
+python -B -m research.collective.peer_transport serve \
+  --plan provider-plan.json --package collective.bin \
+  --ca ca.pem --cert provider.pem --key provider.key \
+  --peer-cert-pin "$RECIPIENT_CERT_SHA" \
+  --policy-pin "$POLICY_SHA" --commitment-pin "$COMMITMENT_SHA" \
+  --review-pin "$REVIEW_SHA" --package-pin "$PACKAGE_SHA"
+```
+
+The first line announces its ephemeral port (not a verification result).
+The recipient uses its own plan and trust inputs:
+
+```sh
+mkdir -m 700 retained
+python -B -m research.collective.peer_transport fetch \
+  --port "$PORT" --plan recipient-plan.json \
+  --ca ca.pem --cert recipient.pem --key recipient.key \
+  --peer-cert-pin "$PROVIDER_CERT_SHA" \
+  --policy-pin "$POLICY_SHA" --commitment-pin "$COMMITMENT_SHA" \
+  --review-pin "$REVIEW_SHA" --package-pin "$PACKAGE_SHA" \
+  --retain retained/collective.bin
+```
+
+The optional retained path is an existing private 0700 directory plus a
+new filename. The package is independently replayed before exclusive,
+fsynced, read-only retention. An existing file is never overwritten; a
+late or interrupted local write may require offline reinspection instead
+of assuming success. The preserved bytes are not an operational receipt.
+No wallet or Bitcoin transactions are involved. All positive fee outputs
+are the same modeled estimates from the offline lab.
+
+Separate independently administered hosts, credential/identity binding,
+rotation, enrollment, durable receiver monotonic state, rolling selection
+retirement and production transport review are prerequisites for a network
+deployment. This transport is a Python research entry point, not a claim
+that the released Rust crate performs distributed anchoring.
