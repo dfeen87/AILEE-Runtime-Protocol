@@ -105,6 +105,8 @@ def _inspect(plan, p, offer):
             and selected["checkpoint_count"] == x["count"] and selected["root"] == x["root"]
             and selected["external_tip_hash"] == x["external_tip_hash"]
             and selected["external_tip_height"] == x["external_height"], "ineligible prefix")
+    from . import native_profile
+    native_profile.check(offer)
     age = x["tick"]-x["checkpoints"][0]["fast_tick_index"]
     require(age <= p.max_age, "age")
     body = dict(member=p.member, generation=plan.generation, round=plan.round_id, scope=p.scope,

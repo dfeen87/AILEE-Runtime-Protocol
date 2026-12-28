@@ -5,6 +5,8 @@ exact peer certificate pin. Both sides independently replay the package.
 No public listener, automatic discovery, remote writes or signing authority.
 """
 import argparse
+from cryptography import x509
+from cryptography.x509.oid import ExtendedKeyUsageOID as EKU
 from dataclasses import dataclass
 import math
 import os
@@ -42,7 +44,7 @@ def context(config, server):
     if not server:
         ctx.check_hostname = True
     ctx.load_verify_locations(cafile=os.fspath(config.ca_file))
-    ctx.load_cert_chain(certfile=os.fspath(config.cert_file), keyfile=os.fspath(config.key_file))
+    ctx.load_cert_chain(certfile=os.fspath(config.cert_file), keyfile=os.fspath(config.key_file),password=b"")
     return ctx
 
 
@@ -91,6 +93,24 @@ def verify_peer(sock,config):
                and cv.sha(cert)==config.peer_cert_sha256,"peer certificate pin")
 
 
+    leaf = x509.load_der_x509_certificate(cert)
+    role = EKU.CLIENT_AUTH if sock.server_side else EKU.SERVER_AUTH
+    try:
+        ext = leaf.extensions.get_extension_for_class
+        cv.require(not ext(x509.BasicConstraints).value.ca
+                   and list(ext(x509.ExtendedKeyUsage).value) == [role], "peer role")
+    except (x509.ExtensionNotFound, x509.DuplicateExtension):
+        raise cv.ViewRefused("peer role") from None
+
+
+def finish(tls, end):
+    # Do not accept a valid prefix followed by a second application frame.
+    cv.require(tls.pending() == 0, "extra peer data")
+    tls.settimeout(remaining(end))
+    tls.unwrap().close()
+    remaining(end)
+
+
 def request_fields(policy,commitment,review,package,nonce):
     cv.require(all(ad.digest_pin(x) for x in (policy,commitment,review,package,nonce)),
                "request pins")
@@ -131,7 +151,7 @@ def serve_one(sock,config,plan,policy,commitment,review,package,blob,*,timeout=5
             response=cv.canonical(dict(profile=PROFILE,nonce=req["nonce"],package=package))
             send_frame(tls,response,CONTROL,end)
             send_frame(tls,blob,i.MAX_PACKAGE,end)
-            remaining(end)
+            finish(tls,end)
     return True
 
 
@@ -154,6 +174,7 @@ def fetch(port,config,plan,policy,commitment,review,package,*,timeout=5,retain=N
                        "response scope")
             blob=recv_frame(tls,i.MAX_PACKAGE,end)
             cv.require(cv.sha(blob)==package,"received package pin")
+            finish(tls,end)
     result=i.verify_package(plan,policy,commitment,review,blob)
     remaining(end)
     if retain is not None:
@@ -161,6 +182,8 @@ def fetch(port,config,plan,policy,commitment,review,package,*,timeout=5,retain=N
         with files.directory_lock(retain.parent,timeout=0,deadline=end):
             remaining(end)
             files.atomic_write_new_mode(retain,blob,0o400)
+            saved = files.read_checked_file(retain,i.MAX_PACKAGE,allowed_modes={0o400})[0]
+            cv.require(saved == blob,"retention changed")
     remaining(end)
     return dict(result,transport_profile=PROFILE,transport_peer_authenticated=True,
                 transport_peer_certificate_sha256=config.peer_cert_sha256,

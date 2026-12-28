@@ -225,3 +225,20 @@ def test_two_process_recipient_retains_exact_package(case,tmp_path):
 
 def test_dual_role_leaf_refused(case):
     assert exchange(case,guest="both") == (None,None)
+
+
+def test_second_request_cannot_complete(case):
+    from . import peer_transport as p
+    plan,pins,blob,leaves=case
+    server,client=configs(leaves,"b")
+    with p.listener() as listener,ThreadPoolExecutor(max_workers=1) as pool:
+        future=pool.submit(p.serve_one,listener,server,plan,*pins,blob,timeout=2)
+        end=time.monotonic()+2
+        with socket.create_connection((p.LOOPBACK,listener.getsockname()[1]),timeout=2) as raw:
+            with p.context(client,False).wrap_socket(raw,server_hostname=p.LOOPBACK) as tls:
+                req=cv.canonical(p.request_fields(*pins,"ab"*32))
+                tls.sendall((len(req).to_bytes(4,"big")+req)*2)
+                p.recv_frame(tls,p.CONTROL,end)
+                assert p.recv_frame(tls,i.MAX_PACKAGE,end)==blob
+        with pytest.raises((OSError,cv.ViewRefused)):
+            future.result(timeout=3)

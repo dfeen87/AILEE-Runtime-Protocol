@@ -6,6 +6,7 @@ does not contain a trust policy, wallet, transaction or operational permit.
 import argparse
 from dataclasses import asdict, fields
 import os
+from pathlib import Path
 import stat
 import sys
 
@@ -82,7 +83,18 @@ def verify_package(plan, policy_pin, commitment_pin, expected_review, raw):
 def read_file(path, maximum):
     # No symlinks, pipes or unbounded reads. Content is validated against
     # separately retained digests after reading; fstat also detects mutation.
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    parts = (Path.cwd()/path).parts
+    cv.require(len(parts) >= 2 and parts[0] == "/" and ".." not in parts, "file path")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    parent = os.open("/", flags | os.O_DIRECTORY)
+    try:
+        for part in parts[1:-1]:
+            child = os.open(part, flags | os.O_DIRECTORY, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        fd = os.open(parts[-1], flags, dir_fd=parent)
+    finally:
+        os.close(parent)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
         cv.require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= maximum, "file bounds")
