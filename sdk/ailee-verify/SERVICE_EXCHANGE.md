@@ -265,3 +265,31 @@ The text is a readable rendering. Recreate it from the signed receipt and
 your own approvals whenever authenticity matters. Review records remain
 local. Public availability, capture history, control of a website and
 payment all require separate evidence.
+
+## Bitcoin and local continuity
+
+The signed order pins the exact manifest. Local admission and decisions live
+in the service book, whose sequence advances per committed event. A delivery
+binds its authorization, attempt tick and signed link, and full report digest.
+The completion event and recipient review are separate later records. A tick,
+a signed link and a checkpoint root are not Bitcoin inclusion proofs.
+
+The graph preserves the original observation bundle if its chainwork check
+fails. The clock then reports verified=false and the error code. The local
+tick still commits. Use verify-dual-clock for strict historical replay. A
+positive inclusion claim needs a matching proof and independently retained
+mainnet tip for an overall verified verdict. The caller's confirmation floor
+also applies to inclusion claims before settlement qualification.
+
+The legacy graph field earned_sat now reports only last-observed confirmed
+native positions, excluding claimable, pending and quarantined entries. It
+returns zero without a consistent observation clock. A zero is no assurance
+of absence. The balance field net_sat still includes pending amounts. Neither
+is a fresh payment check. Recheck the exact grant, anchor and payout against
+an independently selected active tip after outages or reorganizations.
+
+The exchange does not anchor its own orders. A Web package may carry a
+separately checked historical proof. Collective replay checks the ordered
+manifest and one historical regtest carrier under the supplied pins. Neither
+anchors this delivery. Only the separate funded batch flow constructs an
+anchor for an accepted grant. No per-tick or per-order transaction is needed.

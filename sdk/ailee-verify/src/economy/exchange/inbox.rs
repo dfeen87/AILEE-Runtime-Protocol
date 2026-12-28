@@ -65,7 +65,7 @@ fn summary(out: &mut impl Write, v: &Value) -> Result<()> {
         .ok_or("settlements")?;
     writeln!(
         out,
-        "Native settlement history | separate batches | last local observations only"
+        "Native settlement history | separate batches | last local observations only. Pending and claimable amounts are unconfirmed."
     )?;
     if records.is_empty() {
         writeln!(
@@ -92,7 +92,7 @@ fn summary(out: &mut impl Write, v: &Value) -> Result<()> {
     } else {
         writeln!(
             out,
-            "Last Bitcoin observation at tick {} | height {} | {}",
+            "Last recorded Bitcoin observation at tick {} | height {} | {} | no live check",
             tip["tick"], tip["height"], tip["hash"]
         )?;
     }

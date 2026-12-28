@@ -256,7 +256,7 @@ impl Jobs {
                 _ => None
             }
         }).collect();
-        let checkpoint = b.log.iter().rev().find_map(|s| {
+        let observation = b.log.iter().rev().find_map(|s| {
             s.event
                 .tip
                 .as_ref()
@@ -264,7 +264,7 @@ impl Jobs {
         });
         Ok(
             json!({"head":b.head,"tick":b.log.len(),"operator":b.me.key,"network":b.me.network,
-            "orders":orders,"funding_status":"unfunded_rehearsal","funding_verified":false,"earned_sat":0,"last_bitcoin_observation":checkpoint,
+            "orders":orders,"funding_status":"unfunded_rehearsal","funding_verified":false,"earned_sat":0,"last_bitcoin_observation":observation,
             "native_settlement_records":settlements,"live_settlement_checked":false}),
         )
     }
