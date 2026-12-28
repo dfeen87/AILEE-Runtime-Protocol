@@ -17,6 +17,7 @@ use std::{
 };
 mod book;
 mod core;
+mod discovery;
 mod payment;
 mod proof;
 mod receiving;
@@ -369,6 +370,16 @@ pub struct Replay {
 }
 #[derive(Subcommand)]
 pub enum Service {
+    /// Plan matches from explicitly supplied opt-in request and capability catalogs.
+    Discover {
+        #[arg(long)]
+        requests: PathBuf,
+        #[arg(long)]
+        providers: PathBuf,
+        /// Caller-supplied Unix time for deterministic expiry filtering.
+        #[arg(long)]
+        at: u64,
+    },
     Init {
         principal: String,
         #[arg(long)]
@@ -424,6 +435,11 @@ pub enum Service {
 }
 pub fn run(cmd: Service) -> Result<Value> {
     match cmd {
+        Service::Discover {
+            requests,
+            providers,
+            at,
+        } => discovery::plan(&requests, &providers, at),
         Service::Init { principal, network } => Book::init(principal, network),
         Service::VerifyJournal { path, key, head } => book::verify_journal(&path, &key, &head),
         Service::Quote { terms } => value(&load::<Terms>(&terms)?.quote()?),
