@@ -307,3 +307,84 @@ fn guided_own_evidence_verifies_only_the_expected_input_and_workload() {
     assert!(!s.contains("PASS: snapshot bytes match"));
     assert!(!s.contains("Receipt SHA-256:"));
 }
+
+#[test]
+fn listing_wizard_rejects_duplicate_drivers_before_any_export() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("operator");
+    assert!(cli(
+        Some(&h),
+        &["service", "init", "alice", "--network", "regtest"],
+        ""
+    )
+    .status
+    .success());
+    let o = cli(Some(&h), &["dashboard"], "7\nweb,web\n");
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("invalid or duplicate driver"));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("Signed listing exported"));
+}
+
+#[test]
+fn overview_counts_proposals_only_for_the_matching_operator_key() {
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let provider = d.path().join("provider");
+    let requester = d.path().join("requester");
+    let worker = cli(
+        Some(&provider),
+        &["service", "init", "worker", "--network", "regtest"],
+        "",
+    );
+    let buyer = cli(
+        Some(&requester),
+        &["service", "init", "buyer", "--network", "regtest"],
+        "",
+    );
+    let wk: Value = serde_json::from_slice(&worker.stdout).unwrap();
+    let bk: Value = serde_json::from_slice(&buyer.stdout).unwrap();
+    let p = d.path().join("provider.json");
+    let r = d.path().join("requester.json");
+    fs::write(&p,json!({"kind":"provider","entry":{"provider_id":wk["key"],"opt_in":true,"expires_at":20,"capacity":1,"offers":[{"driver":"web","quote_sat":1000}]}}).to_string()).unwrap();
+    fs::write(&r,json!({"kind":"request","entry":{"request_id":"ab".repeat(32),"driver":"web","evidence_sha256":"cd".repeat(32),"max_quote_sat":1000,"expires_at":20,"opt_in":true}}).to_string()).unwrap();
+    let signed: Vec<Value> = [
+        (provider.as_path(), p.as_path()),
+        (requester.as_path(), r.as_path()),
+    ]
+    .iter()
+    .map(|(home, path)| {
+        let o = cli(
+            Some(home),
+            &[
+                "service",
+                "sign-listing",
+                path.to_str().unwrap(),
+                "--issued-at",
+                "1",
+            ],
+            "",
+        );
+        assert!(o.status.success());
+        serde_json::from_slice(&o.stdout).unwrap()
+    })
+    .collect();
+    let feed = d.path().join("feed.json");
+    let trust = d.path().join("trust.json");
+    fs::write(&feed, json!(signed).to_string()).unwrap();
+    fs::write(&trust,json!({"version":"ailee-discovery-trust/1","network":"regtest","requesters":[bk["key"]],"providers":[wk["key"]]}).to_string()).unwrap();
+    let input = format!("5\n{}\n10\n1\n0\n", feed.display());
+    for (home, count) in [(&provider, 1), (&requester, 0)] {
+        let o = cli(
+            Some(home),
+            &["dashboard", "--trust", trust.to_str().unwrap()],
+            &input,
+        );
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let text = String::from_utf8(o.stdout).unwrap();
+        assert!(text.contains("Catalog proposals at reference time: 1"));
+        assert!(text.contains(&format!(
+            "Proposals for this operator at reference time: {count}"
+        )));
+        assert!(text.contains("\"funding_verified\": false"));
+    }
+}

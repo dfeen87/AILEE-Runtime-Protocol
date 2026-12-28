@@ -7,7 +7,8 @@ Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Speci
 ## Guided operator interface (2.1 research candidate)
 
 The candidate adds a private setup wizard, an offline operator readiness report,
-and a menu-driven view of service discovery and recorded compensation. The
+and a menu-driven view of service discovery, signed listings, recorded compensation,
+and the first offline evidence replay. The
 released 2.0.2 package does not yet include these candidate commands.
 
 For a new local identity, choose a private path and run:
@@ -36,9 +37,29 @@ ailee-verify dashboard --trust /path/to/trusted-keys.json
 
 Choose menu option 3 and confirm the single HTTPS observation, or option 5
 to replay a locally archived signed feed at an explicit reference time.
-Option 4 displays the last recorded rewards; it does not query a Bitcoin wallet.
-No directory fetch occurs at startup. Discovery retains no stale plan and
-cannot authorize work, establish independent customer funding, accept jobs,
+Option 1 combines local readiness, last-observed rewards and the last
+directory check, including proposals for the local public service key. This
+is a session-local observation, not persistent peer connectivity or proof of
+freshness. Failed checks clear the previous observation summary. Option 4
+shows recorded rewards without querying a Bitcoin wallet.
+
+Option 7 guides the local creation of an opt-in signed provider listing:
+select one or more of the five drivers, indicative quotes, shared slot capacity,
+and expiry (1–168 hours). The wizard previews the terms and requests explicit
+confirmation before exporting a new file. It does not overwrite existing
+files, transmit the listing, or include a receiving address or signer secret.
+Submit the reviewed public listing through the directory's opt-in process.
+
+Option 8 provides a complete offline first-verification tutorial using a
+bundled synthetic web snapshot and receipt. It performs native deterministic
+replay against the known fixture digest; the bundled digest is not independent
+external evidence. Alternatively, provide a saved snapshot, receipt, expected
+body digest and independently selected workload chunk size for local replay.
+Neither mode proves the historical origin, publisher assertions, physical
+execution, or Bitcoin anchoring.
+
+No directory fetch occurs at startup. Discovery retains no executable plan
+and cannot authorize work, establish independent customer funding, accept jobs,
 publish listings, or broadcast payments. Advanced commands remain available
 unchanged. See [SERVICE_DISCOVERY.md](SERVICE_DISCOVERY.md) for trust setup.
 
