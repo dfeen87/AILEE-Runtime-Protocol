@@ -356,10 +356,13 @@ mod exchange_tests {
     fn projected_batch_observations_remain_separate_from_exchange_work() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
-        Book::initialize(dir.path(), "fixture".into(), "regtest".into()).unwrap();
+        // macOS TMPDIR may contain the /var -> /private/var platform alias.
+        // Match the production home() path resolution before SQLite NOFOLLOW.
+        let path = dir.path().canonicalize().unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        Book::initialize(&path, "fixture".into(), "regtest".into()).unwrap();
         // Synthetic observations only. No wallet or RPC.
-        Book::open(dir.path(),Access::Update,|b|{
+        Book::open(&path,Access::Update,|b|{
             let pin="ab".repeat(32);
             b.append("claim",&pin,&json!({"signature":"private-test-data"}),None)?;
             b.append("position",&pin,&json!({"state":"pending","net_sat":30,"txid":"cd".repeat(32),"funding":"private-test-data"}),
@@ -367,7 +370,7 @@ mod exchange_tests {
             b.append("tick","",&0,None)?;
             Ok(Value::Null)
         }).unwrap();
-        let v = Book::open(dir.path(), Access::Inspect, |b| exchange::inbox_view(b)).unwrap();
+        let v = Book::open(&path, Access::Inspect, |b| exchange::inbox_view(b)).unwrap();
         assert_eq!(v["tick"], 4);
         assert_eq!(v["last_bitcoin_observation"]["tick"], 3);
         assert_eq!(v["native_settlement_records"][0]["state"], "pending");
@@ -385,9 +388,10 @@ mod clock_review {
 
     fn fixture(f: impl FnOnce(&mut Book) -> Result<Value>) -> Result<Value> {
         let d = tempfile::tempdir()?;
-        fs::set_permissions(d.path(), fs::Permissions::from_mode(0o700))?;
-        Book::initialize(d.path(), "clock".into(), "regtest".into())?;
-        Book::open(d.path(), Access::Update, f)
+        let path = d.path().canonicalize()?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        Book::initialize(&path, "clock".into(), "regtest".into())?;
+        Book::open(&path, Access::Update, f)
     }
     fn tip(work: u8) -> Value {
         json!({"blocks":123,"bestblockhash":format!("{work:064x}"),"parent":"ab".repeat(32),"chainwork":format!("{work:064x}")})
