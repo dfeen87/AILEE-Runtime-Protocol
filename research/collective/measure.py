@@ -1,5 +1,5 @@
 """Paired, bounded offline benchmark. All multiprocessing IPC is trusted local test plumbing."""
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 from math import ceil
 import multiprocessing
@@ -17,10 +17,41 @@ def pin(batch):
     return m.digest("manifest", json.loads(batch.manifest))
 
 
+def export(batch):
+    """Local archive of public bytes. No trust inputs or authority in the frame."""
+    parts = [batch.manifest]
+    for offer, proof in zip(batch.offers, batch.proofs, strict=True):
+        parts.extend([offer.raw, offer.meta, offer.envelope, proof])
+    return b"".join(len(x).to_bytes(4,"big")+x for x in parts)
+
+
+def replay(plan, retained, commitment, data):
+    m.bounded(data, 1400000)
+    cv.require(m.policy(plan) == retained, "local policy pin")
+    pos = 0
+
+    def take(limit=m.LIMIT):
+        nonlocal pos
+        cv.require(pos+4 <= len(data), "truncated length")
+        n = int.from_bytes(data[pos:pos+4], "big")
+        pos += 4
+        cv.require(0 < n <= limit and pos+n <= len(data), "frame")
+        pos += n
+        return data[pos-n:pos]
+
+    manifest = take()
+    offers, paths = [], []
+    for _ in plan.roster:
+        offers.append(m.Offer(take(262144), take(65536), take()))
+        paths.append(take())
+    cv.require(pos == len(data), "trailing bytes")
+    return m.verify(plan, m.Batch(tuple(offers), manifest, tuple(paths)), commitment)
+
+
 def size(batch):
     evidence = sum(len(x.raw)+len(x.meta)+len(x.envelope) for x in batch.offers)
     paths = [len(x) for x in batch.proofs]
-    return dict(source=evidence, manifest=len(batch.manifest), proofs=paths,
+    return dict(source=evidence, framed=len(export(batch)), manifest=len(batch.manifest), proofs=paths,
                 total=evidence+sum(paths)+len(batch.manifest))
 
 
@@ -108,9 +139,8 @@ def scenarios(n):
                                      (case == "withheld" and group[-1][0] == names[-1]))
                     # Both arms use the same scheduled cutoff for a preselected cohort.
                     # A solo quote with a matched peer group is immediately eligible.
-                    state, order = m.schedule(group, step, rate, available, busy)
-                    if state == "wait" and n >= 2 and arm == "separate":
-                        state, order = "ready", (group[0][0],)
+                    state, order = m.schedule(group, step, rate, available, busy,
+                                              voluntary_wait=(arm == "batch" or n == 1))
                     log.append(dict(t=step, members=[row[0] for row in group], rate=rate,
                                     status=state, order=order))
                     if state == "ready":
@@ -167,11 +197,15 @@ def experiment(directory, n, rounds=24):
         else:
             raise AssertionError("replayed consent")
         sizes = size(batch)
-        sep = sum(size(b)["total"] for b in solo)
+        archive = export(batch)
+        cv.require(replay(plan, m.policy(plan), reference, archive).records == records, "archive")
+        vector = dict(plan=asdict(plan), policy_pin=m.policy(plan), commitment=reference,
+                      frame_hex=archive.hex(), terms=asdict(terms), sigs=sigs)
+        sep = sum(size(b)["framed"] for b in solo)
         return dict(operators=n, commitment=reference, records=records, executed_records=None,
             native_state_bytes=sum(p.stat().st_size for a in "abcd"[:n] for p in (directory/a).iterdir()
                                    if p.is_file()), receipt_bytes=sum(p.stat().st_size for p in slot.iterdir()),
-            envelope_bytes=sizes, separate_bytes=sep, batch_delivery_bytes=n*sizes["total"],
+            vector=vector, envelope_bytes=sizes, separate_bytes=sep, batch_delivery_bytes=n*len(archive),
             separate_delivery_bytes=n*sep, self_delivery_bytes=sep, repeated_source_checks=n*(n-1),
             slot_state=m.status(slot), replayed_approval_refused=True, recipients=recipients,
             quantiles=summary(recipients), fees=charges(n, records), scenarios=scenarios(n))

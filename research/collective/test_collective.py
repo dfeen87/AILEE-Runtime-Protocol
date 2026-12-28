@@ -296,7 +296,7 @@ def test_frozen_peer_restart_and_rollback(case, tmp_path):
     with pytest.raises(cv.ViewRefused):
         measure.replay(plan, retained, pin, data[:-1])
     with pytest.raises(cv.ViewRefused):
-        measure.replay(plan, retained, pin, measure.export(replace(batch, proofs=batch.proofs[:-1])))
+        measure.replay(plan, retained, pin, data[:-len(batch.proofs[-1])-4])
     assert measure.replay(plan, retained, pin, data).records == 12
     terms, approvals, now = lab.consent(case, tmp_path)
     m.record(tmp_path, plan, batch, terms, approvals, lambda: now)

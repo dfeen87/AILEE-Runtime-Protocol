@@ -203,10 +203,10 @@ def shares(members, total):
     return tuple(q + (i < r) for i in range(len(members)))
 
 
-def schedule(rows, now, rate, connected, busy):
+def schedule(rows, now, rate, connected, busy, *, voluntary_wait=True):
     """One pre-enrolled cohort. No backlog processing or authority."""
     require(type(rows) is tuple and 1 <= len(rows) <= 4 and uint(now, 0, MAX_INT)
-            and type(connected) is bool and type(busy) is bool, "queue")
+            and type(connected) is bool and type(busy) is bool and type(voluntary_wait) is bool, "queue")
     for row in rows:
         require(type(row) is tuple and len(row) == 3 and cv.source_id(row[0])
                 and uint(row[1], 0, now) and uint(row[2], 1, MAX_INT), "queue row")
@@ -217,7 +217,7 @@ def schedule(rows, now, rate, connected, busy):
         return "breach", ()
     if busy or not connected or not uint(rate, 1, 20000) or fee(SIZE, rate) > 5000:
         return ("breach" if age == 6 or peak == 8 else "blocked"), ()
-    if len(rows) < 2 and age < 3 and peak < 8:
+    if voluntary_wait and len(rows) < 2 and age < 3 and peak < 8:
         return "wait", ()
     return "ready", tuple(r[0] for r in sorted(rows, key=lambda r: (r[1], r[0])))
 
