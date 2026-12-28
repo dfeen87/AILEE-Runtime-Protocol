@@ -3,6 +3,15 @@ use super::*;
 impl Task {
     pub fn replay(&self, dir: &Path) -> Result<String> {
         let root = dir.canonicalize()?;
+        // Replay precisely the bytes we pinned, even if a supplier replaces
+        // files in the inbound directory after the first bounded read.
+        let staged = tempfile::Builder::new()
+            .prefix("ailee-work-")
+            .permissions(
+                <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+            )
+            .tempdir()?;
+        let private = staged.path().canonicalize()?;
         let mut used = BTreeSet::new();
         let mut file = |name: &'static str| -> Result<String> {
             let path = root.join(name);
@@ -11,6 +20,8 @@ impl Task {
                 self.files.get(name) == Some(&hash(&data)),
                 "customer evidence pin failed",
             )?;
+            let path = private.join(name);
+            fs::write(&path, data)?;
             used.insert(name);
             Ok(path.to_str().ok_or("path")?.into())
         };

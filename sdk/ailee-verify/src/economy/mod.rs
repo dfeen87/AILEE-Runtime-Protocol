@@ -17,14 +17,14 @@ use std::{
 };
 mod book;
 mod core;
-mod work;
 mod payment;
 mod proof;
 mod receiving;
 mod wallet;
-pub use proof::{VerifySettlement,verify_settlement};
-pub use wallet::{Wallet,Rewards,wallet,rewards};
+mod work;
 use self::{book::Book, core::Node};
+pub use proof::{verify_settlement, VerifySettlement};
+pub use wallet::{rewards, wallet, Rewards, Wallet};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub fn error(e: Box<dyn std::error::Error>) -> ailee_verify::error::VerifyError {
@@ -410,12 +410,22 @@ pub enum Service {
         #[command(flatten)]
         ctx: Replay,
     },
+    /// Export signed events for the disposable regtest auditor.
+    Journal,
+    VerifyJournal {
+        path: PathBuf,
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        head: String,
+    },
     Tick,
     Graph,
 }
 pub fn run(cmd: Service) -> Result<Value> {
     match cmd {
         Service::Init { principal, network } => Book::init(principal, network),
+        Service::VerifyJournal { path, key, head } => book::verify_journal(&path, &key, &head),
         Service::Quote { terms } => value(&load::<Terms>(&terms)?.quote()?),
         Service::Verify { grant, ctx } => value(&load::<Grant>(&grant)?.replay(&ctx)?),
         _ => Book::with(|b| match cmd {
@@ -499,6 +509,10 @@ pub fn run(cmd: Service) -> Result<Value> {
                 };
                 b.append("accept", &ctx.pin, &grant, Some(tip))?;
                 value(&grant)
+            }
+            Service::Journal => {
+                check(b.me.network == "regtest", "private mainnet journal")?;
+                value(&b.log)
             }
             Service::Graph => b.graph(),
             Service::Tick => {

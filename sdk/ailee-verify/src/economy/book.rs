@@ -33,7 +33,10 @@ fn home() -> Result<PathBuf> {
         env::var_os("AILEE_HOME").ok_or("set AILEE_HOME to an absolute private directory")?,
     );
     check(p.is_absolute(), "absolute home required")?;
-    Ok(p)
+    // Resolve platform aliases such as /var on macOS before SQLite NOFOLLOW.
+    // The final operator directory itself must never be a link.
+    let parent = p.parent().ok_or("operator parent")?.canonicalize()?;
+    Ok(parent.join(p.file_name().ok_or("operator directory")?))
 }
 fn private(p: &Path) -> Result<()> {
     let m = fs::symlink_metadata(p)?;
@@ -76,12 +79,15 @@ impl Book {
         CREATE TRIGGER no_update BEFORE UPDATE ON entries BEGIN SELECT RAISE(ABORT,'immutable'); END;
         CREATE TRIGGER no_delete BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT,'immutable'); END;")?;
         drop(db);
-        Self::with(|b| {
+        Self::open(true, |b| {
             b.append("init", "", &me, None)?;
             value(&me)
         })
     }
     pub fn with(f: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
+        Self::open(false, f)
+    }
+    fn open(initializing: bool, f: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
         let p = home()?;
         private(&p)?;
         private(&p.join("operator"))?;
@@ -116,6 +122,13 @@ impl Book {
                 head = id("link", &s)?;
                 log.push(s);
             }
+        }
+        if !initializing {
+            let origin = &log.first().ok_or("missing journal genesis")?.event;
+            check(
+                origin.kind == "init" && origin.payload == value(&me)?,
+                "wrong journal identity",
+            )?;
         }
         let mut b = Self {
             me,
@@ -222,7 +235,8 @@ impl Book {
             let link = id("link", s)?;
             edges.push(
                 json!({"tick":e.seq,"parent":e.prev,"node":link,"kind":e.kind,"request":e.scope,
-                         "checkpoint":e.payload.get("root"),"state":e.payload.get("state")}),
+                         "checkpoint":e.payload.get("root"),"state":e.payload.get("state"),
+                         "report":e.payload.get("report"),"txid":e.payload.get("txid"),"net_sat":e.payload.get("net_sat")}),
             );
             if let Some(t) = &e.tip {
                 let seq = journal.len() + 1;
@@ -246,6 +260,26 @@ impl Book {
         } else {
             ailee_verify::dual_clock::verify_dual_clock_bundle(&bundle)?
         };
-        Ok(json!({"head":self.head,"edges":edges,"clock":clock,"dual_clock":bundle,"earned_sat":self.balance()?["net_sat"]}))
+        Ok(
+            json!({"head":self.head,"edges":edges,"clock":clock,"dual_clock":bundle,"earned_sat":self.balance()?["net_sat"]}),
+        )
     }
+}
+
+pub fn verify_journal(path: &Path, key: &str, head: &str) -> Result<Value> {
+    let log: Vec<Signed> = load(path)?;
+    let first = &log.first().ok_or("empty history")?.event;
+    let me: Identity = serde_json::from_value(first.payload.clone())?;
+    check(first.kind == "init" && me.key == key, "identity pin")?;
+    let mut prev = id("genesis", &me)?;
+    for (index, s) in log.iter().enumerate() {
+        check(
+            s.event.seq == index + 1 && s.event.prev == prev,
+            "disconnected events",
+        )?;
+        verify(key, "event", &s.event, &s.signature)?;
+        prev = id("link", s)?;
+    }
+    check(prev == head, "truncated or different history")?;
+    Ok(json!({"verified":true,"head":prev,"events":log.len(),"global_non_equivocation":false}))
 }
