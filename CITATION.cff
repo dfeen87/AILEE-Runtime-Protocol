@@ -75,3 +75,26 @@ references:
     month: 12
     doi: "10.5281/zenodo.25607861"
     url: "https://doi.org/10.5281/zenodo.25607861"
+
+  - type: report
+    title: "Evidence Without Authority II: Bitcoin-Anchored Verifiable Execution Histories, Dual-Clock Continuity, and Adaptive Distributed Intelligence"
+    authors:
+      - family-names: Feeney
+        given-names: Don Michael
+        name-suffix: Jr.
+        orcid: "https://orcid.org/0009-0003-1350-4160"
+    year: 2026
+    month: 12
+    doi: "10.5281/zenodo.25693764"
+    url: "https://doi.org/10.5281/zenodo.25693764"
+  - type: report
+    title: "Explicit Trust Boundaries in Offline Verifiable Computing: Architecture, Adversarial Evaluation, and Bitcoin Mainnet Anchoring in ailee-verify v1.8.0"
+    authors:
+      - family-names: Feeney
+        given-names: Don
+        orcid: "https://orcid.org/0009-0003-1350-4160"
+    year: 2026
+    month: 12
+    date-published: "2026-12-27"
+    doi: "10.5281/zenodo.25701210"
+    url: "https://doi.org/10.5281/zenodo.25701210"
