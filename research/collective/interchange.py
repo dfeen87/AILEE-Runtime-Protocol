@@ -77,7 +77,8 @@ def verify_package(plan, policy_pin, commitment_pin, expected_review, raw):
                 signature_consent_verified=True, immutable_prefix_replay_verified=True,
                 operational_authority=False, bitcoin_inclusion_verified=False,
                 freshness_verified=False, independent_administration_verified=False,
-                execution_verified=False, broadcast=False)
+                execution_verified=False, broadcast=False, mainnet_anchored=False,
+                bitcoin_finality_verified=False)
 
 
 def read_file(path, maximum):

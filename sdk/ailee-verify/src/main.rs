@@ -768,7 +768,7 @@ fn run_query(sql: &str, args: Vec<String>) -> ailee_verify::error::Result<Value>
         "verify-bitcoin-anchor" | "verify-bridge-anchor" | "verify-bridge-pair-anchors" |
         "verify-history-interchange" | "verify-operator-history" |
         "verify-execution-replay" | "verify-execution-assertions" |
-        "verify-dual-clock" | "verify-compact-evidence-pair"
+        "verify-dual-clock" | "verify-compact-evidence-pair" | "verify-collective-package"
     ), "ERR_QUERY_SOURCE", "unsupported verification command")?;
     let cmd = Cli::try_parse_from(std::iter::once("ailee-verify".to_owned()).chain(args))
         .map_err(|e| VerifyError::new("ERR_QUERY_SOURCE", e.to_string()))?.cmd;

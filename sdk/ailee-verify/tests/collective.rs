@@ -177,3 +177,131 @@ fn regtest_sidecar_must_be_closed_and_exact() {
         rejected(&mut c);
     }
 }
+
+fn query_command(n: u8, sql: &str) -> (Command, Value) {
+    let (source, expected) = command(n);
+    let mut query = Command::new(env!("CARGO_BIN_EXE_ailee-verify"));
+    query
+        .env_clear()
+        .env("PATH", "")
+        .args(["query", "--sql", sql, "--"])
+        .args(source.get_args());
+    (query, expected)
+}
+
+#[test]
+fn query_collective_modeled_fees_and_explicit_boundaries() {
+    let (mut q, expected) = query_command(4,
+        "SELECT path,value_type,value,value_json FROM verification_fields WHERE path IN ('/modeled_total_sat','/modeled_separate_sat','/modeled_savings_sat','/operational_authority','/independent_administration_verified','/mainnet_anchored','/bitcoin_finality_verified') ORDER BY path");
+    let out = q.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["verification"], expected);
+    assert_eq!(
+        report["rows"],
+        serde_json::json!([
+            ["/bitcoin_finality_verified", "boolean", 0, "false"],
+            [
+                "/independent_administration_verified",
+                "boolean",
+                0,
+                "false"
+            ],
+            ["/mainnet_anchored", "boolean", 0, "false"],
+            ["/modeled_savings_sat", "integer", 1404, "1404"],
+            ["/modeled_separate_sat", "integer", 1872, "1872"],
+            ["/modeled_total_sat", "integer", 468, "468"],
+            ["/operational_authority", "boolean", 0, "false"]
+        ])
+    );
+    assert_eq!(report["operational_authority"], false);
+    assert_eq!(report["query_result_is_derived_not_proof"], true);
+}
+
+#[test]
+fn query_collective_cannot_write_or_skip_replay() {
+    for sql in ["DELETE FROM verification_fields","PRAGMA query_only=OFF",
+                "SELECT * FROM verification_fields; SELECT 1",
+                "ATTACH DATABASE ':memory:' AS other",
+                "SELECT load_extension('x')",
+                "SELECT count(*) FROM verification_fields a, verification_fields b, verification_fields c, verification_fields d, verification_fields e"] {
+        let (mut q,_) = query_command(4,sql);
+        rejected(&mut q);
+    }
+    let (mut q, _) = query_command(4, "SELECT 1");
+    q.arg("--package-pin").arg("ab".repeat(32));
+    rejected(&mut q);
+}
+
+#[test]
+fn query_collective_regtest_never_promotes_mainnet_or_authority() {
+    let root = fixture(4);
+    let observed: Value =
+        serde_json::from_slice(&fs::read(root.join("core.json")).unwrap()).unwrap();
+    let (mut q,_) = query_command(4,
+        "SELECT path,value_json FROM verification_fields WHERE path IN ('/regtest/confirmations','/bitcoin_inclusion_verified','/mainnet_anchored','/bitcoin_finality_verified','/execution_verified','/operational_authority') ORDER BY path");
+    let out = q
+        .arg("--regtest-proof")
+        .arg(root.join("proof.json"))
+        .arg("--trusted-regtest-tip")
+        .arg(observed["tip"].as_str().unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        report["rows"],
+        serde_json::json!([
+            ["/bitcoin_finality_verified", "false"],
+            ["/bitcoin_inclusion_verified", "true"],
+            ["/execution_verified", "false"],
+            ["/mainnet_anchored", "false"],
+            ["/operational_authority", "false"],
+            ["/regtest/confirmations", "3"]
+        ])
+    );
+}
+
+#[test]
+fn collective_command_is_one_additive_cli_entry() {
+    let out = Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    let section = help
+        .split_once("Commands:\n")
+        .unwrap()
+        .1
+        .split_once("\nOptions:")
+        .unwrap()
+        .0;
+    let commands: Vec<_> = section
+        .lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix("  ")?;
+            if line.starts_with(' ') || line.is_empty() {
+                return None;
+            }
+            line.split_whitespace().next()
+        })
+        .filter(|cmd| *cmd != "help")
+        .collect();
+    assert_eq!(commands.len(), 36);
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| **cmd == "verify-collective-package")
+            .count(),
+        1
+    );
+}

@@ -335,7 +335,7 @@ pub fn verify(args: Verify) -> Result<Value> {
         "modeled_shares_sat":shares,"modeled_cost_per_unique_payload":{"numerator_sat":total,"denominator":payloads.len()},
         "signature_consent_verified":true,"immutable_prefix_replay_verified":true,
         "operational_authority":false,"bitcoin_inclusion_verified":false,"freshness_verified":false,
-        "independent_administration_verified":false,"execution_verified":false,"broadcast":false});
+        "independent_administration_verified":false,"execution_verified":false,"broadcast":false,"mainnet_anchored":false,"bitcoin_finality_verified":false});
     if let (Some(path), Some(tip)) = (&args.regtest_proof, &args.trusted_regtest_tip) {
         result["regtest"] = regtest(path, tip, &t.commitment)?;
         result["bitcoin_inclusion_verified"] = json!(true);

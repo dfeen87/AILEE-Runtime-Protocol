@@ -42,6 +42,37 @@ unverified. Signed quotes use a modeled 234-vB carrier, rounded up once per
 transaction. Repeated normalized payload pairs count once. No payment,
 signing, broadcast or automatic scheduling is available.
 
+The candidate has 36 substantive CLI commands (excluding built-in help).
+The collective report is also a supported source of bounded read-only SQL;
+the verifier always replays the package with recipient pins before projecting
+any report fields. For example, from the same crate directory:
+
+```sh
+target/release/ailee-verify query --sql \
+  "SELECT path, value_json FROM verification_fields WHERE path LIKE '/modeled_%' ORDER BY path" -- \
+  verify-collective-package \
+  --plan tests/collective/4/plan.json --package tests/collective/4/package.bin \
+  --policy-pin 9a58964ae186f59b668397261ff80832a9360b86593a3e8119d25d5e8c0e0cb9 \
+  --commitment-pin a6370ad52ad70d1a4727e5ffa02d3c7e069a362642d323782b84f2da6006ca62 \
+  --review-pin 4fcd22a82759a64476b1576130560dc296576edaf911b56eed4a9474711efb1c \
+  --package-pin 3bba9bb5f5803eb1ceed67eedd0ed59095021ba0f46253f90598b44ff388eec6
+```
+
+These SQL rows are derived from verified evidence, not new proofs. The
+explicit flags `mainnet_anchored`, `bitcoin_finality_verified`,
+`independent_administration_verified`, and `operational_authority` remain
+false even if the optional regtest inclusion check succeeds.
+
+### Standalone adversarial qualification
+
+`cargo test --offline --locked --all-targets` (with locked dependencies
+already cached) exercises 69 preserved negative cases, including 35
+coherently re-signed mutations, plus three exact fee-rounding cases in
+`tests/collective_cases/`. All are synthetic public evidence, with exact
+package, policy, commitment and reviewed-terms pins. The crate requires
+neither Python nor Bitcoin Core to reject them. These additive case fixtures
+do not alter the frozen Wire Spec v1 conformance suite.
+
 ## Research foundations & scientific publications
 
 The AILEE research series is publicly available on Zenodo. These four technical
