@@ -5,7 +5,7 @@ use ailee_verify::{
     error::{need, Result, VerifyError},
     files::read_bounded,
 };
-use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
+use aws_lc_rs::signature::{ParsedPublicKey as VerifyingKey, ECDSA_P256_SHA256_FIXED};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -102,10 +102,12 @@ fn digest(role: &str, value: &Value) -> String {
 }
 fn authenticate(key: &VerifyingKey, s: &str, role: &str, body: &Value) -> Result<()> {
     check(lower(s, 128), "signature encoding")?;
-    let sig =
-        Signature::from_slice(&hex::decode(s).map_err(|_| invalid())?).map_err(|_| invalid())?;
+    // SEC 2 secp256r1 order divided by two, rounded down. The fixed-width
+    // lowercase hex check above makes lexicographic comparison exact.
+    const HALF_ORDER: &str = "7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8";
+    let sig = hex::decode(s).map_err(|_| invalid())?;
     check(
-        sig.normalize_s() == sig && key.verify(&domain(role, body), &sig).is_ok(),
+        &s[64..] <= HALF_ORDER && key.verify_sig(&domain(role, body), &sig).is_ok(),
         "P-256 signature",
     )
 }
@@ -184,8 +186,11 @@ fn policy(args: &Verify) -> Result<(Plan, Vec<VerifyingKey>)> {
             "duplicate or unordered member",
         )?;
         keys.push(
-            VerifyingKey::from_sec1_bytes(&hex::decode(&p.key).map_err(|_| invalid())?)
-                .map_err(|_| invalid())?,
+            VerifyingKey::new(
+                &ECDSA_P256_SHA256_FIXED,
+                &hex::decode(&p.key).map_err(|_| invalid())?,
+            )
+            .map_err(|_| invalid())?,
         );
     }
     Ok((plan, keys))
