@@ -257,3 +257,27 @@ def test_per_member_sibling_oracle(case):
         assert own == doc["root"] and proof["commitment"] == m.digest("manifest", doc)
         if i == 2:
             assert proof["siblings"][0] == m.digest("empty", 3)
+
+
+def test_multiple_producers_and_receivers(tmp_path):
+    from . import measure
+    data = measure.experiment(tmp_path, 3, rounds=2)
+    assert len({r["pid"] for r in data["recipients"]}) == 3
+    assert all(r["records"] == 12 and r["foreign_pin_refused"] for r in data["recipients"])
+    assert data["slot_state"] == "recorded" and data["replayed_approval_refused"]
+    assert data["fees"][0]["batch"] == 468 and data["fees"][0]["separate"] == 1404
+    assert data["fees"][1]["batch"] == 4680 and data["fees"][1]["separate"] == 14040
+    assert data["fees"][1]["members"] == [1560]*3
+    assert len(data["recipients"][0]["samples"]) == 6
+
+
+def test_outage_and_withheld_evidence():
+    from . import measure
+    data = measure.scenarios(4)
+    assert data["low"]["batch"]["served"] == data["low"]["separate"]["served"] == 4
+    assert data["shock"]["batch"]["wait"] == 4
+    assert data["pressure"]["batch"]["wait"] == 3
+    assert data["outage"]["batch"]["served"] == data["outage"]["separate"]["served"] == 0
+    assert data["outage"]["batch"]["first_breach"] == 6
+    assert data["withheld"]["separate"]["served"] == 3
+    assert data["withheld"]["batch"]["served"] == 0
