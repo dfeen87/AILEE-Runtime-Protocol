@@ -1,0 +1,188 @@
+[
+  {
+    "record": {
+      "attempts_consumed": 0,
+      "config_generation": 1,
+      "config_sha256": "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910",
+      "custodian_id": "cust-fixture",
+      "custodian_pub_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "decision_sha256": null,
+      "enrollment_digest": "2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530",
+      "history_id": "0123456789abcdef0123456789abcdef",
+      "new_accepted_head": {
+        "checkpoint_digest": null,
+        "count": 0,
+        "decision_sha256": null,
+        "head": "0000000000000000000000000000000000000000000000000000000000000000",
+        "package_sha256": null,
+        "policy": "5c19c3498de39925d4454c5948e9c050f0cf82440209515f22877c9d76e1316c",
+        "version": 0
+      },
+      "new_state_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "new_witness_head": {
+        "checkpoint_digest": "c772688c0b5e004b540031fc867ddc2a587cb596e528ae4a02c5d025402fd8e2",
+        "count": 0,
+        "envelope_sha256": "4b40e95c86d4d1f960de6abc1cf48083364b806bf3eb45427e361293eb5bc7ec",
+        "head": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "package_sha256": null,
+      "peer_generation": 1,
+      "peer_id": "a",
+      "pending_intent_digest": null,
+      "policy_digest": "823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812",
+      "predecessor_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "prior_accepted_head": {
+        "checkpoint_digest": null,
+        "count": 0,
+        "decision_sha256": null,
+        "head": "0000000000000000000000000000000000000000000000000000000000000000",
+        "package_sha256": null,
+        "policy": "5c19c3498de39925d4454c5948e9c050f0cf82440209515f22877c9d76e1316c",
+        "version": 0
+      },
+      "prior_state_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "prior_witness_head": {
+        "checkpoint_digest": "c772688c0b5e004b540031fc867ddc2a587cb596e528ae4a02c5d025402fd8e2",
+        "count": 0,
+        "envelope_sha256": "4b40e95c86d4d1f960de6abc1cf48083364b806bf3eb45427e361293eb5bc7ec",
+        "head": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "reason_sha256": null,
+      "request_digest": "f89f2a9efd688de4fbb9a3fae60a058a9349bf7594e8c86deb989c3e0c0062da",
+      "request_id": "ad1b9de910513527b407147d7a05569066c1a50cceaba3e118df6b13f49e749c",
+      "round": 0,
+      "run_id": "acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be",
+      "seq": 1,
+      "transition": "enroll",
+      "trust_sha256": "f796e2f28ae5811737ccb8233f34e09f8bb75d2511a135543d1ca37be0199a1d",
+      "version": "ailee-continuity-record/1"
+    },
+    "record_digest": "c96c8094f776b9d3fca4b03df64dd03fe7698f2f2324f997e45fd486da40dd2c",
+    "signature": "fdad7a821b03728cc3ed53657ad03bb3d7157f7f37cfc9e718430a5a4570e79097d8b84f09561d6919afacd81d3ae9ae7fecfcba33277bab434e85d08f61ab09",
+    "version": "ailee-continuity-receipt/1"
+  },
+  {
+    "record": {
+      "attempts_consumed": 0,
+      "config_generation": 1,
+      "config_sha256": "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910",
+      "custodian_id": "cust-fixture",
+      "custodian_pub_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "decision_sha256": null,
+      "enrollment_digest": "2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530",
+      "history_id": "0123456789abcdef0123456789abcdef",
+      "new_accepted_head": {
+        "checkpoint_digest": null,
+        "count": 0,
+        "decision_sha256": null,
+        "head": "0000000000000000000000000000000000000000000000000000000000000000",
+        "package_sha256": null,
+        "policy": "5c19c3498de39925d4454c5948e9c050f0cf82440209515f22877c9d76e1316c",
+        "version": 0
+      },
+      "new_state_sha256": "a130a9a4785f14da3d233bb2bdedab62780db176af033fdb9462fda102bfedd6",
+      "new_witness_head": {
+        "checkpoint_digest": "c772688c0b5e004b540031fc867ddc2a587cb596e528ae4a02c5d025402fd8e2",
+        "count": 0,
+        "envelope_sha256": "4b40e95c86d4d1f960de6abc1cf48083364b806bf3eb45427e361293eb5bc7ec",
+        "head": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "package_sha256": null,
+      "peer_generation": 1,
+      "peer_id": "a",
+      "pending_intent_digest": null,
+      "policy_digest": "823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812",
+      "predecessor_digest": "c96c8094f776b9d3fca4b03df64dd03fe7698f2f2324f997e45fd486da40dd2c",
+      "prior_accepted_head": {
+        "checkpoint_digest": null,
+        "count": 0,
+        "decision_sha256": null,
+        "head": "0000000000000000000000000000000000000000000000000000000000000000",
+        "package_sha256": null,
+        "policy": "5c19c3498de39925d4454c5948e9c050f0cf82440209515f22877c9d76e1316c",
+        "version": 0
+      },
+      "prior_state_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "prior_witness_head": {
+        "checkpoint_digest": "c772688c0b5e004b540031fc867ddc2a587cb596e528ae4a02c5d025402fd8e2",
+        "count": 0,
+        "envelope_sha256": "4b40e95c86d4d1f960de6abc1cf48083364b806bf3eb45427e361293eb5bc7ec",
+        "head": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "reason_sha256": null,
+      "request_digest": "84109169226c536d24c1b0319519503b4c4cdc800642e72f8682f1656cda97c9",
+      "request_id": "ff14e14c208d414590558c2e333a73da13828df7df2988dacc7f817e6aa5f995",
+      "round": 0,
+      "run_id": "acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be",
+      "seq": 2,
+      "transition": "state_sync",
+      "trust_sha256": "f796e2f28ae5811737ccb8233f34e09f8bb75d2511a135543d1ca37be0199a1d",
+      "version": "ailee-continuity-record/1"
+    },
+    "record_digest": "fc177a09e6f9341463b918c9ae669d0c4a3cf3792fbef97246da509b24e47180",
+    "signature": "02b85134a30a832b3ddac698036f0f2f769adbf4354a5967ab4df6622fb160c419f90c2b365485cccba7408dfdced5b9a6d30ce2f8c78f7147e7e3d006d19906",
+    "version": "ailee-continuity-receipt/1"
+  },
+  {
+    "record": {
+      "attempts_consumed": 1,
+      "config_generation": 1,
+      "config_sha256": "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910",
+      "custodian_id": "cust-fixture",
+      "custodian_pub_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "decision_sha256": null,
+      "enrollment_digest": "2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530",
+      "history_id": "0123456789abcdef0123456789abcdef",
+      "new_accepted_head": {
+        "checkpoint_digest": null,
+        "count": 0,
+        "decision_sha256": null,
+        "head": "0000000000000000000000000000000000000000000000000000000000000000",
+        "package_sha256": null,
+        "policy": "5c19c3498de39925d4454c5948e9c050f0cf82440209515f22877c9d76e1316c",
+        "version": 0
+      },
+      "new_state_sha256": "437248afd69ac74d33bcd0df352017f077b9bf3e79443915f1336b931a268ed3",
+      "new_witness_head": {
+        "checkpoint_digest": "c772688c0b5e004b540031fc867ddc2a587cb596e528ae4a02c5d025402fd8e2",
+        "count": 0,
+        "envelope_sha256": "4b40e95c86d4d1f960de6abc1cf48083364b806bf3eb45427e361293eb5bc7ec",
+        "head": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "package_sha256": null,
+      "peer_generation": 1,
+      "peer_id": "a",
+      "pending_intent_digest": null,
+      "policy_digest": "823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812",
+      "predecessor_digest": "fc177a09e6f9341463b918c9ae669d0c4a3cf3792fbef97246da509b24e47180",
+      "prior_accepted_head": {
+        "checkpoint_digest": null,
+        "count": 0,
+        "decision_sha256": null,
+        "head": "0000000000000000000000000000000000000000000000000000000000000000",
+        "package_sha256": null,
+        "policy": "5c19c3498de39925d4454c5948e9c050f0cf82440209515f22877c9d76e1316c",
+        "version": 0
+      },
+      "prior_state_sha256": "a130a9a4785f14da3d233bb2bdedab62780db176af033fdb9462fda102bfedd6",
+      "prior_witness_head": {
+        "checkpoint_digest": "c772688c0b5e004b540031fc867ddc2a587cb596e528ae4a02c5d025402fd8e2",
+        "count": 0,
+        "envelope_sha256": "4b40e95c86d4d1f960de6abc1cf48083364b806bf3eb45427e361293eb5bc7ec",
+        "head": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "reason_sha256": null,
+      "request_digest": "0e5df74866b194baadcaca882450af7a6ba2d27af276adb9c41f2cda7d6a4a89",
+      "request_id": "6602268483bd7c7f95dcd1d1a3467612ff1724c621560c5f01d1785917886599",
+      "round": 1,
+      "run_id": "acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be",
+      "seq": 3,
+      "transition": "reserve_attempt",
+      "trust_sha256": "f796e2f28ae5811737ccb8233f34e09f8bb75d2511a135543d1ca37be0199a1d",
+      "version": "ailee-continuity-record/1"
+    },
+    "record_digest": "cad92cf534a28ec0d202391651eb4dc7a25b23e7c5b5fe19d12be045defe1aa8",
+    "signature": "9b9dba7ec5cb244afb73130557e526922e0e012b49c1abf14fedfcdaab9c9244f83dff4b15820e0460df3b70913cf5f703f41cafb6166dfa7ebf31e793cf580a",
+    "version": "ailee-continuity-receipt/1"
+  }
+]

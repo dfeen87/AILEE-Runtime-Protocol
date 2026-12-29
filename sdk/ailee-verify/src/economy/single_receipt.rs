@@ -4,6 +4,7 @@
 //! from `rewards balance` (`position`/`claim` events). Reuses existing Ed25519 signing,
 //! `exchange` replay, `Registration`, `payment::{witness, control}`, `proof::Inclusion`,
 //! `core::Node`, and `Book::verify_log` — zero handwritten cryptography.
+mod handoff;
 use super::{
     book::{verify_log, Signed},
     exchange::{
@@ -31,6 +32,17 @@ const WITNESS_OVERHEAD_VBYTES: u64 = 28; // ceil((marker+flag+wcnt+siglen+DER72+
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Authenticate a customer's signed review through its exact journal tick.
+    CheckReview(handoff::Reviewed),
+    /// Replay the local review and validate the invoice without reserving funds.
+    InspectInvoice(handoff::InspectInvoice),
+    /// Reconstruct the exact PSBT and compare customer policy before external signing.
+    CheckPlan(handoff::CheckPlan),
+    /// Retrieve the locally committed invoice or acceptance without signing or submitting.
+    Recover {
+        #[arg(long)]
+        pin: String,
+    },
     /// Operator signs a single-order invoice bound to one delivered exchange and registered addresses.
     Invoice {
         #[arg(long)]
@@ -697,6 +709,10 @@ fn accounting(
 
 pub(super) fn run(cmd: Command) -> Result<Value> {
     match cmd {
+        Command::CheckReview(args) => args.check(),
+        Command::InspectInvoice(args) => args.check(),
+        Command::CheckPlan(args) => args.check(),
+        Command::Recover { pin } => handoff::recover(pin),
         Command::Invoice {
             delivery,
             pin,
@@ -767,6 +783,7 @@ pub(super) fn run(cmd: Command) -> Result<Value> {
             let operator_signature = b.sign("single-invoice/1", &invoice_id)?;
             let inv = Invoice { invoice_id: invoice_id.clone(), body, operator_signature };
             inv.verify()?;
+            b.append("single-invoice-copy", &pin, &inv, None)?;
             b.append("single-invoice-pin", &pin, &invoice_id, None)?;
             b.append(EVENT, &invoice_id, &json!({"state":"invoiced","order_pin":pin,"amount_sat":amount_sat}), None)?;
             value(&inv)
@@ -840,6 +857,8 @@ pub(super) fn run(cmd: Command) -> Result<Value> {
             let acc = Acceptance { acceptance_id, body, customer_signature };
             let plan = acc.verify(&inv)?;
             let psbt = plan.psbt_view()?;
+            b.append("single-invoice-copy", &pin, &inv, None)?;
+            b.append("single-accept-copy", &pin, &acc, None)?;
             b.append("single-accept-pin", &pin, &acc.acceptance_id, None)?;
             b.append("single-funding", &funding_outpoint, &acc.acceptance_id, None)?;
             b.append(EVENT, &inv.invoice_id, &json!({"state":"awaiting_external_signature","order_pin":pin,"txid":plan.txid(),"amount_sat":ib.amount_sat}), None)?;

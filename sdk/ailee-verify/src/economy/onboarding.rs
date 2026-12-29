@@ -234,8 +234,9 @@ const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
 6. How to participate, publish or renew\n\
 7. Sign and export a provider listing (local file only)\n\
 8. Verify evidence offline (start here for the tutorial)\n\
-C. Customer services (prepare a Web comparison or read a delivery)\n\
-I. Service inbox (offline orders, deliveries and settlement records)\n\
+9. Open AILEE Operator Control Center (optional graphical dashboard)\n\
+10. Customer services (C) — prepare a Web comparison or read a delivery\n\
+11. Service inbox (I) — offline orders, deliveries and settlement records\n\
 0. Exit";
 
 fn listing_guide(out: &mut impl Write) -> Result<()> {
@@ -467,8 +468,8 @@ pub fn dashboard(
                     "Rewards unavailable; local identity or journal could not be verified."
                 )?,
             },
-            "C" | "c" => exchange::requester(trust, input, out)?,
-            "I" | "i" => {
+            "10" | "C" | "c" => exchange::requester(trust, input, out)?,
+            "11" | "I" | "i" => {
                 directory.display(out, None)?;
                 if let DirectoryState::Checked { proposals, .. } = &directory {
                     preview_proposals(out, proposals)?;
@@ -477,6 +478,13 @@ pub fn dashboard(
             }
             "7" => listing_wizard(input, out)?,
             "8" => verification_wizard(input, out)?,
+            "9" => {
+                writeln!(out, "Opening the optional private graphical dashboard. No automatic work or payments.")?;
+                out.flush()?;
+                if let Err(err) = crate::control_window::launch(Default::default()) {
+                    writeln!(out, "{}", err)?;
+                }
+            }
             "6" => {
                 writeln!(
                     out,

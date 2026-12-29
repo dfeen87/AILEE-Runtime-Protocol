@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Calintio · Private order</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/common.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <strong>Calintio<span>.</span></strong>
+        <div class="hdr-badges">
+          <span id="relay-pill" class="sync-pill" hidden></span>
+          <span>Test sats only <b>Regtest</b></span>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="status" role="status">Opening this local case…</div>
+      <section id="content" hidden aria-labelledby="title">
+        <div class="case-header">
+          <div class="meta" id="meta"></div>
+          <nav aria-label="Local case">
+            <button type="button" class="link" id="sync-now" hidden>
+              Refresh
+            </button>
+            <button type="button" class="link" id="show-advanced">
+              Advanced audit
+            </button>
+            <button type="button" class="link" id="show-record">
+              Order record
+            </button>
+            <button class="link" type="button" id="show-log">History</button>
+            <button class="link" id="jump" type="button" aria-controls="rescue">
+              Case recovery
+            </button>
+          </nav>
+        </div>
+        <h1 id="title" tabindex="-1" aria-describedby="stepLabel next"></h1>
+        <div class="tracker" aria-label="Order progress" role="group">
+          <button
+            id="all-steps"
+            class="link"
+            type="button"
+            aria-controls="progress"
+            aria-expanded="false"
+          >
+            Show all steps
+          </button>
+          <ol id="progress" aria-label="Progress" role="list"></ol>
+          <div class="direction">
+            <strong id="stepLabel"></strong><span id="next"></span>
+          </div>
+        </div>
+        <div id="returning" role="status" hidden></div>
+        <div id="notice-banner" role="alert" hidden></div>
+        <div id="relay-bar" role="status" hidden></div>
+        <div id="invoice-alert" role="alert" hidden></div>
+
+        <div class="grid" id="main-grid">
+          <div class="primary">
+            <!-- Customer 3-screen primary experience -->
+            <div id="customer-flow" hidden></div>
+
+            <!-- Operator / Offline legacy primary card -->
+            <div class="card" id="standard-card">
+              <div id="payment-status"></div>
+              <p class="intro" id="intro"></p>
+              <div id="cost"></div>
+              <p id="expiry" role="status"></p>
+              <p id="tip-text" class="context"></p>
+              <details id="help">
+                <summary>Why this step? Help &amp; recovery</summary>
+                <p id="why"></p>
+                <h2>Missing message or file</h2>
+                <p id="missing"></p>
+                <h2>Closed tab, restart or dropped relay</h2>
+                <p>
+                  Reopen the same private link or restart from the original case
+                  directory. All signed packets, relay cursors and pending sends
+                  are stored durably in local WAL-mode SQLite. Queued sends retry
+                  automatically with the same ID — never repeating work or
+                  payment.
+                </p>
+                <h2>Unavailable operator or customer</h2>
+                <p>
+                  Pause and contact them through a trusted channel. If their key
+                  changed, open Case recovery. A timeout never authorizes a
+                  substitute, new work or payment.
+                </p>
+                <h2>Expired request</h2>
+                <p>
+                  Use a new unsigned draft if you have not signed yet. For a
+                  signed order, confirm the old status with the other person
+                  before a new case. Keep any reservation or submission in the
+                  original journal.
+                </p>
+                <button class="return-case link" type="button">
+                  Return to this step ↑
+                </button>
+              </details>
+              <div id="service-picker"></div>
+              <div id="coordinated-card"></div>
+              <div id="terms"></div>
+              <div id="offline-host"></div>
+            </div>
+
+            <div id="error" role="alert" tabindex="-1"></div>
+
+            <!-- Advanced Audit & Offline Drawer (collapsed by default in streamlined mode) -->
+            <details id="advanced-drawer">
+              <summary id="advanced-summary">
+                Advanced audit &amp; offline tools
+              </summary>
+              <p class="hint">
+                Technical artifacts, full keys, offline ZIP transfers, durable
+                recovery logs, and wallet compatibility remain available here
+                without cluttering the normal workflow.
+              </p>
+              <details id="offline-zip">
+                <summary>Offline ZIP audit &amp; recovery</summary>
+                <p class="hint" id="offline-note">
+                  Manual ZIP transfers are preserved for offline audits,
+                  air-gapped review, or when the relay is unavailable.
+                </p>
+                <div id="builder-link"></div>
+                <div id="exports"></div>
+                <div id="forms"></div>
+              </details>
+              <details id="relay-details" hidden>
+                <summary>Coordination &amp; durable recovery</summary>
+                <div id="relay-panel"></div>
+              </details>
+              <details id="wallet-compat-drawer" hidden>
+                <summary>Wallet compatibility &amp; local preferences</summary>
+                <div id="wallet-compat-panel"></div>
+              </details>
+              <details id="rescue">
+                <summary>Case recovery · Lost or changed key</summary>
+                <div id="recovery"></div>
+                <button class="return-case link" type="button">
+                  Return to this step ↑
+                </button>
+              </details>
+              <details id="record">
+                <summary>Decision history &amp; prior cases</summary>
+                <div
+                  id="events"
+                  tabindex="0"
+                  role="region"
+                  aria-label="Case history"
+                ></div>
+                <button class="return-case link" type="button">
+                  Return to this step ↑
+                </button>
+              </details>
+              <button class="return-case link" type="button">
+                Return to top ↑
+              </button>
+            </details>
+          </div>
+
+          <aside aria-label="Order record" id="side-panel">
+            <div class="card order">
+              <h2 tabindex="-1" id="record-title">Order record</h2>
+              <div id="order-status"><div id="payment"></div></div>
+              <div id="facts"></div>
+              <button type="button" class="link return-case">
+                Return to top ↑
+              </button>
+            </div>
+            <div id="saved-result"></div>
+            <details id="policies">
+              <summary>Evidence &amp; policy pins</summary>
+              <div id="evidence"></div>
+            </details>
+          </aside>
+        </div>
+      </section>
+      <div id="notice" role="status"></div>
+      <footer>
+        Private case · AILEE Verify 2.6 preview (native engine 2.5.0-rc.1) ·
+        Test sats only<br />Never enter wallet passwords, keys, seed words or
+        RPC credentials here. Stopping locally cannot recall shared files.
+      </footer>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Private request builder · Calintio</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/common.js"></script>
+    <script defer src="/builder.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <strong>Calintio<span>.</span></strong>
+        <div>Test sats only <b>Regtest</b></div>
+      </div>
+    </header>
+    <main class="wrap">
+      <button id="back" type="button" class="link">
+        ← Return to customer case
+      </button>
+      <div class="meta">Customer · Draft only</div>
+      <h1 id="title" tabindex="-1" aria-describedby="stepLabel next">
+        Private request builder
+      </h1>
+      <div class="tracker" role="group" aria-label="Order progress">
+        <button
+          id="all-steps"
+          class="link"
+          type="button"
+          aria-controls="progress"
+          aria-expanded="false"
+        >
+          Show all steps
+        </button>
+        <ol id="progress" aria-label="Seven steps" role="list"></ol>
+        <div class="direction">
+          <strong id="stepLabel"></strong><span id="next"></span>
+        </div>
+      </div>
+      <div id="error" role="alert"></div>
+      <div class="grid" id="builder" hidden>
+        <section class="card" aria-labelledby="draft-title">
+          <h2 id="draft-title">Set your request limits</h2>
+          <p class="intro">
+            Your customer case supplied these two fields. Go back if they look
+            wrong.
+          </p>
+          <div id="prefill"></div>
+          <form id="limits" autocomplete="off">
+            <label for="ceiling">Maximum quote in test sats</label>
+            <input
+              id="ceiling"
+              name="ceiling"
+              inputmode="numeric"
+              required
+              pattern="[1-9][0-9]{2,9}"
+              maxlength="10"
+              placeholder="10500"
+              aria-describedby="ceiling-note"
+            />
+            <p class="hint" id="ceiling-note">
+              546 to 1,000,000,000. This sets a price limit only. Test sats have
+              no real Bitcoin value.
+            </p>
+            <label for="hours">Valid for how many hours?</label>
+            <input
+              id="hours"
+              name="hours"
+              inputmode="numeric"
+              required
+              pattern="[1-9][0-9]{0,2}"
+              maxlength="3"
+              value="1"
+              aria-describedby="hours-note"
+            />
+            <p class="hint" id="hours-note">
+              Choose 1 to 168 hours. Allow enough time for the handoff.
+            </p>
+            <button type="submit">Review unsigned draft</button>
+          </form>
+          <section id="review" hidden aria-labelledby="review-title">
+            <h2 tabindex="-1" id="review-title">Check before saving</h2>
+            <div id="review-fields"></div>
+            <label class="consent"
+              ><input type="checkbox" id="draftConsent" />I checked these
+              details and want to save this unsigned file on my device.</label
+            >
+            <button type="button" id="saveDraft" disabled>
+              Save unsigned-request.json
+            </button>
+            <button type="button" id="edit" class="link">Edit limits</button>
+          </section>
+        </section>
+        <aside aria-label="Draft file">
+          <div class="card">
+            <span class="badge unsigned">Unsigned draft</span>
+            <h2>unsigned-request.json</h2>
+            <p>
+              Keep this file on the customer device. It contains your request
+              ID, driver, manifest digest, price limit, expiry and opt-in
+              choice.
+            </p>
+            <p>
+              No evidence files, public keys or wallet data are included.
+              Nothing is sent.
+            </p>
+            <div id="saved" hidden>
+              <h2 id="saved-title" tabindex="-1">Return with your draft</h2>
+              <p>
+                Find <strong>unsigned-request.json</strong> in Downloads or your
+                selected folder. Return to the case, select that file and check
+                it there.
+              </p>
+              <button id="return" type="button">Return to customer case</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div id="notice" role="status"></div>
+      <footer>
+        Draft only · Your case checks the imported file separately.
+      </footer>
+    </main>
+  </body>
+</html>

@@ -20,6 +20,8 @@ use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics}
 #[cfg(unix)]
 mod economy;
 #[cfg(unix)]
+mod control_window;
+#[cfg(unix)]
 mod continuity;
 mod evidence_query;
 mod explorer;
@@ -62,6 +64,9 @@ enum Commands {
         #[arg(long)]
         trust: Option<PathBuf>,
     },
+    #[cfg(unix)]
+    /// Open the optional AILEE Operator Control Center (private graphical dashboard).
+    Window(control_window::WindowArgs),
     #[cfg(unix)]
     /// Local service identities, funded requests, signed delivery and audit.
     #[command(subcommand)]
@@ -656,7 +661,7 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         #[cfg(unix)]
         Commands::OperatorStatus => economy::onboarding::status().map_err(economy::error),
         #[cfg(unix)]
-        Commands::Onboard | Commands::Dashboard { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
+        Commands::Onboard | Commands::Dashboard { .. } | Commands::Window(_) => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
         #[cfg(unix)]
         Commands::Rewards(cmd) => economy::rewards(cmd).map_err(economy::error),
         #[cfg(unix)]
@@ -841,6 +846,14 @@ fn main() {
                 trust.as_deref(), &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
             ) {
                 eprintln!("ERR_DASHBOARD: {}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(unix)]
+        Commands::Window(args) => {
+            if let Err(err) = control_window::launch(args) {
+                eprintln!("ERR_CONTROL_CENTER: {}", explorer::terminal_text(&err));
                 std::process::exit(1);
             }
             return;

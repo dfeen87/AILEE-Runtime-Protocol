@@ -309,3 +309,5 @@ fn exact_no_change_psbt_and_mainnet_submit_refusal() {
     l.write("acc", acc_res["acceptance"].clone());
     l.refuse("mn", &["service", "single-receipt", "submit", "--invoice", "invoice", "--acceptance", "acc", "--signed", "s.hex", "--txid", &"00".repeat(32)]);
 }
+
+mod premium;

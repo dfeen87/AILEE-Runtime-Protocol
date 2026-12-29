@@ -1,10 +1,30 @@
-# `ailee-verify` (`v2.4.0`)
+# `ailee-verify` (`v2.5.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## 2.4.0 candidate · Native single-order settlement evidence
+## 2.5.0 · Free-first verification and Operator Control Center beta
+
+Use the native terminal dashboard or the optional, separately distributed
+AILEE Operator Control Center beta. The graphical companion guides free local
+verification across the five supported drivers, explicit evidence disclosure,
+signed delivery and recipient replay. A wallet is not required for free checks.
+Voluntary tip previews and quoted paid service remain disposable regtest research.
+No public remote dispatch, real-value settlement, wallet custody or earnings are
+claimed.
+
+The terminal-only crate remains lightweight. Run `ailee-verify dashboard` and
+choose **9**, or `ailee-verify window --help`. On a standalone install, open an
+explicitly selected local companion package via `window --companion`.
+Options 10 and 11 open Customer Services and Service Inbox (C/I remain aliases).
+The beta companion is distributed separately for Apple Silicon macOS; broader
+platform qualification is ongoing. See [the release notes](RELEASE_NOTES_2.5.0.md).
+
+The [private customer payment research](PREMIUM.md) is preserved for signed review
+validation, read-only invoice inspection, exact PSBT verification and regtest recovery.
+
+## 2.4.0 · Native single-order settlement evidence
 
 The Unix `service single-receipt` command group adds a distinct, noncustodial
 research receipt for one accepted verification delivery. It binds a signed
@@ -13,7 +33,7 @@ offline-replayable Bitcoin inclusion receipt to the approved work. Existing
 collective settlement retains its separate multi-driver contract.
 
 The single-order path is regtest-only. Mainnet submission is disabled, no
-external wallet provider is qualified, and verified settlement evidence under
+production wallet provider is qualified, and verified settlement evidence under
 a supplied tip is not evidence of actual earned compensation. Native
 batch rewards remain separate, and no deposit, custody or wallet secrets
 are required. See the [receipt profile and offline sample](SINGLE_RECEIPT_V1.md)
@@ -128,7 +148,7 @@ Choose **I** for inbox decisions. No action publishes or funds a request.
 **Start with a sample verification offline.** No identity, wallet, address,
 node or trust file is needed. Version 2.1.0 introduces three native commands:
 `dashboard`, `onboard` and `operator-status`. Use the local installation
-below for the 2.4.0 candidate. Earlier 2.2.0 releases support the dashboard
+below for the 2.4.0 release. Earlier 2.2.0 releases support the dashboard
 and exchange; 2.3.0 introduced the continuity comparison.
 
 Choose **8**, then **1** for the offline tutorial. Existing operators should
@@ -704,6 +724,19 @@ or the v49 offline bridge pin to 1.3.0. Deploying a new operational verifier
 requires a separately authorized and qualified configuration change.
 
 ## CLI Usage
+
+### Optional Operator Control Center (2.5 release candidate)
+
+The existing terminal dashboard remains available with `ailee-verify dashboard`. Select option **9. Open AILEE Operator Control Center** to launch the optional graphical interface when the reviewed companion is installed beside the CLI. The terminal menu is otherwise fully usable. The menu also offers **10. Customer services (C)** and **11. Service inbox (I)**; the original letter shortcuts continue to work.
+
+```sh
+ailee-verify --help
+ailee-verify window --help
+ailee-verify window --companion /absolute/path/to/AILEE-Control-Center
+```
+
+The Control Center is an optional separately packaged local browser interface; a terminal-only crate installation does not install Python, a browser, or companion assets. Use the locally reviewed companion and its setup guide. No downloads, identity creation, wallet access, public service dispatch or payment occur from displaying help. The graphical workflow is private single-host research; mainnet payments and independent remote operation remain unqualified.
+
 
 Each command accepts `--help` for its flags. Verification accepts local artifacts.
 Explicit HTTPS observations and node-backed service operations have separate connection requirements. Obtain public keys, trust digests, retained checkpoints and Bitcoin

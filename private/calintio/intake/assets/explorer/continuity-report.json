@@ -1,0 +1,114 @@
+{
+  "bitcoin": {
+    "anchor_block_hash": "00000000000000000001ecbde7fd02a1470aff39fae5cfc51f76cc11e5429050",
+    "association": "archived_transaction_only",
+    "chain_selection_verified": false,
+    "checkpoint": {
+      "hash": "0000000000000000000104e5fcf8e07e4e62316d95d3f8da53f1b4d563393a2b",
+      "height": 981897
+    },
+    "commitment_hex": "0473df1ad9c5c0585eaf61f1d7b25e522f6a41b0877354b6b4135d2978d87031",
+    "confirmations": 189,
+    "full_consensus_verified": false,
+    "historical_inclusion_verified": true,
+    "minimum_confirmations": 6,
+    "observed": {
+      "hash": "000000000000000000005f4221e0b1a8e04de2f687fd4ebcf2606ae67795aeb8",
+      "height": 982080
+    },
+    "proof_sha256": "e4173ec7e434d8e3e684dd149801fcfb3172e07cf37e5a5aa53c8828ccea0c13",
+    "qualifies_at_selected_tip": true,
+    "segment_work": "0x000000000000000000000000000000000000000000550e3a89fbb7ba62d4a866",
+    "selected": {
+      "hash": "000000000000000000005f4221e0b1a8e04de2f687fd4ebcf2606ae67795aeb8",
+      "height": 982080
+    },
+    "source_independence_verified": false,
+    "start_height": 981892,
+    "tip_observation_sha256": [
+      "e57a1df64f7d48b30d0be8a7f2eb416c9f7a7e30c79dcbb4f2534d2247013da6",
+      "47f643b1eca691f8996d72a2d04f16dcb816c3f017830d80fee2f1d0dabab8dd"
+    ],
+    "tip_observed_at": [
+      1798503842,
+      1798503842
+    ],
+    "txid": "c61ba625eac45dcd9081a8c7e7420bec3d9fd81bd581641dea357059b6324da2"
+  },
+  "bitcoin_finality_verified": false,
+  "continuity_anchored": false,
+  "directory": {
+    "expires_at": 1798563489,
+    "feed_observation_sha256": "cfc381a7fbd357af04f3df0551c148d2ad1574e89608f88be34321048cfad326",
+    "feed_observed_at": 1798503776,
+    "feed_sha256": "61882e871dc1dcb677f52f25b6f67c907d1f03361ddb3d89a63e0ddc989493d1",
+    "fresh": true,
+    "generated_at": 1798480456,
+    "issued_at": 1798477089,
+    "publisher_omissions_verified": false,
+    "signature_verified": true,
+    "source_commit": "f53bb7b1e0338ae9a31b5cc5d66c051804bf848f",
+    "source_provenance_verified": false,
+    "status_observation_sha256": "deb1692c9dadd5e968b0eab3c57c9e15dd1a65376901316e7a2eb6e0fddc33f7",
+    "status_observed_at": 1798503776,
+    "status_sha256": "a6fc17724d9516e1f27d0d91b2e31b560b7a7367b00e2cc5deacc197f8e995b5",
+    "status_signed": false
+  },
+  "earned_sat": 0,
+  "elapsed_time_verified": false,
+  "eligible": true,
+  "evaluated_at": 1798503900,
+  "evidence_id": "2dce0b0ac73ffa911157ffea64c09596ad6789599449e364df72e7d1f5bd9ff3",
+  "evidence_sha256": "fadcfd60137f283139329f43cb8db1247edd5198f3f61b189b517cdf2a80e318",
+  "funding_verified": false,
+  "heartbeat": {
+    "association_signed_by_ci": false,
+    "github_attestation_verified": false,
+    "heartbeat_sha256": [
+      "89d9d55144e09b66cdbe9b5050062c2904c556bc82dec5da0ed87fff1e5b249f",
+      "89d9d55144e09b66cdbe9b5050062c2904c556bc82dec5da0ed87fff1e5b249f"
+    ],
+    "latest_run_verified": false,
+    "predecessor_verified": true,
+    "qualification_sha256": [
+      "44175c136d11b68c9d35c53384ac22fe5ec25dd620ff52de322deb2a9afee43d",
+      "23a14b8c613b315d840bcb747c81be2279f17a0dc427596051a1091ecd037b95"
+    ],
+    "records": [
+      "87ae5e39641685f557a8fce2066197e6809a4e3425f98a53cd26179ae80a2445",
+      "5aa908562c088a57eb753c29dd5c36a3faa844537a460c3f40fad25e78be2be2"
+    ],
+    "runs": [
+      40,
+      41
+    ],
+    "signatures_verified": true,
+    "synthetic": true
+  },
+  "historical_capture_authenticated": false,
+  "historical_time_verified": false,
+  "holds": [],
+  "independent_administration_verified": false,
+  "max_capture_age": 600,
+  "max_status_age": 28800,
+  "observation_span_seconds": 91,
+  "operational_authority": false,
+  "physical_execution_verified": false,
+  "pin_source_independence_verified": false,
+  "policy_sha256": "32fe001025416ba70e9133d554abe12dc0400e41269010db33de3c291a6ac001",
+  "publisher_identity_verified": false,
+  "scope": "offline_comparison_under_supplied_pins_and_time",
+  "settlement_verified": false,
+  "simultaneity_verified": false,
+  "site": {
+    "body_bytes": 55995,
+    "body_rehashed": false,
+    "body_sha256": "5c83455b387af0ed6bcefca002892997ad41e9f3a41c880b8a9ff47533458d5d",
+    "live_https_peer_authenticated": false,
+    "observation_sha256": "cb9388b872eeac0ca036b8a42a24475e2434ea229f36f707795bf59ab2b280e1",
+    "observed_at": 1798503751,
+    "url": "https://calintio.com/"
+  },
+  "version": "ailee-continuity-report/1",
+  "work_authorized": false
+}

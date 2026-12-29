@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>External Signer · Disposable Regtest Wallet</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/common.js"></script>
+    <script defer src="/signer.js"></script>
+  </head>
+  <body class="signer-body">
+    <header>
+      <div class="wrap">
+        <strong>External Signer<span class="signer-dot">.</span></strong>
+        <div class="hdr-badges">
+          <span class="sync-pill signer-pill">Separate origin · Never broadcasts</span>
+          <span>Regtest wallet <b>Disposable</b></span>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="status" role="status">Connecting to local disposable wallet…</div>
+      <section id="content" hidden aria-labelledby="title">
+        <div class="meta">Customer external wallet · Isolated from Calintio &amp; relay</div>
+        <h1 id="title" tabindex="-1">Review &amp; sign transaction</h1>
+        <p class="intro">
+          This companion models a separate hardware or desktop wallet (Bitcoin
+          Core 30.2.0 regtest). Calintio never sees your keys or wallet RPC.
+          Signing here does <strong>not</strong> broadcast.
+        </p>
+        <div class="grid">
+          <div class="primary">
+            <section class="card" aria-labelledby="plan-title">
+              <h2 id="plan-title">Unsigned payment plan</h2>
+              <p id="pending-summary" class="intro"></p>
+              <div id="plain-plan"></div>
+              <details id="tech-details" hidden>
+                <summary>Technical details (txid, commitment, PSBT digest)</summary>
+                <div id="inspection-fields"></div>
+              </details>
+              <form id="sign-form" hidden autocomplete="off">
+                <label class="consent">
+                  <input type="checkbox" id="sign-consent" required />
+                  <span
+                    >I verified the recipient, service amount, network fee,
+                    change, and commitment above. Sign this disposable regtest
+                    transaction without broadcasting.</span
+                  >
+                </label>
+                <button type="submit" id="sign-btn" disabled>
+                  Approve &amp; sign (regtest)
+                </button>
+              </form>
+              <div id="signed-status" role="status"></div>
+              <div id="error" role="alert" tabindex="-1"></div>
+            </section>
+            <details id="lab-box" class="lab-box" hidden>
+              <summary>Disposable regtest lab · Block generator</summary>
+              <p class="hint">
+                Simulation only: mines blocks on the isolated regtest nodes so
+                no terminal <code>mine</code> command is needed.
+              </p>
+              <button type="button" id="mine-btn" class="alt">
+                Mine 2 regtest blocks
+              </button>
+              <p id="mine-status" role="status" class="hint"></p>
+            </details>
+          </div>
+          <aside aria-label="Wallet funding">
+            <div class="card order">
+              <h2>Confirmed funding outputs</h2>
+              <p class="hint" id="chain-info"></p>
+              <div id="utxo-list"></div>
+              <div id="change-info"></div>
+              <button type="button" id="refresh-btn" class="alt">
+                Refresh wallet view
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+      <div id="notice" role="status"></div>
+      <footer>
+        Disposable regtest wallet companion · No mainnet access · No relay
+        connection · Never broadcasts transactions
+      </footer>
+    </main>
+  </body>
+</html>

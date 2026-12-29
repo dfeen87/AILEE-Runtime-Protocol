@@ -1,0 +1,10 @@
+{
+  "version": "ailee-local-costs/1",
+  "time_sat_per_job": 35,
+  "compute_sat_per_job": 15,
+  "support_sat_per_job": 10,
+  "allocated_overhead_sat_per_job": 10,
+  "operator_network_sat_per_job": 0,
+  "fixed_batch_sat": 10,
+  "min_margin_sat_per_job": 20
+}

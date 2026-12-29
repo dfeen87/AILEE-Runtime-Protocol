@@ -20,7 +20,18 @@ Current Version number: 51.0.0
 **Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
 
 
-## AILEE Verify 2.4.0 candidate — Native single-order settlement evidence
+## AILEE Verify 2.5.0 — Free-first verification and Operator Control Center beta
+
+The [standalone verifier](sdk/ailee-verify/README.md) introduces a discoverable
+optional local graphical Control Center alongside the existing terminal dashboard.
+Five free verification drivers, explicit customer disclosure, signed delivery and
+independent recipient replay are available in the separately distributed local
+beta. The beta is not a live public dispatch or mainnet payment service.
+The Rust crate is distributed independently from the Control Center package.
+Read the [2.5.0 release notes](sdk/ailee-verify/RELEASE_NOTES_2.5.0.md) for exact
+scope and installation. Runtime 51.0.0 and Wire Spec v1 are unchanged.
+
+## AILEE Verify 2.4.0 — Native single-order settlement evidence
 
 The [standalone verifier](sdk/ailee-verify/README.md) adds a bounded native
 `service single-receipt` workflow for independently replayable evidence of a

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+case "${1-}" in
+    control) exec python3 -EB "$root/control_center.py" "$@" ;;
+    *) exec "$root/bin/ailee-verify" "$@" ;;
+esac

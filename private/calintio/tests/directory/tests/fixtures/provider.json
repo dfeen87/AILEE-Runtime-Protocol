@@ -1,0 +1,24 @@
+{
+  "body": {
+    "issued_at": 1798477089,
+    "issuer_key": "9468a7845f12a4b0d285e9b93ee1bbca2880b94076b46bc739a766602e211ba2",
+    "listing": {
+      "entry": {
+        "capacity": 1,
+        "expires_at": 1798563489,
+        "offers": [
+          {
+            "driver": "web",
+            "quote_sat": 1250
+          }
+        ],
+        "opt_in": true,
+        "provider_id": "9468a7845f12a4b0d285e9b93ee1bbca2880b94076b46bc739a766602e211ba2"
+      },
+      "kind": "provider"
+    },
+    "network": "mainnet",
+    "version": "ailee-service-listing/1"
+  },
+  "signature": "83ecc4b5fe139dc517fdbef65506fdd8432b232c753e02b4a601cba7cd3312d48473bb3d1361a925737d288b8fac647d6b384354b9a7f3920c4f077ee1b7810d"
+}

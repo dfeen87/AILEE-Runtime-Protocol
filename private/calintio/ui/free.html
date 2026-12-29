@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Calintio · Free verification</title>
+    <link rel="stylesheet" href="/free.css" />
+    <script defer src="/free.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <span class="brand"
+          ><svg width="29" height="29" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="10" fill="#07594e" />
+            <path
+              d="M23 9a10 10 0 1 0 1 13M11 16l4 4 10-11"
+              stroke="#fff"
+              fill="none"
+              stroke-linecap="round"
+              stroke-width="2.5"
+            /></svg
+          >Calintio</span
+        ><span id="role">Private review</span>
+      </div>
+    </header>
+    <main>
+      <p class="over">AILEE Verify &nbsp; / &nbsp; Local preview</p>
+      <nav id="steps" aria-label="Verification progress"></nav>
+      <p id="status" role="status">Opening your private session…</p>
+      <p id="error" role="alert" tabindex="-1" hidden></p>
+      <section aria-labelledby="title" id="panel" hidden></section>
+      <div id="records"></div>
+    </main>
+    <footer>
+      Private loopback session · One machine<br />Results apply only to the
+      supplied files and policy.
+    </footer>
+  </body>
+</html>
