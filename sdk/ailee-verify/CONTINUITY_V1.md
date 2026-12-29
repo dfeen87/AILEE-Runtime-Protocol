@@ -2,14 +2,17 @@
 
 ## Run offline
 
-From the verifier crate on Unix, use the same compiler as qualification
-(Rust 1.96.1 and a populated locked dependency cache). The repository-wide
-toolchain file selects 1.85.0, which cannot build this lockfile. Select a
-compatible compiler explicitly. Keep all recipient approvals outside evidence.
+Start in the 2.3.0 verifier crate on Unix with native build tools and a
+populated locked dependency cache. The verifier workflow uses Rust 1.93.1.
+Select this installed toolchain explicitly with rustup. The repository-wide
+1.85.0 toolchain cannot build the existing lockfile. Keep recipient
+approvals separate from evidence outside this fixture.
 
 ```sh
+export RUSTUP_TOOLCHAIN=1.93.1
 cargo build --release --frozen
-v=target/release/ailee-verify
+v="${CARGO_TARGET_DIR:-target}/release/ailee-verify"
+"$v" --version
 f=tests/fixtures/continuity-v1
 "$v" service verify-continuity --evidence "$f/evidence.json" --policy "$f/policy.json" --at 1798503900
 python3 -IB qualification/continuity.py --native "$v"

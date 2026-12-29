@@ -1,21 +1,30 @@
-# Continuity final qualification
+# Continuity qualification for AILEE Verify 2.3.0
 
-This directory is a detached, offline review of verifier commit
-`eeeef10c602bd24c12a76a9fc63f5871e8589527` against published 2.2.0.
-It changes no crate, runtime, signed type, site inventory or workflow. Only
-trusted local executables and exact reviewed extractions should be supplied.
+These detached checks compare the versioned candidate with published
+2.2.0. They keep the original runtime, signed types, site inventory and
+workflows unchanged. Use only reviewed local executables and archives.
 
 ## Run the checks
 
-From this directory set `old_archive` and `archive` to the two retained
-crate files. Use a compatible Rust compiler, preferably 1.93.1 as pinned
-by the crate workflow. The repository root selects 1.85.0, which fails the
-unchanged lockfile. With rustup, select an installed toolchain first.
-Use an isolated shell, a populated dependency cache and private scratch space.
+Set `old_archive` to the published 2.2.0 crate and `archive` to the 2.3.0
+candidate. Obtain `candidate_sha256` independently from the qualification
+record for the exact reviewed commit. Do not derive the expected value
+from the file under review. For the original **pre-version** experiment
+only, `packages.py` checks the two frozen 2.2.0-format archives at the
+published merge and research commit `eeeef10c602bd24c12a76a9fc63f5871e8589527`.
+Its pins deliberately exclude every later versioned package.
+
+The verifier workflow uses Rust 1.93.1. With rustup select that installed
+toolchain in an isolated shell. The root toolchain 1.85.0 cannot build
+the existing lockfile. Use a populated dependency cache and private
+scratch space.
 
 ```sh
+set -eu
 umask 077
-python3 -IB packages.py "$old_archive" "$archive"
+export RUSTUP_TOOLCHAIN=1.93.1
+printf '%s  %s\n' b67092857acf341bef0d14eeae09bd8181e99de2617b042842de92e5342ded77 "$old_archive" | shasum -a 256 -c -
+printf '%s  %s\n' "$candidate_sha256" "$archive" | shasum -a 256 -c -
 work=$(mktemp -d)
 export AILEE_HOME="$work/unused"
 export CARGO_NET_OFFLINE=true
@@ -91,7 +100,6 @@ the exact site inventory, and that the original bytes verify again after
 removing the test file. The Node tests use mocked requests. No live
 endpoint, hosting account or deployment step is involved.
 
-When qualifying the exact crate, run `cargo package --frozen` from the
-clean **candidate** commit before any additional local qualification commit.
+Run `cargo package --frozen` at the exact clean versioned candidate commit.
 Cargo includes the checkout commit in its package provenance. Repackaging
 later commits with unchanged verifier source can yield different bytes.

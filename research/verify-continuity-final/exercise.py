@@ -246,7 +246,8 @@ def exchanges():
 def run():
     check(sha(evidence.read_bytes()) == EVIDENCE and sha(pins.read_bytes()) == POLICY, "fixture")
     check(call(old, "--help") == call(new, "--help"), "top-level help")
-    check(call(new, "--version") == call(old, "--version") == b"ailee-verify 2.2.0\n", "CLI version")
+    check(call(new, "--version") == b"ailee-verify 2.3.0\n", "candidate CLI version")
+    check(call(old, "--version") == b"ailee-verify 2.2.0\n", "published CLI version")
     check(b"verify-continuity" in call(new, "service", "--help")
           and b"verify-continuity" not in call(old, "service", "--help"), "service inventory")
     report = dict(views=matrix(), onboarding=dict(
