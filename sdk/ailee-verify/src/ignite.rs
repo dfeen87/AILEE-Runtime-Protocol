@@ -409,6 +409,17 @@ fn validate(raw: &[u8], pin: &Pin) -> Result<Value> {
         "bitcoin_anchor_verified":false,"operational_authority":false}),
     )
 }
+#[cfg(unix)]
+pub(super) fn pinned_bytes(raw: &[u8], pins: &[u8]) -> Result<Value> {
+    need(
+        pins.len() <= 4096 && raw.len() <= MAX as usize,
+        ERR,
+        "input too large",
+    )?;
+    let policy: Pin = web_io::named(pins).ok_or_else(|| err("invalid pin"))?;
+    validate(raw, &policy)
+}
+
 pub(super) fn check(file: &Path, pin: &Path) -> Result<Value> {
     let policy: Pin = web_io::named(&read(pin, 4096)?)
         .ok_or_else(|| err("expected independent publisher pin"))?;

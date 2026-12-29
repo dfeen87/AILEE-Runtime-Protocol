@@ -19,6 +19,8 @@ use ailee_verify::wire::{verify_wire_frame_message_with_metrics, PreAuthMetrics}
 
 #[cfg(unix)]
 mod economy;
+#[cfg(unix)]
+mod continuity;
 mod evidence_query;
 mod explorer;
 mod web_observation;
@@ -895,6 +897,9 @@ fn main() {
     match res {
         Ok(val) => {
             println!("{}", explorer::terminal_text(&serde_json::to_string_pretty(&val).unwrap()));
+            if val["version"] == "ailee-continuity-report/1" && val["eligible"] != true {
+                std::process::exit(3);
+            }
             if matches!(val["version"].as_str(), Some("ailee-web-graph/1" | "ailee-web-graph-query/1"))
                 && val["graph_verified"] == false {
                 std::process::exit(3);

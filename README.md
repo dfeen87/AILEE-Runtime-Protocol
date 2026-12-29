@@ -20,6 +20,17 @@ Current Version number: 51.0.0
 **Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
 
 
+## AILEE Verify 2.3.0 candidate — Interconnected evidence continuity
+
+The [standalone verifier](sdk/ailee-verify/README.md) adds an offline
+`service verify-continuity` check on Unix. A recipient can compare a retained
+Calintio observation, a signed directory offer, linked Ignite records and
+an archived Bitcoin proof under separate trust and freshness rules.
+The proof applies only to the original transaction commitment. No work,
+payment or publication is authorized. See the [candidate notes](sdk/ailee-verify/RELEASE_NOTES_2.3.0.md)
+and [offline replay instructions](sdk/ailee-verify/CONTINUITY_V1.md).
+Runtime 51.0.0 and the interop SDK keep their independent version tracks.
+
 ## AILEE Verify 2.2 — Verifiable service exchange and guided onboarding
 
 [![AILEE Verify white paper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25725727.svg)](https://doi.org/10.5281/zenodo.25725727)

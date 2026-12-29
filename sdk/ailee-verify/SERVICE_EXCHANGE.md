@@ -1,6 +1,6 @@
-# Verifiable service exchange · 2.2.0 research-qualified
+# Verifiable service exchange · 2.2.0 and 2.3.0
 
-This guide applies to **2.2.0** and its source or unpacked crate. Version
+This guide applies to **2.2.0** and the **2.3.0 candidate**. Version
 2.1.0 did not include the exchange. Keep all rehearsal identities in a new
 private directory. The exchange is limited to local unpaid regtest rehearsals.
 

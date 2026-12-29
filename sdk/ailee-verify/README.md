@@ -1,10 +1,47 @@
-# `ailee-verify` (`v2.2.0`)
+# `ailee-verify` (`v2.3.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## What’s new in 2.2.0 · Verifiable Service Exchange
+## 2.3.0 candidate · Interconnected evidence continuity
+
+On Unix, `ailee-verify service verify-continuity` replays a bounded, offline
+comparison of a Calintio observation, signed directory offer, two Ignite
+records and an archived Bitcoin inclusion proof. The [profile](CONTINUITY_V1.md)
+defines the independent policy inputs, time limits and exit codes.
+See the [2.3.0 release notes](RELEASE_NOTES_2.3.0.md) for compatibility and scope.
+
+### Try the archived comparison
+
+Start in this crate directory or the extracted 2.3.0 crate on Unix. Use an
+installed Rust 1.93.1 toolchain with native build tools and the locked
+dependencies cached. The repository default 1.85.0 cannot compile these
+dependencies. The override below affects this subshell only. This command
+installs the candidate in a new directory without replacing another CLI.
+
+```sh
+(
+  set -eu
+  umask 077
+  work=$(mktemp -d)
+  work=$(cd "$work" && pwd -P)
+  export RUSTUP_TOOLCHAIN=1.93.1 CARGO_TARGET_DIR="$work/target"
+  cargo install --path . --frozen --root "$work"
+  v="$work/bin/ailee-verify"
+  "$v" --version
+  f=tests/fixtures/continuity-v1
+  "$v" service verify-continuity --evidence "$f/evidence.json" --policy "$f/policy.json" --at 1798503900
+)
+```
+
+Expect `ailee-verify 2.3.0` and `"eligible": true` for the historical example.
+The fixture includes its own test policy. Recipients must obtain approvals
+independently. A hold exits 3 and preserves the historical report. An invalid
+comparison exits 1 without a partial result. No capture, publication,
+operator setup, dispatch, payment or Bitcoin transaction occurs.
+
+## Verifiable Service Exchange · introduced in 2.2.0
 
 Version 2.2.0 adds the native `service exchange` workflow and dashboard
 **C** (Customer services) and **I** (Service inbox). Signed work orders,
@@ -14,12 +51,7 @@ drivers. Interrupted dispatch remains indeterminate rather than automatically
 retrying. Phase F separates confirmed reward observations, local clock
 continuity and proof-backed Bitcoin inclusion claims.
 
-```sh
-cargo install ailee-verify --version 2.2.0 --locked
-ailee-verify dashboard
-```
-
-The new exchange is a **research-qualified, unpaid offline rehearsal**.
+The exchange remains a **research-qualified, unpaid offline rehearsal**.
 Use new disposable regtest identities for the [offline handoff](SERVICE_EXCHANGE.md).
 No production paid operation, wallet access, automatic execution or mainnet
 broadcast is introduced. Existing operators should preserve their original
@@ -80,17 +112,13 @@ Choose **I** for inbox decisions. No action publishes or funds a request.
 
 **Start with a sample verification offline.** No identity, wallet, address,
 node or trust file is needed. Version 2.1.0 introduces three native commands:
-`dashboard`, `onboard` and `operator-status`. Install the versioned release
-from crates.io:
-
-```sh
-cargo install ailee-verify --version 2.2.0 --locked
-ailee-verify dashboard
-```
+`dashboard`, `onboard` and `operator-status`. Use the local installation
+below for the 2.3.0 candidate. The existing 2.2.0 registry release supports
+the dashboard and exchange. It lacks the new comparison command.
 
 Choose **8**, then **1** for the offline tutorial. Existing operators should
-retain their original `AILEE_HOME`. The isolated source installation below
-is an alternative for a private preview without replacing an existing binary.
+retain their original `AILEE_HOME`. The isolated installation below
+keeps the existing binary intact.
 
 ### Install from this checkout or an unpacked crate
 
