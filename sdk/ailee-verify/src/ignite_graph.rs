@@ -52,9 +52,7 @@ fn edge(kind: &str, source: &Value, target: &Value, web_node: Option<&str>) -> R
     Ok(e)
 }
 
-fn reconstruct(inputs: Inputs) -> Result<(Vec<u8>, Value)> {
-    let first = check(&inputs.previous, &inputs.previous_pin)?;
-    let second = check(&inputs.current, &inputs.current_pin)?;
+pub(super) fn verify_pair(first: &Value, second: &Value) -> Result<()> {
     let a = &first["record"]["context"];
     let b = &second["record"]["context"];
     need(
@@ -69,7 +67,13 @@ fn reconstruct(inputs: Inputs) -> Result<(Vec<u8>, Value)> {
         a["predecessor_sha256"].is_null() && b["predecessor_sha256"] == first["record_sha256"],
         ERR,
         "missing or mismatched predecessor in two-record chain",
-    )?;
+    )
+}
+
+fn reconstruct(inputs: Inputs) -> Result<(Vec<u8>, Value)> {
+    let first = check(&inputs.previous, &inputs.previous_pin)?;
+    let second = check(&inputs.current, &inputs.current_pin)?;
+    verify_pair(&first, &second)?;
     let web = web_graph::strict(inputs.web)?;
     let package = web
         .packages

@@ -310,6 +310,14 @@ fn validate_observation(o: &Observation) -> Result<()> {
     )
 }
 
+/// Replay only the recorded metadata. No response body or live session is implied.
+#[cfg(unix)]
+pub(crate) fn retained_claim(bytes: &[u8]) -> Result<String> {
+    let claim: Observation = crate::web_io::named(bytes).ok_or_else(|| error("invalid claim"))?;
+    validate_observation(&claim)?;
+    observation_hash(&claim)
+}
+
 fn one_header(headers: &HeaderMap, name: HeaderName) -> Result<Option<String>> {
     let all = headers.get_all(name);
     let mut values = all.iter();

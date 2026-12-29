@@ -18,6 +18,7 @@ use std::{
 mod book;
 mod core;
 mod discovery;
+pub(crate) use discovery::verify_directory_provider;
 mod exchange;
 pub(crate) mod onboarding;
 mod payment;
@@ -372,6 +373,8 @@ pub struct Replay {
 }
 #[derive(Subcommand)]
 pub enum Service {
+    /// Replay pinned Calintio, directory, Ignite and Bitcoin evidence offline.
+    VerifyContinuity(crate::continuity::Verify),
     /// Explicit offline service handoffs with local trust and no wallet access.
     #[command(subcommand)]
     Exchange(exchange::Command),
@@ -477,6 +480,7 @@ pub enum Service {
 }
 pub fn run(cmd: Service) -> Result<Value> {
     match cmd {
+        Service::VerifyContinuity(args) => Ok(crate::continuity::verify(args)?),
         Service::Exchange(command) => exchange::run(command),
         Service::Discover {
             requests,

@@ -4,6 +4,13 @@ Independent Rust verifier for web evidence graphs, execution histories, and Bitc
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
+## Local 2.3 research branch
+
+The [offline continuity experiment](CONTINUITY_V1.md) adds
+`service verify-continuity` on Unix. Build from this checkout for that command.
+The published 2.2.0 CLI can replay the individual components. This branch
+keeps the package version unchanged and grants no work or payment authority.
+
 ## What’s new in 2.2.0 · Verifiable Service Exchange
 
 Version 2.2.0 adds the native `service exchange` workflow and dashboard

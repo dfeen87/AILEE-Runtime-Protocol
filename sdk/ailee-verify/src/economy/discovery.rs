@@ -412,6 +412,34 @@ fn authenticate(
     })
 }
 
+/// Narrow public-directory profile. Only a recipient-selected provider may
+/// sign the single active Web listing. Feed keys never populate trust.
+pub(crate) fn verify_directory_provider(
+    raw: &[u8],
+    approved: &str,
+    generated: u64,
+) -> Result<(u64, u64)> {
+    let [listing]: [SignedListing; 1] =
+        crate::web_io::named(raw).ok_or("expected one signed listing")?;
+    let issued = listing.body.issued_at;
+    let keys = RecipientTrust {
+        network: "mainnet".into(),
+        requesters: BTreeSet::new(),
+        providers: BTreeSet::from([approved.to_owned()]),
+    };
+    let catalog = authenticate(vec![listing], keys, generated)?;
+    let entry = catalog.providers.first().ok_or("provider required")?;
+    check(
+        issued > 0
+            && entry.opt_in
+            && entry.expires_at > generated
+            && entry.capacity > 0
+            && entry.offers.iter().any(|offer| offer.driver == Driver::Web),
+        "inactive Web provider",
+    )?;
+    Ok((issued, entry.expires_at))
+}
+
 fn plan_signed_listings(
     listings: Vec<SignedListing>,
     keys: RecipientTrust,
