@@ -41,7 +41,7 @@ pub(super) fn deliver(d: Decision, evidence: &Path) -> Result<Value> {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Claim {
+pub(in crate::economy) struct Claim {
     pub dispatch_at: u64,
     pub attempt_tick: u64,
     pub attempt_head: String,
@@ -50,7 +50,7 @@ pub(super) struct Claim {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
+pub(in crate::economy) struct Receipt {
     pub claim: Claim,
     signature: String,
 }
@@ -134,7 +134,7 @@ pub(super) fn replay(mut p: Packet, d: &Decision, evidence: &Path, review: bool)
 }
 
 impl Order {
-    fn assess(&self, evidence: &Path, limit: u64) -> Result<(String, Value)> {
+    pub(in crate::economy) fn assess(&self, evidence: &Path, limit: u64) -> Result<(String, Value)> {
         let native = self.task().native_report(evidence, limit)?;
         if let Some(criterion) = self.publication {
             criterion.check(&native)?;

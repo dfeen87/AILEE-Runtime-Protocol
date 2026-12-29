@@ -332,6 +332,10 @@ impl Book {
 
 pub fn verify_journal(path: &Path, key: &str, head: &str) -> Result<Value> {
     let log: Vec<Signed> = load(path)?;
+    verify_log(&log, key, head)
+}
+
+pub(super) fn verify_log(log: &[Signed], key: &str, head: &str) -> Result<Value> {
     let first = &log.first().ok_or("empty history")?.event;
     let me: Identity = serde_json::from_value(first.payload.clone())?;
     check(first.kind == "init" && me.key == key, "identity pin")?;
@@ -345,7 +349,7 @@ pub fn verify_journal(path: &Path, key: &str, head: &str) -> Result<Value> {
         prev = id("link", s)?;
     }
     check(prev == head, "truncated or different history")?;
-    exchange::check_history(&me, &log)?;
+    exchange::check_history(&me, log)?;
     Ok(json!({"verified":true,"head":prev,"events":log.len(),"global_non_equivocation":false}))
 }
 

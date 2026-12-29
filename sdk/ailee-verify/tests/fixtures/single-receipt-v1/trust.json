@@ -1,0 +1,10 @@
+{
+  "network": "regtest",
+  "providers": [
+    "2c978efdfc7c8d8625a4b456550ab28db19f4e48ead0ca33a3ca7d7072e6e568"
+  ],
+  "requesters": [
+    "c97f89dd1f5423fe06b54374829e8d10cd158a61f36cfd6ebff58156f42b3281"
+  ],
+  "version": "ailee-discovery-trust/1"
+}

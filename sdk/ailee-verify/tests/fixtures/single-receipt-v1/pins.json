@@ -1,0 +1,8 @@
+{
+  "at": 1798503600,
+  "fixture_pin_source_independence": false,
+  "minimum_confirmations": 2,
+  "order_pin": "732042b656134c4a1106bfda6ce00ef8f7d464bc30ccd15a01bd8a6d01c11f2c",
+  "receipt_sha256": "a3aa7070a78a4e11f0a7aeb7761ec07fdfdc7b35a6baf92868a9784a2b1b360b",
+  "tip": "16e93305acb58f6d3491dc641fc2bc4fb41c0370405c7cf13941a52b572b3a75"
+}

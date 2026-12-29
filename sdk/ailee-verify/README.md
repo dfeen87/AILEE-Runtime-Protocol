@@ -1,10 +1,25 @@
-# `ailee-verify` (`v2.3.0`)
+# `ailee-verify` (`v2.4.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## 2.3.0 candidate · Interconnected evidence continuity
+## 2.4.0 candidate · Native single-order settlement evidence
+
+The Unix `service single-receipt` command group adds a distinct, noncustodial
+research receipt for one accepted verification delivery. It binds a signed
+invoice, customer acceptance, unsigned external-wallet payment plan and an
+offline-replayable Bitcoin inclusion receipt to the approved work. Existing
+collective settlement retains its separate multi-driver contract.
+
+The single-order path is regtest-only. Mainnet submission is disabled, no
+external wallet provider is qualified, and verified settlement evidence under
+a supplied tip is not evidence of actual earned compensation. Native
+batch rewards remain separate, and no deposit, custody or wallet secrets
+are required. See the [receipt profile and offline sample](SINGLE_RECEIPT_V1.md)
+and [2.4.0 release notes](RELEASE_NOTES_2.4.0.md).
+
+## 2.3.0 · Interconnected evidence continuity
 
 On Unix, `ailee-verify service verify-continuity` replays a bounded, offline
 comparison of a Calintio observation, signed directory offer, two Ignite
@@ -14,7 +29,7 @@ See the [2.3.0 release notes](RELEASE_NOTES_2.3.0.md) for compatibility and scop
 
 ### Try the archived comparison
 
-Start in this crate directory or the extracted 2.3.0 crate on Unix. Use an
+Start in this crate directory or the extracted crate on Unix. Use an
 installed Rust 1.93.1 toolchain with native build tools and the locked
 dependencies cached. The repository default 1.85.0 cannot compile these
 dependencies. The override below affects this subshell only. This command
@@ -35,7 +50,7 @@ installs the candidate in a new directory without replacing another CLI.
 )
 ```
 
-Expect `ailee-verify 2.3.0` and `"eligible": true` for the historical example.
+Expect the installed crate version and `"eligible": true` for the historical example.
 The fixture includes its own test policy. Recipients must obtain approvals
 independently. A hold exits 3 and preserves the historical report. An invalid
 comparison exits 1 without a partial result. No capture, publication,
@@ -113,8 +128,8 @@ Choose **I** for inbox decisions. No action publishes or funds a request.
 **Start with a sample verification offline.** No identity, wallet, address,
 node or trust file is needed. Version 2.1.0 introduces three native commands:
 `dashboard`, `onboard` and `operator-status`. Use the local installation
-below for the 2.3.0 candidate. The existing 2.2.0 registry release supports
-the dashboard and exchange. It lacks the new comparison command.
+below for the 2.4.0 candidate. Earlier 2.2.0 releases support the dashboard
+and exchange; 2.3.0 introduced the continuity comparison.
 
 Choose **8**, then **1** for the offline tutorial. Existing operators should
 retain their original `AILEE_HOME`. The isolated installation below
