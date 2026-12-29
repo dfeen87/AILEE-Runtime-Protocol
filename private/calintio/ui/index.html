@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Calintio · Private order</title>
+    <link rel="stylesheet" href="app.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <strong>Calintio<span>.</span></strong>
+        <div>Private pilot <b>Regtest</b></div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="status" role="status">Opening this local case…</div>
+      <section id="content" hidden>
+        <div class="meta" id="meta"></div>
+        <h1 id="title" tabindex="-1"></h1>
+        <ol id="progress"></ol>
+        <div class="grid">
+          <div>
+            <div class="card">
+              <p class="intro" id="intro"></p>
+              <div id="exports"></div>
+              <div id="terms"></div>
+              <div id="forms"></div>
+              <div id="error" role="alert"></div>
+            </div>
+            <details>
+              <summary>Decision history</summary>
+              <div id="events"></div>
+            </details>
+          </div>
+          <aside>
+            <div class="card order">
+              <h2>Order record</h2>
+              <div id="payment"></div>
+              <div id="facts"></div>
+            </div>
+            <details>
+              <summary>Evidence &amp; policy pins</summary>
+              <div id="evidence"></div>
+            </details>
+          </aside>
+        </div>
+      </section>
+      <footer>
+        Local case · AILEE Verify 2.5.0-rc.1<br />Test sats only. Never enter a
+        seed, private key, wallet password or RPC credential. No deposit or
+        escrow. Local cancellation cannot recall a sent file.
+      </footer>
+    </main>
+  </body>
+</html>

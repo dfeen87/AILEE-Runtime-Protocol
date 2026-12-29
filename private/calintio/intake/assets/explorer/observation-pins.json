@@ -1,0 +1,9 @@
+{
+  "scope": "recorded_calintio_homepage_observation",
+  "capture_recorded_utc": "2026-12-29T03:22:34Z",
+  "expected_body_sha256": "9a350283a06d9e921275fcb4cd35281698b248521cce9f6a686e419ca55275cd",
+  "native_package_commitment": "921cd6caf0c66d3da1bfa4f0655320ffc9304a5b13967d6ebd9c1ccf47900cb2",
+  "package_file_sha256": "99d4b97d8c7346b35bc99d45a90bac59ec58d5580f08c9c1b9b46ee040c82776",
+  "replay_report_sha256": "df4e1981786b78f3e769a5fdbd12f48dbc7dc42ba6d4360f1723f45e308fb8a5",
+  "reference_source": "Separately retained homepage deployment from the same operator; not an independently administered pin source."
+}

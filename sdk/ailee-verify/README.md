@@ -1,10 +1,16 @@
-# `ailee-verify` (`v2.4.0`)
+# `ailee-verify` (`v2.5.0-rc.1`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## 2.4.0 candidate · Native single-order settlement evidence
+## 2.5.0-rc.1 · Private premium service candidate
+
+See the [private customer workflow](PREMIUM.md) for signed review validation,
+read-only invoice inspection, exact PSBT verification and recovery. Unix and
+regtest only. No production payment approval or wallet custody.
+
+## 2.4.0 · Native single-order settlement evidence
 
 The Unix `service single-receipt` command group adds a distinct, noncustodial
 research receipt for one accepted verification delivery. It binds a signed
@@ -13,7 +19,7 @@ offline-replayable Bitcoin inclusion receipt to the approved work. Existing
 collective settlement retains its separate multi-driver contract.
 
 The single-order path is regtest-only. Mainnet submission is disabled, no
-external wallet provider is qualified, and verified settlement evidence under
+production wallet provider is qualified, and verified settlement evidence under
 a supplied tip is not evidence of actual earned compensation. Native
 batch rewards remain separate, and no deposit, custody or wallet secrets
 are required. See the [receipt profile and offline sample](SINGLE_RECEIPT_V1.md)
@@ -128,7 +134,7 @@ Choose **I** for inbox decisions. No action publishes or funds a request.
 **Start with a sample verification offline.** No identity, wallet, address,
 node or trust file is needed. Version 2.1.0 introduces three native commands:
 `dashboard`, `onboard` and `operator-status`. Use the local installation
-below for the 2.4.0 candidate. Earlier 2.2.0 releases support the dashboard
+below for the 2.4.0 release. Earlier 2.2.0 releases support the dashboard
 and exchange; 2.3.0 introduced the continuity comparison.
 
 Choose **8**, then **1** for the offline tutorial. Existing operators should
