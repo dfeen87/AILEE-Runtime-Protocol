@@ -17,7 +17,9 @@ Its pins deliberately exclude every later versioned package.
 The verifier workflow uses Rust 1.93.1. With rustup select that installed
 toolchain in an isolated shell. The root toolchain 1.85.0 cannot build
 the existing lockfile. Use a populated dependency cache and private
-scratch space.
+scratch space. Resolve the physical work directory before extraction.
+On macOS the default temporary path can traverse a symlink, which both
+verifiers rightly refuse for collective package inputs.
 
 ```sh
 set -eu
@@ -26,6 +28,8 @@ export RUSTUP_TOOLCHAIN=1.93.1
 printf '%s  %s\n' b67092857acf341bef0d14eeae09bd8181e99de2617b042842de92e5342ded77 "$old_archive" | shasum -a 256 -c -
 printf '%s  %s\n' "$candidate_sha256" "$archive" | shasum -a 256 -c -
 work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+export TMPDIR="$work"
 export AILEE_HOME="$work/unused"
 export CARGO_NET_OFFLINE=true
 mkdir "$work/published" "$work/candidate"
