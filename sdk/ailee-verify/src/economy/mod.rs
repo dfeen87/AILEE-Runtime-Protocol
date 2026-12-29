@@ -24,6 +24,7 @@ pub(crate) mod onboarding;
 mod payment;
 mod proof;
 mod receiving;
+mod single_receipt;
 mod wallet;
 mod work;
 use self::{book::Book, core::Node};
@@ -378,6 +379,9 @@ pub enum Service {
     /// Explicit offline service handoffs with local trust and no wallet access.
     #[command(subcommand)]
     Exchange(exchange::Command),
+    /// Noncustodial single-order payment receipts (separate from collective batches).
+    #[command(subcommand)]
+    SingleReceipt(single_receipt::Command),
     /// Plan matches from explicitly supplied opt-in request and capability catalogs.
     Discover {
         #[arg(long)]
@@ -482,6 +486,7 @@ pub fn run(cmd: Service) -> Result<Value> {
     match cmd {
         Service::VerifyContinuity(args) => Ok(crate::continuity::verify(args)?),
         Service::Exchange(command) => exchange::run(command),
+        Service::SingleReceipt(command) => single_receipt::run(command),
         Service::Discover {
             requests,
             providers,
@@ -520,7 +525,12 @@ pub fn run(cmd: Service) -> Result<Value> {
                 let t: Terms = load(&terms)?;
                 t.quote()?;
                 b.authority(&t)?;
-                check(b.last("reserve", &t.funding).is_none(), "already reserved")?;
+                check(
+                    b.last("reserve", &t.funding).is_none()
+                        && b.last("single-funding", &t.funding).is_none()
+                        && b.last("single-intent-funding", &t.funding).is_none(),
+                    "already reserved",
+                )?;
                 let tip = Node::new(t.network())?.funded(&t)?;
                 let pin = id("terms", &t)?;
                 let sig = b.sign("offer", &pin)?;

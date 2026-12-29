@@ -20,7 +20,20 @@ Current Version number: 51.0.0
 **Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
 
 
-## AILEE Verify 2.3.0 candidate — Interconnected evidence continuity
+## AILEE Verify 2.4.0 candidate — Native single-order settlement evidence
+
+The [standalone verifier](sdk/ailee-verify/README.md) adds a bounded native
+`service single-receipt` workflow for independently replayable evidence of a
+customer-controlled, single-order Bitcoin regtest payment. It preserves the
+five verification drivers, signed service exchange, collective batch rules,
+and dual-clock continuity. Invoice, acceptance, delivery, observed
+confirmations and verified settlement evidence remain distinct; mainnet
+submission and production paid operation remain unqualified. See the
+[release notes](sdk/ailee-verify/RELEASE_NOTES_2.4.0.md) and
+[offline receipt sample](sdk/ailee-verify/SINGLE_RECEIPT_V1.md).
+Runtime 51.0.0, the interop SDK and Wire Spec v1 retain their independent tracks.
+
+## AILEE Verify 2.3.0 — Interconnected evidence continuity
 
 The [standalone verifier](sdk/ailee-verify/README.md) adds an offline
 `service verify-continuity` check on Unix. A recipient can compare a retained

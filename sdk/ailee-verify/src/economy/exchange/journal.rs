@@ -16,7 +16,7 @@ pub struct Policy {
 
 #[derive(Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum State {
+pub(in crate::economy) enum State {
     Proposed,
     Admitted,
     Agreed,
@@ -36,7 +36,7 @@ pub(super) enum State {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-pub(super) enum Change {
+pub(in crate::economy) enum Change {
     Proposed(Packet),
     Admitted {
         proposal: Packet,
@@ -57,13 +57,13 @@ pub(super) enum Change {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
-    at: u64,
-    change: Change,
+pub(in crate::economy) struct Record {
+    pub(super) at: u64,
+    pub(in crate::economy) change: Change,
 }
 
 #[derive(Clone)]
-pub(super) struct Job {
+pub(in crate::economy) struct Job {
     pub packet: Packet,
     pub state: State,
     pub policy: Option<Policy>,
@@ -73,7 +73,7 @@ pub(super) struct Job {
 }
 
 #[derive(Default)]
-pub(super) struct Jobs {
+pub(in crate::economy) struct Jobs {
     orders: BTreeMap<String, Job>,
     requests: BTreeSet<(String, String)>,
 }

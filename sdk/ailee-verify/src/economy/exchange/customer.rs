@@ -9,7 +9,7 @@ use std::{
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Criterion {
+pub(in crate::economy) enum Criterion {
     CompareBodies,
     RequireEqualBodies,
 }

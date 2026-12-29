@@ -2,9 +2,9 @@
 use super::*;
 mod customer;
 pub(super) use customer::requester;
-mod delivery;
+pub(super) mod delivery;
 mod inbox;
-mod journal;
+pub(super) mod journal;
 use delivery::Receipt;
 pub(super) use inbox::dashboard;
 mod manifest;
@@ -19,19 +19,19 @@ const SCOPE: &str = "unpaid-offline-rehearsal";
 pub struct Context {
     /// Independent local discovery role keys.
     #[arg(long)]
-    trust: PathBuf,
+    pub(super) trust: PathBuf,
     /// Caller reference seconds. This is not proof of freshness.
     #[arg(long)]
-    at: u64,
+    pub(super) at: u64,
 }
 
 #[derive(Args)]
 pub struct Decision {
     /// Independently retained and approved order digest.
     #[arg(long)]
-    pin: String,
+    pub(super) pin: String,
     #[command(flatten)]
-    ctx: Context,
+    pub(super) ctx: Context,
 }
 
 #[derive(Subcommand)]
@@ -116,41 +116,41 @@ fn read<T: DeserializeOwned + Serialize>(path: &Path) -> Result<T> {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Order {
-    version: String,
-    scope: String,
-    network: String,
-    request_id: String,
-    requester_key: String,
-    provider_id: String,
-    issued_at: u64,
-    expires_at: u64,
-    quote_sat: u64,
-    max_quote_sat: u64,
-    manifest: Manifest,
-    evidence_sha256: String,
-    required_true: String,
+pub(super) struct Order {
+    pub(super) version: String,
+    pub(super) scope: String,
+    pub(super) network: String,
+    pub(super) request_id: String,
+    pub(super) requester_key: String,
+    pub(super) provider_id: String,
+    pub(super) issued_at: u64,
+    pub(super) expires_at: u64,
+    pub(super) quote_sat: u64,
+    pub(super) max_quote_sat: u64,
+    pub(super) manifest: Manifest,
+    pub(super) evidence_sha256: String,
+    pub(super) required_true: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    publication: Option<customer::Criterion>,
+    pub(super) publication: Option<customer::Criterion>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Packet {
-    order: Order,
-    pin: String,
-    requester_signature: String,
+pub(super) struct Packet {
+    pub(super) order: Order,
+    pub(super) pin: String,
+    pub(super) requester_signature: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    agreement: Option<Seal>,
+    pub(super) agreement: Option<Seal>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    authorization: Option<Seal>,
+    pub(super) authorization: Option<Seal>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    delivery: Option<Receipt>,
+    pub(super) delivery: Option<Receipt>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Seal {
+pub(super) struct Seal {
     at: u64,
     signature: String,
 }
@@ -299,7 +299,7 @@ impl Packet {
             .map_or(self.order.issued_at, |s| s.at)
     }
 
-    fn approved(&self, d: &Decision, stage: State) -> Result<()> {
+    pub(super) fn approved(&self, d: &Decision, stage: State) -> Result<()> {
         self.trusted(&d.ctx)?;
         check(
             self.pin == d.pin && self.stage() == stage,

@@ -26,7 +26,7 @@ fn unique<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Fields,
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Manifest {
+pub(in crate::economy) struct Manifest {
     pub driver: String,
     #[serde(deserialize_with = "unique")]
     pub files: Fields,
