@@ -17,70 +17,65 @@ async function ask(data) {
     root = args.folder,
     dir = args.dest;
   const browser = await chromium.launch({ channel: "chrome", headless: true });
-  const results = [],
-    errors = [],
-    pages = [];
+  const {
+    start,
+    step,
+    state,
+    check,
+    checks,
+    builder,
+    download: save,
+    marks,
+    errors,
+    viewport,
+  } = require("./navigation.cjs");
+  const results = [];
   try {
-    async function start(url) {
-      let page = await browser.newPage({
-        viewport: { width: 1360, height: 1000 },
-        acceptDownloads: true,
-      });
-      page.setDefaultTimeout(12000);
-      page.on("pageerror", (e) => errors.push(e.message));
-      await page.route("**/*", (route) =>
-        new URL(route.request().url()).origin === new URL(url).origin
-          ? route.continue()
-          : route.abort(),
-      );
-      await page.goto(url);
-      await page.locator("#pair").waitFor();
-      let r = await page.request.get(new URL(url).origin + "/state");
-      assert.equal(r.status(), 403);
-      pages.push(page);
-      return page;
-    }
-    const b = await start(args.buyer),
-      o = await start(args.operator);
+    const b = await start(browser, args.buyer),
+      o = await start(browser, args.operator);
     const file = (n) => path.join(root, n);
-    const state = async (p) => await p.evaluate(() => api("state"));
     async function submit(p, id, vals = {}) {
-      const f = p.locator("form#" + id);
-      await f.waitFor();
-      assert(await f.locator("button").isDisabled());
-      for (const [k, v] of Object.entries(vals)) {
-        const inp = f.locator("[name=" + k + "]");
-        if (k === "file") await inp.setInputFiles(file(v));
-        else await inp.fill(String(v));
+      if (vals.file) vals.file = file(vals.file);
+      const res = await step(p, id, vals);
+      await check(p, res.role + "-" + res.stage);
+      if (
+        [
+          "accepted",
+          "wallet",
+          "signed",
+          "pending",
+          "confirmed",
+          "invoiced",
+        ].includes(res.stage)
+      )
+        assert.equal(await p.locator("#fresh").count(), 0);
+      if (res.stage === "invoiced") {
+        assert.match(await p.locator("#stepLabel").innerText(), /Step 6/);
+        assert.match(
+          await p.locator("#payment-status").innerText(),
+          /invoice only/,
+        );
       }
-      await f.locator("[type=checkbox]").check();
-      const [resp] = await Promise.all([
-        p.waitForResponse((r) => r.url().endsWith("/decision")),
-        f.locator("button").click(),
-      ]);
-      const res = await resp.json();
-      assert(resp.ok(), JSON.stringify(res));
-      await p.waitForFunction(
-        (stage) =>
-          document.getElementById("title").textContent === pages[stage][1],
-        res.stage,
-      );
+      if (res.stage === "wallet") {
+        assert.equal(
+          await p.locator("#exports h2").innerText(),
+          "09-wallet.zip",
+        );
+        assert.match(
+          await p.locator("#payment-status").innerText(),
+          /unsigned/,
+        );
+        assert(await p.locator("#exports .unsigned").isVisible());
+      }
+      if (res.stage === "confirmed")
+        assert.match(
+          await p.locator("#payment-status").innerText(),
+          /Confirmed at the verified tip/,
+        );
       results.push([res.role, id, res.stage]);
-      assert(
-        await p.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-      );
       return res;
     }
-    async function download(p, name) {
-      const [dl] = await Promise.all([
-        p.waitForEvent("download"),
-        p.getByText("Save " + name, { exact: true }).click(),
-      ]);
-      assert.equal(dl.suggestedFilename(), name);
-      await dl.saveAs(file(name));
-    }
+    const download = (p, n) => save(p, n, file(n));
     async function snap(p, name) {
       await p.evaluate(() => window.scrollTo(0, 0));
       await p.screenshot({
@@ -88,15 +83,45 @@ async function ask(data) {
         fullPage: true,
       });
     }
-    await submit(b, "pair", { peer: args.operatorkey });
+    async function localHelp(p) {
+      const before = await state(p);
+      await p.locator("#show-record").press("Enter");
+      assert(
+        await p
+          .locator("#record-title")
+          .evaluate((x) => x === document.activeElement),
+      );
+      await p.locator(".order .return-case").press("Enter");
+      await p.locator("#show-log").press("Enter");
+      assert(await p.locator("#events").isVisible());
+      await p.locator("#record .return-case").press("Enter");
+      await p.locator("#help summary").press("Enter");
+      assert(await p.locator("#missing").isVisible());
+      if(before.stage==="wallet")assert.match(await p.locator("#missing").innerText(),/signed\.hex/);
+      await check(p, before.role + "-help-" + before.stage);
+      await p.locator("#help .return-case").press("Enter");
+      assert(
+        await p.locator("#title").evaluate((x) => x === document.activeElement),
+      );
+      assert.deepEqual(await state(p), before);
+    }
+    await check(b, "pair");
+    await localHelp(o);
+    await localHelp(b);
+    await snap(o, "operator-start");
+    const paired = await submit(b, "pair", { peer: args.operatorkey });
     await submit(o, "pair", { peer: args.buyerkey });
-    await submit(b, "draft", { file: "draft.json" });
+    await snap(b, "request");
+    await builder(b, paired, root, dir);
+    await submit(b, "draft", { file: "unsigned-request.json" });
     await submit(b, "request");
     await download(b, "01-request.zip");
     await submit(o, "inquiry", { file: "01-request.zip" });
+    await snap(o, "operator-quote");
     await submit(o, "quote", { amount: 10000 });
     await download(o, "02-quote.zip");
     await submit(b, "read_quote", { file: "02-quote.zip" });
+    assert.match(await b.locator("#cost").innerText(), /10,000 test sats/);
     await snap(b, "quote");
     const { pin } = await submit(b, "propose");
     await download(b, "03-proposal.zip");
@@ -107,16 +132,15 @@ async function ask(data) {
     await b.reload();
     await b.locator("#approve").waitFor();
     await submit(b, "approve");
-    await b.setViewportSize({ width: 375, height: 800 });
-    await snap(b, "authorize-mobile");
+    await snap(b, "authorize");
     await submit(b, "authorize");
     await download(b, "05-authorized.zip");
     await submit(o, "authorization", { file: "05-authorized.zip" });
     await submit(o, "deliver");
     await download(o, "06-delivery.zip");
-    await b.setViewportSize({ width: 1360, height: 1000 });
     await submit(b, "verify", { file: "06-delivery.zip" });
     await snap(b, "result");
+    await download(b, "verified-result.zip");
     await submit(b, "review");
     await download(b, "07-review.zip");
     await submit(o, "receive_review", { file: "07-review.zip" });
@@ -130,9 +154,22 @@ async function ask(data) {
       max_rate: 5,
     });
     const { txid } = await submit(b, "accept");
+    assert.match(await b.locator("#cost").innerText(), /10,368 test sats/);
+    assert.match(
+      await b.locator("#cost").innerText(),
+      /9,632 returns as change/,
+    );
     await snap(b, "plan");
     await submit(b, "export");
+    await snap(b, "wallet");
+    await localHelp(b);
+
+    assert(await b.locator("#signed button").isDisabled());
     await download(b, "09-wallet.zip");
+    await b.reload();
+    await b.locator("#signed").waitFor();
+    assert.equal((await state(b)).stage, "wallet");
+    assert.equal(await b.locator("#submit").count(), 0);
     await ask({ action: "sign", txid });
     await submit(b, "signed", { file: "signed.hex" });
     await submit(b, "submit", { txid });
@@ -141,14 +178,20 @@ async function ask(data) {
     const { tip } = await ask({ action: "mine" });
     await submit(b, "observe");
     await submit(b, "confirm", { tip });
+    await snap(b, "receipt-export");
     await download(b, "10-receipt.zip");
     await submit(o, "reconcile", { file: "10-receipt.zip", tip });
     await snap(o, "receipt");
     assert.equal((await state(b)).settled_sat, 10000);
+    assert.equal(marks.size, 7);
     assert.deepEqual(errors, []);
     fs.writeFileSync(
       path.join(dir, "browser.json"),
-      JSON.stringify({ results, errors }, null, 2),
+      JSON.stringify(
+        { viewport, results, axeChecked: checks, errors },
+        null,
+        2,
+      ),
     );
   } finally {
     await browser.close();

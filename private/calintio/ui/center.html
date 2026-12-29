@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AILEE · Operator Control Center</title>
+    <link rel="stylesheet" href="/center.css" />
+    <script defer src="/center.js"></script>
+  </head>
+  <body>
+    <a href="#main" class="skip">Skip to workspace</a>
+    <aside>
+      <div class="brand">
+        <svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true">
+          <path fill="currentColor" d="M1 34 17 5h6l16 29h-8L20 13 9 34z" />
+          <path
+            d="m12 25 6 6L35 12"
+            stroke="#113731"
+            stroke-width="8"
+            fill="none"
+          />
+          <path
+            d="m12 25 6 6L35 12"
+            stroke="currentColor"
+            stroke-width="4"
+            fill="none"
+          />
+        </svg>
+        <div>AILEE<small>Operator Control Center</small></div>
+      </div>
+      <span class="over navlabel">Workspace</span>
+      <nav aria-label="Workspace" id="nav"></nav>
+      <div class="foot">
+        <span id="private"></span>
+        <p>Only on this Mac</p>
+        <div id="sideEnd"></div>
+      </div>
+    </aside>
+    <div id="workspace">
+      <header>
+        <div id="crumb">Operator workspace</div>
+        <div class="line">
+          <button
+            class="plain"
+            id="refresh"
+            aria-label="Refresh status"
+            title="Refresh status"
+          ></button
+          ><button class="plain" id="profile" title="Operator identity"></button
+          ><button id="end" class="plain" aria-label="Stop session"></button>
+        </div>
+      </header>
+      <main id="main" tabindex="-1">
+        <div id="live" role="status" class="sr"></div>
+        <div id="error" role="alert" hidden></div>
+        <div id="notice" role="status" hidden></div>
+        <div id="screen"><h1>Opening your workspace…</h1></div>
+      </main>
+    </div>
+    <dialog aria-labelledby="modalTitle" id="modal">
+      <form id="confirm" method="dialog">
+        <div id="content"></div>
+        <p id="relayDecisionStatus" class="caption" role="status" hidden></p>
+        <p id="actionError" role="alert" hidden></p>
+        <div class="line buttons">
+          <button type="button" id="back">Go back</button
+          ><button type="submit" id="commit" class="primary">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

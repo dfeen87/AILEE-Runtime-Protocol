@@ -7,9 +7,23 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from decimal import Decimal
 from pathlib import Path
+
+_OBS_LOCAL = threading.local()
+
+
+def set_observer_env(env_dict):
+    _OBS_LOCAL.env = dict(env_dict) if env_dict is not None else None
+
+
+def get_observer_env():
+    local = getattr(_OBS_LOCAL, "env", None)
+    if local is not None:
+        return local
+    return {k: os.environ.get(k, "") for k in OBS}
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "pilot-handoff"))
@@ -62,7 +76,8 @@ def digest(h):
 
 
 def observer(*args):
-    cli, directory, port = [os.environ.get(k, "") for k in OBS]
+    env = get_observer_env()
+    cli, directory, port = [env.get(k, "") for k in OBS]
     require(
         Path(cli).is_absolute() and Path(directory).is_absolute() and port.isdecimal(),
         "Set the three local observer variables first",
@@ -95,7 +110,8 @@ def call(binary, args, cwd, home=None, live=False):
     if home:
         env.update(AILEE_HOME=str(home))
     if live:
-        env.update({k: os.environ[k] for k in OBS})
+        obs_env = get_observer_env()
+        env.update({k: obs_env[k] for k in OBS if k in obs_env})
     r = subprocess.run(
         [binary, *map(str, args)], env=env, cwd=cwd, capture_output=True, timeout=45, stdin=subprocess.DEVNULL
     )
@@ -138,7 +154,7 @@ def unpack(path, names, ev=False, large=False):
     return files
 
 
-def init(root, role, addr, manifest=None, evidence=None, costs=None):
+def init(root, role, addr, manifest=None, evidence=None, costs=None, *, service_selectable=False):
     require(role in ("buyer", "operator"), "Invalid role")
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     ident = call(BIN, ["service", "init", "pilot-" + role, "--network", "regtest"], root, root / "identity")
@@ -161,7 +177,13 @@ def init(root, role, addr, manifest=None, evidence=None, costs=None):
         require(total <= CAP, "Preview input limit is 1 MiB")
         atomic(root / "manifest.json", encode(manifest))
         m = call(BIN, [*EX, "manifest", "manifest.json"], root)
-        state.update(driver=manifest["driver"], manifest=manifest, bytes=total, **m)
+        state.update(
+            driver=manifest["driver"],
+            manifest=manifest,
+            bytes=total,
+            service_selectable=bool(service_selectable),
+            **m,
+        )
     else:
         policy = pilot._read_bounded_file(costs or HERE / "pilot-handoff/local-costs.example.json", 4096)
         values = parse(policy)
@@ -171,6 +193,22 @@ def init(root, role, addr, manifest=None, evidence=None, costs=None):
         )
         atomic(root / "costs.json", policy)
     atomic(root / "case.json", encode(state))
+
+
+def cost_floor(case_root):
+    cp = parse((Path(case_root) / "costs.json").read_bytes())
+    require(cp.get("version") == "ailee-local-costs/1", "Invalid cost policy version")
+    variable = sum(
+        int(cp[k])
+        for k in (
+            "time_sat_per_job",
+            "compute_sat_per_job",
+            "support_sat_per_job",
+            "allocated_overhead_sat_per_job",
+            "operator_network_sat_per_job",
+        )
+    )
+    return variable + int(cp["fixed_batch_sat"]) + int(cp["min_margin_sat_per_job"])
 
 
 class Case:
@@ -216,12 +254,21 @@ class Case:
         self.s.update(stage=stage, **changes)
         self.s["revision"] += 1
         self.s["history"].append([stage, self.at])
+        # Persist the exact consented export in the same commit as the transition.
+        routes = {"requested": "01-request.zip", "quoted": "02-quote.zip", "proposed": "03-proposal.zip",
+                  "agreed": "04-agreement.zip", "authorized": "05-authorized.zip", "delivered": "06-delivery.zip",
+                  "reviewed": "07-review.zip", "invoiced": "08-invoice.zip", "confirmed": "10-receipt.zip"}
+        name = routes.get(stage)
+        self.s.pop("relay_export", None)
+        if (name in self.s["exports"] and (self.root / "relay-state.sqlite3").exists()
+                and (stage != "confirmed" or self.s["role"] == "buyer")):
+            self.s["relay_export"] = [name, sha((self.root / name).read_bytes())]
         self.write("case.json", self.s)
 
     def apply(self, action, revision, consent=False, **v):
         s = self.s
         require(consent is True, "Explicit consent required for this step")
-        require(revision == s["revision"] and action in choices(s), "Stale or duplicate action. Reload this case.")
+        require(type(revision) is int and revision == s["revision"] and action in choices(s), "Stale or duplicate action. Reload this case.")
         s["exports"] = []
         if s["stage"] == "signed" and self.recovered()["observe_only"]:
             require(action == "recover", "Submission already attempted. Observe only.")
@@ -244,6 +291,35 @@ class Case:
             self.next("draft" if s["role"] == "buyer" else "inquiry", peer=peer)
             return
         getattr(self, "do_" + action)(**v)
+
+    def select_service(self, driver):
+        s = self.s
+        require(
+            s["role"] == "buyer" and s["stage"] in ("pair", "draft") and s.get("service_selectable"),
+            "Service can only be changed before a draft is signed.",
+        )
+        require(not s.get("pending_request_draft"), "Quote scope locked during pairing")
+        require(driver in DRIVERS, "Unsupported service driver")
+        catalog = parse((HERE / "catalog.json").read_bytes())
+        manifest = catalog[driver]["manifest"]
+        ev_src = HERE / "fixtures" / driver
+        with tempfile.TemporaryDirectory(dir=self.root) as td:
+            staged = Path(td) / "evidence"
+            total = pilot._stage_evidence(ev_src, manifest, staged)
+            require(total <= CAP, "Preview input limit is 1 MiB")
+            ev_dst = self.root / "evidence"
+            import shutil
+
+            if ev_dst.exists():
+                for child in ev_dst.iterdir():
+                    child.chmod(0o600)
+                shutil.rmtree(ev_dst)
+            staged.rename(ev_dst)
+        self.write("manifest.json", manifest)
+        m = self.native(*EX, "manifest", "manifest.json")
+        self.s.update(driver=driver, manifest=manifest, bytes=total, **m)
+        self.s["revision"] += 1
+        self.write("case.json", self.s)
 
     def do_draft(self, file):
         s = self.s
@@ -366,6 +442,9 @@ class Case:
 
     def do_read_quote(self, file):
         ad = parse(self.incoming(file, ["ad.json"])["ad.json"])
+        entry = ad["body"]["listing"]["entry"]
+        require(len(entry["offers"]) == 1 and entry["offers"][0]["driver"] == self.s["driver"],
+                "Require a single quote for the selected service")
         plan = self.discover([self.read("request.json"), ad])
         require(len(plan["matches"]) == 1, "No matching active signed quote")
         q = plan["matches"][0]
@@ -376,6 +455,7 @@ class Case:
             "Different request or operator",
         )
         price = integer(q["proposed_quote_sat"], self.s["ceiling"], 546)
+        require(price == entry["offers"][0]["quote_sat"], "Displayed quote differs from match")
         self.next(
             "review_quote",
             quote_sat=price,
@@ -607,6 +687,7 @@ class Case:
         )
 
     def do_inspect(self, file, payee):
+        require(payee == self.s.get("invited_payee", payee), "Recipient differs from paired address")
         inv = parse(self.incoming(file, ["invoice.json"])["invoice.json"])
         self.write("invoice.json", inv)
         view = self.sr(
@@ -638,7 +719,7 @@ class Case:
             and not tx["coinbase"],
             "Wrong, missing or immature customer funding",
         )
-        total = int(tx["value"] * 100000000)
+        total = int((Decimal(str(tx["value"])) * 100000000).to_integral_exact())
         rate = s["rate"]
         fee = rate * (153 if total == s["quote_sat"] + 153 * rate else 184)
         back = total - s["quote_sat"] - fee
@@ -695,7 +776,7 @@ class Case:
                 tx
                 and tx["confirmations"] >= 2
                 and tx["scriptPubKey"]["address"] == s["address"]
-                and int(tx["value"] * 100000000) == s["funding_sat"],
+                and int((Decimal(str(tx["value"])) * 100000000).to_integral_exact()) == s["funding_sat"],
                 "Funding changed",
             )
             saved = self.sr(
@@ -934,6 +1015,8 @@ def choices(s):
         "delivered",
         "invoice",
         "authorized",
+        "accepted",
+        "wallet",
     ):
         result.append("stop")
     return result

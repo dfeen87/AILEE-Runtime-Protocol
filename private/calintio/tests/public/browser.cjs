@@ -272,6 +272,18 @@ async function main() {
   await snap(p, 'home', 'body');
   await free(p);
   await snap(p, 'explorer', '#explorer');
+  if (process.env.EXPLORER_ONLY === "1") {
+    const phone = await page(375,812);
+    await phone.goto(base+'/');
+    await free(phone);
+    await snap(phone,'mobile-explorer','#explorer');
+    assert.equal(report.proofs.length,6);
+    assert.deepEqual(report.external,[]);
+    assert.deepEqual(report.errors,[]);
+    assert(report.wcag.every(row => row[1].length===0));
+    report.passed=true;
+    return;
+  }
   await snap(p, 'private-brief', '#request');
   await snap(p, 'desktop');
   const fixtureKey = JSON.parse(

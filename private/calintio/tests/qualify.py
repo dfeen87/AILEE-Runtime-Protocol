@@ -37,7 +37,7 @@ def refuse(checks, name, fn, *args, **kw):
     raise AssertionError("Expected refusal: " + name)
 
 
-def prepare(signer, obs, miner, folder, driver, amount, change=True):
+def prepare(signer, obs, miner, folder, driver, amount, change=True, *, build_draft=True):
     customer = signer.rpc("getnewaddress", "", "bech32", wallet="customer")
     payee = signer.rpc("getnewaddress", "", "bech32", wallet="operator")
     changeaddr = signer.rpc("getrawchangeaddress", "bech32", wallet="customer")
@@ -64,18 +64,19 @@ def prepare(signer, obs, miner, folder, driver, amount, change=True):
     b, o = folder / "buyer", folder / "operator"
     init(b, "buyer", customer, m, ev)
     init(o, "operator", payee)
-    subprocess.run(
-        [
-            "node",
-            HERE / "tests/draft.cjs",
-            driver,
-            Case(b).s["evidence_sha256"],
-            str(amount + 500),
-            folder / "draft.json",
-        ],
-        check=True,
-        timeout=20,
-    )
+    if build_draft:
+        subprocess.run(
+            [
+                "node",
+                HERE / "tests/draft.cjs",
+                driver,
+                Case(b).s["evidence_sha256"],
+                str(amount + 500),
+                folder / "draft.json",
+            ],
+            check=True,
+            timeout=20,
+        )
     return b, o, {"outpoint": f"{txid}:{out}", "change": changeaddr, "max_rate": 5, "max_fee": 500}, payee
 
 

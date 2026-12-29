@@ -4,7 +4,7 @@
 <meta name="google-site-verification" content="vmJE2ANAUeN0nXeATyX1t7wF-DnZcH-2ClV4ZrvEM6w" />
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nLJcGQt1lMn12FBjUtMby374ULnduJahQCNzdsvboKs=' 'sha256-c7OWrwQsEcl3Rcp+0YQFs5JIso5oZulw6OpwGsscFjk=' 'sha256-7BOuLEAIkpHEoAtbJe4OQKMsl7o8V2QXWAg7U9p2tw8='; style-src 'sha256-IwaIp/1qCFIsjlXAJUyNBugkMklaFBpCsuGb7+1MaV4='; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nLJcGQt1lMn12FBjUtMby374ULnduJahQCNzdsvboKs=' 'sha256-c7OWrwQsEcl3Rcp+0YQFs5JIso5oZulw6OpwGsscFjk=' 'sha256-7BOuLEAIkpHEoAtbJe4OQKMsl7o8V2QXWAg7U9p2tw8=' 'sha256-5b23FTvsiT0fQUVqsagqCI4VzfOKuBiZZ6mjoXz3oxw='; style-src 'sha256-3tOw0m8Eh0OJGbECjXjkx5M/3E/x85DiNvzGUOtAGHU='; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Explore Calintio’s open research marketplace powered by MIT-licensed AILEE Verify. Replay web evidence, execution histories and Bitcoin-anchored proofs.">
 <title>Calintio | AILEE Verify &amp; Verifiable Computing</title>
@@ -953,15 +953,78 @@ article > div > a:not(.btn),
   }
 }
 
-</style>
+/* Shared navigation for the offline review */
+html {scroll-padding-top:94px}
+.mast {position:sticky;top:0;z-index:4;background:#0d0d19f7;border-bottom:1px solid #33324a}
+.mast .nav{flex-flow:row wrap;align-items:center;border:0;padding:12px 0;gap:12px}
+.mast .brand{font-size:1.48rem}
+.mast nav{align-items:center;gap:10px 21px}
+.mast nav a{font-weight:600;font-size:.92rem;text-underline-offset:7px;padding:8px 0}
+.mast a[aria-current]{text-decoration:underline;text-decoration-thickness:2px;color:var(--accent)}
+.mast .lab{color:var(--green)}
+#menu-btn{display:none;background:#242239;color:var(--accent);border:1px solid #534d71;border-radius:10px;padding:9px 15px;font:600 .9rem system-ui}
+.skip:focus{z-index:6}
+.route-links{display:flex;align-items:center;gap:6px 22px;flex-wrap:wrap;margin:14px 0 0;font-size:.94rem}
+.route-links a,.waypoint a{padding:5px 0;font-weight:630;text-decoration:underline;text-underline-offset:4px}
+.route-links .lab{color:var(--green)}
+.waypoint{background:#191b2e;border:1px solid #39395a;border-radius:14px;padding:16px 18px;margin:14px 0 20px;font-size:.97rem;color:#d6d9ef;overflow-wrap:anywhere}
+.waypoint strong{color:var(--green)}
+.waypoint p{margin:5px 0;color:#d6d9ef}
+.waypoint summary{cursor:pointer;font-weight:650;color:var(--accent)}
+.waypoint li{margin:9px 0}
+.waypoint ol{padding-left:1.35rem}
+.quick-copy{font:600 .88rem system-ui;padding:9px 14px;background:#27263d;border:1px solid #525273;border-radius:10px;color:var(--accent);cursor:pointer;max-width:100%}
+.quick-copy:focus-visible,.waypoint summary:focus-visible{outline:3px solid var(--green);outline-offset:3px}
+#public-next{font-weight:600;color:#e7e3fd;margin:0 0 1rem;font-size:.95rem}
+#public-next:empty{display:none}
+#expected-json,#draft-name{overflow-wrap:anywhere}
+.request-progress{display:flex;list-style:none;margin:0 0 12px;padding:0;gap:6px}
+.request-progress li{background:#34354c;border-radius:4px;height:5px;flex:1}
+.request-progress .done{background:#63c69f}
+.request-progress [aria-current]{background:#d1b8ff}
+#copy-feedback:not(:empty){position:fixed;bottom:15px;right:5%;max-width:90%;border:1px solid #508776;padding:10px 14px;color:#abf7d4;background:#17322b;border-radius:10px;z-index:6}
+#operator-paths{display:flex;gap:9px 18px;flex-wrap:wrap}
+#operator-paths a{padding:6px 0}
+#directory-intake .intake-pad,#directory-intake .intake-flow{min-width:0}
+#request .waypoint a{display:inline-block}
+.hero-copy,.waypoint,.section{overflow-wrap:anywhere}
+@media(max-width:990px){
+ .mast .nav{gap:6px;justify-content:space-between}
+ .mast nav{width:100%;justify-content:flex-start;gap:6px 14px}
+ .mast nav a{font-size:.92rem;padding:10px 0}
+ .has-menu #menu-btn{display:block}
+ .has-menu .mast nav{display:grid;grid-template-columns:1fr 1fr;max-height:65vh;overflow:auto;padding:5px}
+ .has-menu #menu-btn[aria-expanded=false]+nav{display:none}
+ html{scroll-padding-top:80px}
+ .route-links{font-size:.9rem;gap:4px 17px}
+ .route-links a{min-height:34px}
+ .waypoint{padding:14px}
+ .mast .brand{font-size:1.35rem}
+}
+@media(max-width:430px){
+  .intro .route-links{display:grid;grid-template-columns:auto auto;justify-content:start}
+  .intro .route-links .lab{grid-column:1/-1}
+  .mast nav a{font-size:.88rem}
+  .intro .route-links a{font-size:.86rem}
+  input:not([type=checkbox]),textarea,select{font-size:1rem}
+}
+@media print{.mast{position:static}}
+
+html:not(.has-menu) .mast{position:static}
+#menu a:focus-visible{outline-offset:2px}
+.mast{background:#0d0d19}
+#install,#learn,#offer,#setup{scroll-margin-top:4px}
+#install:focus-visible,#learn:focus-visible,#offer:focus-visible,#setup:focus-visible{outline:3px solid var(--green)}
+.hash-value{display:block;overflow-wrap:anywhere;font: .87rem monospace;margin-bottom:10px}#file-tools{margin:1rem 0}#file-result:not(:empty)+#file-tools .hash-value{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden} </style>
 </head>
-<body><a class="skip" href="#explorer">Skip to Explorer</a><header class="wrap nav"><a class="brand" href="#explorer">Calintio<span>.</span></a><nav aria-label="Main navigation" class="refined-nav"><a class="active-link" href="#explorer">Explorer</a><a href="#services">Services</a><a href="#request">Request</a><a href="#get-involved">Operators</a><a href="#example">Try evidence</a><a href="#research">Research</a><a href="#faq">FAQ</a><a class="nav-external" href="https://github.com/dfeen87/AILEE-Runtime-Protocol">GitHub ↗</a><a class="nav-external" href="https://dfeen87.github.io/AILEE-Service-Directory/">Directory ↗</a></nav></header>
+<body><a class="skip" href="#explorer">Skip to Explorer</a><div class="mast"><header class="wrap nav"><a class="brand" href="#explorer">Calintio<span>.</span></a><button id="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menu</button><nav aria-label="Main navigation" id="menu"><a href="#explorer">Explorer</a><a href="#services">Services</a><a href="#request">Request</a><a href="directory/index.html">Directory</a><a href="#get-involved">Operators</a><a href="#research">Research</a><a href="#faq">Help</a><a href="practice.html" class="lab">Private rehearsal</a></nav></header></div>
 <main class="wrap">
 <section id="explorer" aria-labelledby="explorer-heading">
 <div class="intro">
   <div><p class="kicker">AILEE VERIFY 2.4.0 <span> / </span> FREE TOOL</p>
   <h1 id="explorer-heading">Evidence Explorer<span>.</span></h1>
-  <p>Check an archived page, replay the evidence or compare a file on your device.</p></div>
+  <p>Check an archived page, replay the evidence or compare a file on your device.</p>
+<div class="route-links" role="group" aria-label="Get started"><a href="#services">Request a check</a><a href="#get-involved">Run a node</a><a class="lab" href="practice.html">Try a private rehearsal →</a></div></div>
   <svg class="orbit" aria-hidden="true" viewBox="0 0 320 126" fill="none">
   <defs><linearGradient id="beam"><stop stop-color="#bd9afc" stop-opacity="0"/><stop offset=".62" stop-color="#b9adfc"/><stop offset="1" stop-color="#75efbd" stop-opacity=".15"/></linearGradient></defs>
   <g stroke="url(#beam)"><path d="M0 62h315M30 46h82l15 16M18 78h83l16-16M319 44h-45l-18 18M305 80h-56l-18-18"/>
@@ -1024,7 +1087,7 @@ article > div > a:not(.btn),
 <div><label for="digest">Expected SHA-256 · optional</label><input id="digest" placeholder="64 hexadecimal characters" maxlength="128" autocomplete="off" spellcheck="false"></div>
 <button id="compare" disabled>Check file</button></div>
 <p class="fine">Leave the digest blank to calculate one. Never select a wallet, key or recovery file.</p>
-<output id="file-result" role="status"></output><button type="reset" class="textual">Clear file and digest</button>
+<output id="file-result" role="status"></output><div id="file-tools" hidden><span id="file-sha" class="hash-value"></span><button class="quick-copy" type="button" data-text="file-sha" disabled>Copy file SHA-256</button><p class="fine">Use this for the matching file in your manifest. The public request needs the digest of the complete manifest.</p></div><div class="route-links"><a href="#manifest-guide">Return to manifest instructions</a><a href="#services">Choose a service</a></div><button type="reset" class="textual">Clear file and digest</button>
 </form></div>
 <noscript><p>JavaScript is off. Download the <a href="assets/explorer/calintio-observation.aweb" download>homepage package</a>, <a href="assets/explorer/observation-pins.json" download>pins</a>, <a href="assets/explorer/observation-report.json" download>saved report</a>, <a href="assets/calintio-web-example.zip" download>mirror example</a> or <a href="#continuity">continuity inputs and command</a> for offline replay.</p></noscript>
 </div>
@@ -1042,23 +1105,26 @@ article > div > a:not(.btn),
 </section>
 <section class="section" id="services">
 <div class="sectionhead"><div><p class="label">Capabilities · five native verification drivers</p><h2>What can we help you verify?</h2></div></div>
-<p>Choose a service below to prepare an assignment brief. The first guided customer template is Website Integrity Comparison. All five drivers support voluntary directory requests. Publication requires a separate signed listing and maintainer review. All assignments require evidence you are authorized to provide. The published 2.4.0 native exchange supports all five drivers in unpaid offline rehearsals.</p>
+<div class="route-links"><a href="#explorer">← Explorer</a><a href="directory/index.html">Browse the directory</a><a href="practice.html" class="lab">Use test files instead</a></div><p>Choose a service below to prepare an assignment brief. The first guided customer template is Website Integrity Comparison. All five drivers support voluntary directory requests. Publication requires a separate signed listing and maintainer review. All assignments require evidence you are authorized to provide. The published 2.4.0 native exchange supports all five drivers in unpaid offline rehearsals.</p>
 <div class="service-catalog"><article class="assignment-card"><div class="assignment-head"><div><p class="label">Web · Guided first service</p><h3>Web & publication integrity</h3></div><button type="button" class="btn secondary choose-service" data-service="web-integrity-comparison" disabled>Prepare brief</button></div><dl><dt>Example assignments</dt><dd>Compare two approved copies of a website, PDF, public report, documentation page, or release announcement.</dd><dt>Provide</dt><dd>Two authorized archived evidence packages and independently retained content or package commitments.</dd><dt>Receive</dt><dd>A comparison report showing matching or differing captured bytes, native replay results, and portable evidence. Not a fact check, current-site guarantee, or proof of publisher authority.</dd></dl></article><article class="assignment-card"><div class="assignment-head"><div><p class="label">History · Native offline capability</p><h3>Execution history & reproducibility</h3></div><button type="button" class="btn secondary choose-service" data-service="execution-history" disabled>Prepare brief</button></div><dl><dt>Example assignments</dt><dd>Review a supported deterministic software or AI-workflow execution history; reproduce a known bounded computation and reconcile its evidence.</dd><dt>Provide</dt><dd>A supported AILEE history interchange package, exact workload and independently trusted history commitments.</dd><dt>Receive</dt><dd>Independently replayed results and authenticated history continuity under the supplied pins. Does not establish physical execution or unrestricted arbitrary code execution.</dd></dl></article><article class="assignment-card"><div class="assignment-head"><div><p class="label">Custody · Native offline capability</p><h3>Evidence custody & continuity</h3></div><button type="button" class="btn secondary choose-service" data-service="custody-recovery" disabled>Prepare brief</button></div><dl><dt>Example assignments</dt><dd>Audit a signed custody chain or recovery trace; verify whether approved records remained consistent across interruption or handoff.</dd><dt>Provide</dt><dd>A native custody chain or transition package with independently retained identity and checkpoint pins.</dd><dt>Receive</dt><dd>A signed-chain or recovery-transition assessment that identifies valid continuity within the supplied evidence model. Cannot establish independent administration or the truth of missing records.</dd></dl></article><article class="assignment-card"><div class="assignment-head"><div><p class="label">Reuse · Native offline capability</p><h3>Reusable computation evidence</h3></div><button type="button" class="btn secondary choose-service" data-service="deterministic-reuse" disabled>Prepare brief</button></div><dl><dt>Example assignments</dt><dd>Reproduce an existing supported web computation receipt against its original snapshot, or check if the same bounded workload gives the same result.</dd><dt>Provide</dt><dd>An unchanged approved snapshot, receipt, exact workload parameters and independently retained digest.</dd><dt>Receive</dt><dd>A deterministically replayed receipt and equality assessment. No claim of physical energy savings, remote execution or arbitrary code.</dd></dl></article><article class="assignment-card"><div class="assignment-head"><div><p class="label">Collective · Native offline capability</p><h3>Collective checkpoint & batch evidence</h3></div><button type="button" class="btn secondary choose-service" data-service="collective-commitment" disabled>Prepare brief</button></div><dl><dt>Example assignments</dt><dd>Verify shared batch membership, ordered commitments, signed fee-consent evidence and a supported checkpoint proof.</dd><dt>Provide</dt><dd>A collective package, matching plan, independently retained policy and commitment pins, and a supported Bitcoin inclusion proof when applicable.</dd><dt>Receive</dt><dd>A bounded membership, history and checkpoint assessment under the supplied chain assumptions. Not a guarantee of mainnet finality or fee savings. No new Bitcoin transaction required for offline verification.</dd></dl></article></div>
 <div class="terms-band"><div><h3>No Calintio platform fee.</h3><p>Browsing services, exploring research and preparing an assignment brief are free. A future real service may have a separately agreed operator quote. Bitcoin network fees may apply to any authorized on-chain payment. No deposit is required simply to participate.</p></div><div><h3>Private by design.</h3><p>The brief is a local file on your device. Task details are not uploaded, stored on our server, or published automatically. Only share evidence with recipients you approve. Public directory listings are voluntary; Bitcoin transactions, if later used, are public on-chain, not anonymous.</p></div></div>
 </section>
-<section class="section work" id="request"><div><span class="tag">01 / Private brief</span><h2>Prepare your verification request.</h2><p>Keep your brief on this device or continue to a separate directory listing. Only your driver and optional quote ceiling carry over. <a href="#directory-intake">Go directly to the public fields ↓</a></p><p>Describe the scope and what would count as a useful result. For a separate unpaid Web rehearsal, use the selected terms in the native 2.4.0 Customer services wizard.</p><p>Do not enter private keys, wallet details, sensitive URLs or confidential evidence. No task data is sent to a server, no order is registered, and no funds move.</p><p><a href="#native-handoff">See the native request workflow ↓</a> · <a href="#example">Try the example ↓</a></p></div>
+<section class="section work" id="request"><div><span class="tag">1 of 2 · Local brief</span><h2>Prepare your verification request.</h2><div class="waypoint"><strong>Start here for a real inquiry</strong><p>Save <code>calintio-local-request-draft.json</code> in Downloads for your own notes. This file cannot be signed or imported as a private order.</p><a href="#services">← Change service</a> · <a href="practice.html">Practice with test sats</a></div><p>Keep your brief on this device or continue to a separate directory listing. Only your driver and optional quote ceiling carry over. <a href="#directory-intake">Go directly to the public fields ↓</a></p><p>Describe the scope and what would count as a useful result. For a separate unpaid Web rehearsal, use the selected terms in the native 2.4.0 Customer services wizard.</p><p>Do not enter private keys, wallet details, sensitive URLs or confidential evidence. No task data is sent to a server, no order is registered, and no funds move.</p><p><a href="#native-handoff">See the native request workflow ↓</a> · <a href="#example">Try the example ↓</a></p></div>
 <form class="form" autocomplete="off" spellcheck="false" id="brief"><label for="task">Task title</label><input id="task" required maxlength="120" placeholder="Compare published document versions"><label for="service">Service</label><select id="service"><option value="web-integrity-comparison">Web & publication integrity</option><option value="execution-history">Execution history & reproducibility</option><option value="custody-recovery">Evidence custody & continuity</option><option value="deterministic-reuse">Reusable computation evidence</option><option value="collective-commitment">Collective checkpoint & batch evidence</option></select><label for="criteria">What should the result establish?</label><textarea id="criteria" required maxlength="1000" placeholder="Describe approved evidence and objective acceptance criteria"></textarea><label for="budget">Indicative maximum budget (sats, optional)</label><input id="budget" type="number" min="1" max="1000000000" step="1" placeholder="Not a payment or commitment"><fieldset id="web-options" class="web-options"><legend>Web comparison · native request terms</legend><label for="publication-rule">Acceptance rule</label><select id="publication-rule"><option value="compare_bodies">Report match or difference (1)</option><option value="require_equal_bodies">Require identical bodies (2)</option></select><label for="deadline">Dispatch window in minutes</label><input id="deadline" type="number" min="1" max="10080" step="1" value="30" required><p class="fine">The native wizard checks the provider's quote and remaining offer lifetime before signing. These fields only prepare instructions; no evidence is uploaded.</p></fieldset><button type="submit" disabled>Download local handoff brief</button><button type="button" id="continue-public" disabled>Continue to directory listing →</button><p class="fine">Your title, criteria and Web preferences stay out of public fields. Continuing does not publish anything.</p><button type="button" id="clear-brief" class="textual" disabled>Clear private brief</button><p class="status" id="status" role="status" aria-live="polite"></p><div id="handoff-result" hidden class="handoff-result"><h3>Next: prepare in the native verifier</h3><p id="handoff-terms"></p><p><a href="#native-handoff">Open the step-by-step native handoff ↓</a></p></div><noscript><p>JavaScript is required to create a local draft file. No information is transmitted.</p></noscript></form></section>
 <section id="directory-intake" class="section" aria-labelledby="intake-title">
   <div class="intake-top">
-    <p class="label">02 / Optional public discovery</p>
+    <p class="label">2 of 2 · Optional public discovery</p>
     <h2 id="intake-title">Find a verification operator.</h2>
+<div class="route-links"><a href="#request">← Local brief</a><a href="directory/index.html" target="_blank" rel="noopener noreferrer">Directory preview in a new tab ↗</a><a href="practice.html" target="_blank" rel="noopener noreferrer" class="lab">Private rehearsal guide ↗</a></div>
+<p><strong>Public metadata only.</strong> A ceiling in sats is a price limit for discussion. No Bitcoin is spent. Only a signed listing belongs in the directory. Keep private rehearsal files out of this form.</p>
     <p>Prepare a request here, sign it on your computer, then use GitHub to submit one file for review. Your brief stays on this device. No Calintio account, wallet or deposit is required.</p>
   </div>
   <div class="intake-layout">
     <div class="intake-flow">
       <div class="intake-bar"><span>Request builder</span><span id="intake-state" role="status">Local draft</span></div>
       <div class="intake-pad">
-        <div id="compose">
+        <ol id="public-meter" class="request-progress" aria-hidden="true" hidden><li></li><li></li><li></li><li></li><li></li></ol><p id="public-next" role="status"></p>
+<div id="compose">
           <h3 tabindex="-1" id="choose-heading">Prepare the public fields</h3>
           <p class="intake-hint">Use a commitment from your own authorized evidence. The title, criteria and private files stay out of this listing.</p>
           <form id="listing-form" autocomplete="off" spellcheck="false" novalidate>
@@ -1073,9 +1139,9 @@ article > div > a:not(.btn),
             <p id="driver-hint" class="intake-hint"></p>
             <details id="manifest-guide">
               <summary>How do I get the right commitment?</summary>
-              <p>Use the <a href="#get-involved">2.4.0 CLI</a> locally. Start with a supported AILEE evidence package. If you lack the required evidence or trusted pins, keep a <a href="#request">private brief</a> until you have them.</p>
-              <p>In a private folder, prepare <code>manifest.json</code>. Use these exact manifest field names. You can hash a file in the <a href="#explorer">Explorer’s Check a file tab</a>. Each value in <code>files</code> is the lowercase SHA-256 of the original bytes. Supply your approved references in <code>pins</code>. Use strings for every value.</p>
-              <pre id="manifest-shape" tabindex="0"></pre>
+              <p>Use the <a href="#install">2.4.0 CLI</a> locally. Start with a supported AILEE evidence package. If you lack the required evidence or trusted pins, keep a <a href="#request">private brief</a> until you have them.</p>
+              <p>In a private folder, prepare <code>manifest.json</code>. Use these exact manifest field names. You can hash a file in the <button type="button" class="textual" id="to-file">Explorer’s Check a file tab</button>. Each value in <code>files</code> is the lowercase SHA-256 of the original bytes. Supply your approved references in <code>pins</code>. Use strings for every value.</p>
+              <pre id="manifest-shape" tabindex="0"></pre><button class="quick-copy" type="button" data-text="manifest-shape" disabled>Copy manifest template</button>
               <p><a href="https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/1a434708c5daf9ce2b0fc3e30afd38d2e851fb37/sdk/ailee-verify/SERVICE_EXCHANGE.md" target="_blank" rel="noopener noreferrer">Read the native evidence contract ↗</a></p>
               <pre id="manifest-command" tabindex="0">ailee-verify service exchange manifest manifest.json</pre>
               <button class="copy-command btn secondary" data-copy="manifest-command" type="button" disabled>Copy manifest command</button>
@@ -1106,7 +1172,7 @@ article > div > a:not(.btn),
         </div>
         <div id="sign-guide" hidden>
           <h3 tabindex="-1" id="sign-title">Sign on your computer</h3>
-          <p>The file is unsigned. Keep this tab open. On macOS or Linux, install <a href="#get-involved">AILEE Verify 2.4.0</a> and open a terminal in the folder holding <code id="draft-name"></code>. Use the exact name, without any browser-added suffix. Compare that file with the unsigned JSON below before running any commands.</p>
+          <p>The file is unsigned. Keep this tab open. On macOS or Linux, install <a href="#install">AILEE Verify 2.4.0</a> and open a terminal in the folder holding <code id="draft-name"></code>. Use the exact name, without any browser-added suffix. Compare that file with the unsigned JSON below before running any commands.</p>
           <p>Use a dedicated requester identity that has never advertised as a provider. Overlapping roles invalidate a catalog. This example creates it once and leaves other operator homes alone. Inspect the commands first. If the named home already exists, use it only if it is your own dedicated requester home. Keep it private and outside any repository or synced folder.</p>
           <pre id="sign-commands" tabindex="0"></pre>
           <button class="copy-command btn secondary" data-copy="sign-commands" type="button" disabled>Copy signing commands</button>
@@ -1117,7 +1183,7 @@ article > div > a:not(.btn),
         </div>
         <div id="check-signed" hidden>
           <h3 tabindex="-1" id="check-title">Check your signed request</h3>
-          <p>After signing, copy only the public key shown by your own local <code>operator-status</code> command. A signing key, seed phrase or wallet address never belongs here.</p>
+          <p>Choose <code id="expected-json"></code> beside the unsigned file. Never upload a ZIP here.</p><p>After signing, copy only the public key shown by your own local <code>operator-status</code> command. A signing key, seed phrase or wallet address never belongs here.</p>
           <label for="requester-key">Requester public key · operator_public_key</label>
           <input id="requester-key" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder="64 lowercase hex characters">
           <label for="signed-file">Signed request JSON · 16 KiB maximum</label>
@@ -1142,7 +1208,7 @@ article > div > a:not(.btn),
               <li>Choose <strong>Add file → Upload files</strong>. Add only the checked signed JSON at the suggested path. Inspect the diff and commit that one file. Never add the brief, evidence, manifest, identity folder, trust file, status output or unsigned JSON.</li>
               <li>From your branch, choose <strong>Contribute → Open pull request</strong> to <code>dfeen87/AILEE-Service-Directory</code> on <code>main</code>. Confirm only one JSON file changed. Include this consent in the description. Create the pull request yourself and save its URL.</li>
             </ol>
-            <pre id="listing-path" tabindex="0"></pre>
+            <pre id="listing-path" tabindex="0"></pre><button class="quick-copy" type="button" data-text="listing-path" disabled>Copy listing path</button>
             <button id="save-signed" type="button">Save checked signed JSON</button>
             <pre id="pr-consent" tabindex="0">I am authorized to request this work. I consent to public retention of this signed listing, its service public key and metadata, including in Git history.</pre>
             <button type="button" class="copy-command btn secondary" data-copy="pr-consent" disabled>Copy consent for GitHub</button>
@@ -1164,7 +1230,7 @@ article > div > a:not(.btn),
       </div>
     </div>
     <aside class="intake-aside" aria-labelledby="stages-title">
-      <h3 id="stages-title">What happens next</h3>
+      <details class="waypoint"><summary>Lost a file or interrupted?</summary><p>If the unsigned file is missing, choose Save unsigned file again while the draft is active. Otherwise start a new draft. If you already signed, use Already signed? Check a file with the original requester public key. An expired listing needs a new review and signature.</p><p>No response? Check the saved feed and expiry. A suggested match does not reserve work. Contact the operator privately only by mutual agreement.</p></details><h3 id="stages-title">What happens next</h3>
       <ol class="stages">
         <li><strong>Local draft</strong><p>Only the proposed public fields. Unsigned and still on your device.</p></li>
         <li><strong>Signed request</strong><p>Your local service key signs the metadata. Signing alone publishes nothing.</p></li>
@@ -1178,12 +1244,12 @@ article > div > a:not(.btn),
       </details>
       <details id="operator-discovery"><summary>How operators check listings</summary>
         <p>Obtain keys independently, with disjoint requester and provider roles. For a saved subset, combine the approved signed records in one JSON array named <code>feed.json</code>. Keep separate pins in <code>trust.json</code> using the <a href="https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/1a434708c5daf9ce2b0fc3e30afd38d2e851fb37/sdk/ailee-verify/SERVICE_DISCOVERY.md" rel="noopener noreferrer" target="_blank">2.3.0 trust format ↗</a>. Use an approved subset of signed listings or an explicitly trusted catalog. Never trust all keys just because they appear in a feed.</p>
-        <pre tabindex="0">ailee-verify service discover-signed --feed feed.json --trust trust.json --at "$(date +%s)"</pre>
-        <p>Or run <code>ailee-verify dashboard --trust trust.json</code> and choose 5 for an offline feed with the current Unix time, or 3 to review a public lookup. Confirming it contacts the directory. Unknown keys may cause refusal. Review privately before coordinating. There is no private directory inbox. Coordinate privately only by mutual agreement. The historical continuity example uses a single provider with zero requests. Use signed discovery for a mixed catalog.</p>
+        <pre id="offline-cmd" tabindex="0">ailee-verify service discover-signed --feed feed.json --trust trust.json --at "$(date +%s)"</pre>
+        <button class="quick-copy" type="button" data-text="offline-cmd" disabled>Copy offline check</button><p>Or run <code>ailee-verify dashboard --trust trust.json</code> and choose 5 for an offline feed with the current Unix time, or 3 to review a public lookup. Confirming it contacts the directory. Unknown keys may cause refusal. Review privately before coordinating. There is no private directory inbox. Coordinate privately only by mutual agreement. The historical continuity example uses a single provider with zero requests. Use signed discovery for a mixed catalog.</p>
         <a href="#get-involved">Operator guide ↓</a>
       </details>
       <p class="intake-hint">You need a GitHub account to open a public pull request in the AILEE Service Directory. This page cannot submit, check a live feed or start work for you. The separate native exchange remains an unpaid offline rehearsal.</p>
-      <p class="intake-hint"><strong>About future paid batches (not live here):</strong> A single request stays a nonbinding inquiry. In the collective settlement research profile, a funded settlement batch would require one customer grouping 2–5 distinct drivers across at least 2 independently administered operators plus a separate reviewer, uniform per-slot pricing, zero operator deposits, and external customer-controlled signing (&#128274; Your wallet stays yours — separate approval of anchor and payout transactions; fee-saving sharing off by default). Cross-customer pooling is unsupported, mainnet broadcasting is disabled in 2.4.0, and no third-party wallet is qualified. See the <a href="#faq">FAQ</a> or <a href="https://dfeen87.github.io/AILEE-Service-Directory/">public directory &#8599;</a>.</p>
+      <p class="intake-hint"><strong>About future paid batches (not live here):</strong> A single request stays a nonbinding inquiry. In the collective settlement research profile, a funded settlement batch would require one customer grouping 2–5 distinct drivers across at least 2 independently administered operators plus a separate reviewer, uniform per-slot pricing, zero operator deposits, and external customer-controlled signing (&#128274; Your wallet stays yours — separate approval of anchor and payout transactions; fee-saving sharing off by default). Cross-customer pooling is unsupported, mainnet broadcasting is disabled in 2.4.0, and no third-party wallet is qualified. See the <a href="#faq">FAQ</a> or <a href="directory/index.html">directory preview</a>.</p>
     </aside>
   </div>
 </section>
@@ -1208,19 +1274,22 @@ article > div > a:not(.btn),
 <section class="section" id="single-order"><p class="label">New in AILEE Verify 2.4.0 · regtest research</p><h2>Independent settlement evidence for a single order.</h2><p>One verification agreement can now be represented by a native, independently replayable single-order receipt. This complements collective settlement and retains customer-controlled signing, evidence binding and explicit fee and confirmation checks.</p><div class="example-metrics"><div><span>350/350</span><small>Native Rust tests passed</small></div><div><span>43/43</span><small>Frozen conformance vectors</small></div><div><span>5</span><small>Verification drivers</small></div></div><div class="operator-guide"><article class="card"><h3>Explore the receipt profile</h3><p>The published crate includes a synthetic receipt example and reproduction guide. Independent macOS and Linux replays matched. This research verifies recorded settlement evidence; it does not establish actual earnings.</p><div class="actions"><a class="btn secondary" href="https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/9c708cbb86db39c768ac61a8cb12cb6ddba1ac31/sdk/ailee-verify/SINGLE_RECEIPT_V1.md">Receipt profile &amp; example ↗</a><a class="btn secondary" href="https://crates.io/crates/ailee-verify/2.4.0">Published 2.4.0 crate ↗</a></div></article><article class="card"><h3>What is available today?</h3><p>Use the free Explorer, prepare an authorized request and sign a voluntary public listing locally. No payment or wallet connection is requested. Premium payments, live dispatch and mainnet settlement are not available here; the single-order settlement lab is regtest-only.</p><p><a href="#directory-intake">Prepare a directory request ↓</a></p></article></div></section>
 <section class="section" id="open-source"><div class="open-source-panel"><div><p class="label">Open source · MIT License</p><h2>Open source, always.</h2><p>AILEE Runtime Protocol and AILEE Verify are released under the MIT License. Our commitment is to keep AILEE open source under MIT: anyone may use, inspect, modify, and redistribute the software, including commercially, subject to the license terms. The source will remain available for independent review, reproducibility and innovation.</p><p class="fine">The MIT License requires preservation of the copyright and license notices and provides the software without warranty. Marketplace services and third-party dependencies may have separate terms.</p></div><div><h3>Explore the official repository</h3><a class="repo-address" href="https://github.com/dfeen87/AILEE-Runtime-Protocol">github.com/dfeen87/AILEE-Runtime-Protocol</a><div class="actions"><a class="btn" href="https://github.com/dfeen87/AILEE-Runtime-Protocol">View source on GitHub ↗</a><a class="btn secondary" href="https://github.com/dfeen87/AILEE-Runtime-Protocol/blob/main/LICENSE">Read the MIT License ↗</a><a class="btn secondary" href="https://crates.io/crates/ailee-verify">View Rust crate ↗</a></div></div></div></section><section class="section"><h2>Open verification. Operator control.</h2><p>Calintio is a customer-facing entry point for voluntary verification requests. AILEE remains open and independently interoperable. The published <a href="https://crates.io/crates/ailee-verify/2.4.0">2.4.0 verifier</a> supports explicit discovery and offline signed work orders, delivery and recipient replay. The Calintio browser handoff does not sign, submit or dispatch a job itself. Actual funded work requires separate consent, verified delivery and settlement; earnings are not guaranteed.</p><div class="actions"><a class="btn secondary" href="#research">Explore the research</a><a class="btn secondary" href="https://github.com/dfeen87/AILEE-Runtime-Protocol">Open-source project ↗</a></div></section>
 <section class="section" id="get-involved">
-<div class="sectionhead"><div><p class="label">Open source · participate at your own pace</p><h2>Become part of the verification network.</h2></div></div>
+<div class="sectionhead"><div><p class="label">Open source · participate at your own pace</p><h2>Run a verification node.</h2></div></div>
+<div class="waypoint"><strong>First visit? Start with the offline tutorial.</strong><p>Steps 1 and 2 let you check a sample on your computer. Steps 3 and 4 are optional for offering a service. You control which requests to accept. A verification node runs checks. It does not mine Bitcoin.</p>
+<div id="operator-paths"><a href="#install">1 Install</a><a href="#learn">2 Try a receipt</a><a href="#setup">3 Set up</a><a href="#offer">4 Offer a service</a></div>
+<div class="route-links"><a href="#operator-discovery">Check a saved listing</a><a href="directory/index.html">Directory preview</a><a class="lab" href="practice.html#operator">Practice as operator →</a></div></div>
 <p class="lead">Run AILEE Verify on an ordinary computer. Learn to verify evidence independently, then choose whether to offer a service or contribute to the research. No Bitcoin deposit, platform subscription, wallet connection or mining hardware is required to get started.</p>
 <div class="operator-guide">
-<article class="card"><span class="guide-step">01 · Install</span><h3>Install the free verifier</h3><p>Use a macOS or Linux terminal. Install Rust and Cargo from <a href="https://rustup.rs/">the official Rust installer</a> if needed, along with your system's native build tools. On macOS, Apple's Command Line Tools may be needed. Interactive onboarding is documented for Unix.</p><pre id="install-command">rustup toolchain install 1.93.1
+<article tabindex="-1" id="install" class="card"><span class="guide-step">01 · Install</span><h3>Install the free verifier</h3><p>Use a macOS or Linux terminal. Install Rust and Cargo from <a href="https://rustup.rs/">the official Rust installer</a> if needed, along with your system's native build tools. On macOS, Apple's Command Line Tools may be needed. Interactive onboarding is documented for Unix.</p><pre id="install-command">rustup toolchain install 1.93.1
 cargo +1.93.1 install ailee-verify --version 2.4.0 --locked
 ailee-verify --version
-ailee-verify dashboard</pre><button type="button" class="copy-command" data-copy="install-command" disabled>Copy commands</button><p class="status" id="install-command-status" role="status" aria-live="polite"></p><p class="fine">Installs the published 2.4.0 crate using the qualified Rust 1.93.1 toolchain. <a href="https://crates.io/crates/ailee-verify">View the published package and versioned instructions ↗</a></p></article>
-<article class="card"><span class="guide-step">02 · Learn</span><h3>Verify your first receipt</h3><p>In the dashboard, choose <strong>8</strong>, then <strong>1</strong> for the bundled offline tutorial. Look for a PASS result and a receipt SHA-256 digest. Try this without a wallet, account, payment or Bitcoin node.</p><p>To explore commands, run:</p><pre id="help-command">ailee-verify --help
+ailee-verify dashboard</pre><button type="button" class="copy-command" data-copy="install-command" disabled>Copy commands</button><p class="status" id="install-command-status" role="status" aria-live="polite"></p><p class="fine"><a href="#directory-intake">Return to the public request</a> · <a href="#learn">Next, try a receipt</a></p><p class="fine">Installs the published 2.4.0 crate using the qualified Rust 1.93.1 toolchain. <a href="https://crates.io/crates/ailee-verify">View the published package and versioned instructions ↗</a></p></article>
+<article tabindex="-1" id="learn" class="card"><span class="guide-step">02 · Learn</span><h3>Verify your first receipt</h3><p>In the dashboard, choose <strong>8</strong>, then <strong>1</strong> for the bundled offline tutorial. Look for a PASS result and a receipt SHA-256 digest. Try this without a wallet, account, payment or Bitcoin node.</p><p>To explore commands, run:</p><pre id="help-command">ailee-verify --help
 ailee-verify operator-status --help</pre><button type="button" class="copy-command" data-copy="help-command" disabled>Copy commands</button><p class="status" id="help-command-status" role="status" aria-live="polite"></p></article>
-<article class="card"><span class="guide-step">03 · Set up</span><h3>Create your private operator identity</h3><p>Choose <strong>2</strong> in the dashboard (or run <code>ailee-verify onboard</code>) and follow the local prompts. Choose a protected local home for the identity; existing operators should retain their original home and backups.</p><p>Optional Bitcoin receiving registration uses only a public address for the selected network. Never enter a seed phrase or a Bitcoin private key. Setup alone does not prove wallet ownership, authorize work or earn Bitcoin.</p></article>
-<article class="card"><span class="guide-step">04 · Offer &amp; discover</span><h3>Share your capabilities, on your terms</h3><ul><li><strong>7</strong> — sign and export a provider listing locally: choose verification drivers, indicative quote, capacity and expiration.</li><li><strong>6</strong> — learn how to voluntarily submit or renew that public listing via the <a href="https://github.com/dfeen87/AILEE-Service-Directory">service directory repository</a>. Share only the signed listing, never your private identity files.</li><li><strong>3</strong> — explicitly check the public directory using independently authenticated issuer keys. Choose <strong>5</strong> to check a saved signed catalog offline. Never obtain trust solely from the feed itself.</li><li><strong>1</strong> or <strong>4</strong> — see your local status and recorded rewards.</li></ul><p>Discovery is not automatic work acceptance or a payment. The directory is opt-in; listings are public and expire. A real compensated assignment requires separate consent, funding, verified delivery and settlement.</p></article>
+<article tabindex="-1" id="setup" class="card"><span class="guide-step">03 · Set up</span><h3>Create your private operator identity</h3><p>Choose <strong>2</strong> in the dashboard (or run <code>ailee-verify onboard</code>) and follow the local prompts. Choose a protected local home for the identity; existing operators should retain their original home and backups.</p><p>Optional Bitcoin receiving registration uses only a public address for the selected network. Never enter a seed phrase or a Bitcoin private key. Setup alone does not prove wallet ownership, authorize work or earn Bitcoin.</p></article>
+<article tabindex="-1" id="offer" class="card"><span class="guide-step">04 · Offer &amp; discover</span><h3>Share your capabilities, on your terms</h3><p>Return to the dashboard after setup. Save only the signed provider listing in a private folder. Inspect the driver, capacity, price and expiry before deciding whether to share it.</p><ul><li><strong>7</strong> — sign and export a provider listing locally: choose verification drivers, indicative quote, capacity and expiration.</li><li><strong>6</strong> — learn how to voluntarily submit or renew that public listing via the <a href="https://github.com/dfeen87/AILEE-Service-Directory">service directory repository</a>. Share only the signed listing, never your private identity files.</li><li><strong>3</strong> — explicitly check the public directory using independently authenticated issuer keys. Choose <strong>5</strong> to check a saved signed catalog offline. Never obtain trust solely from the feed itself.</li><li><strong>1</strong> or <strong>4</strong> — see your local status and recorded rewards.</li></ul><p>Discovery is not automatic work acceptance or a payment. The directory is opt-in; listings are public and expire. A real compensated assignment requires separate consent, funding, verified delivery and settlement.</p></article>
 </div>
-<div class="operator-bottom"><h3>Contribute beyond running the software.</h3><p>Review the code, report reproducible issues, propose improvements, independently replay the published research, or discuss a consenting verification pilot. No platform fee to participate in the directory or prepare a private request; any future operator compensation and network costs must be agreed separately. The published 2.4.0 service exchange is a research-qualified unpaid offline rehearsal, not an automatic paid-job network.</p><div class="actions"><a class="btn secondary" href="https://github.com/dfeen87/AILEE-Runtime-Protocol">Explore the MIT-licensed source ↗</a><a class="btn secondary" href="https://dfeen87.github.io/AILEE-Service-Directory/">Open service directory ↗</a><a class="btn secondary" href="#research">Read the research</a></div></div>
+<div class="operator-bottom"><h3>Operator next steps</h3><p>When a customer contacts you, compare service keys separately. A listing cannot start a job. <a href="practice.html#operator">Walk through a private test order</a> or <a href="#explorer">return to Explorer</a>.</p><p>Review the code, report reproducible issues, propose improvements, independently replay the published research, or discuss a consenting verification pilot. No platform fee to participate in the directory or prepare a private request; any future operator compensation and network costs must be agreed separately. The published 2.4.0 service exchange is a research-qualified unpaid offline rehearsal, not an automatic paid-job network.</p><div class="actions"><a class="btn secondary" href="https://github.com/dfeen87/AILEE-Runtime-Protocol">Explore the MIT-licensed source ↗</a><a class="btn secondary" href="directory/index.html">Open directory preview</a><a class="btn secondary" href="#research">Read the research</a></div></div>
 </section>
 <section class="section" id="research">
 <p class="label">Open research · reproducible evidence</p>
@@ -1244,7 +1313,7 @@ ailee-verify operator-status --help</pre><button type="button" class="copy-comma
 </div></section>
 <section class="section" id="support-research">
 <div class="support">
-  <div><p class="label preview">Voluntary support</p><h2>Support independent research.</h2><p>If you find AILEE Verify and this mission valuable, voluntary Bitcoin contributions help support continued open-source development and independent research. There is no obligation to contribute.</p><p class="fine">Contributions are not a service order, an investment, or a promise of returns. They are separate from earned service revenue.</p></div>
+  <div><p class="label preview">Voluntary support · Real Bitcoin, separate from test orders</p><h2>Support independent research.</h2><p>If you find AILEE Verify and this mission valuable, voluntary Bitcoin contributions help support continued open-source development and independent research. There is no obligation to contribute.</p><p class="fine">Contributions are not a service order, an investment, or a promise of returns. They are separate from earned service revenue.</p></div>
   <div class="support-address"><p class="address-label" id="support-address-label">Bitcoin receiving address (BTC mainnet)</p><code id="support-address" tabindex="0" aria-labelledby="support-address-label" aria-describedby="support-copy-status">bc1qu7yql8ee49ncnrljxrpknfkxf2ptvz9wne497z</code><button type="button" id="copy-support" disabled>Copy Bitcoin address</button><figure class="support-qr"><img src="assets/support-bitcoin-qr.png" alt="Scan this Bitcoin mainnet receiving address" width="152" height="152"><figcaption>Scan with your Bitcoin wallet, or copy the address above.</figcaption></figure><p class="status" id="support-copy-status" role="status" aria-live="polite"></p><p class="fine">Verify the address in your own wallet before sending. This page does not access your wallet or initiate a payment.</p></div>
 </div>
 </section>
@@ -2436,4 +2505,85 @@ for(const button of document.querySelectorAll('.copy-command')){
   display();
 })();
 
+</script><div id="copy-feedback" role="status"></div><script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const toggle = byId('menu-btn'), nav = byId('menu');
+  const close = () => toggle.setAttribute('aria-expanded','false');
+  document.documentElement.classList.add('has-menu');
+  toggle.onclick = () => toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true'){ close();toggle.focus(); }
+  });
+  document.addEventListener('focusin', e=>{if(!e.target.closest('.mast'))close()});
+  document.addEventListener('click',e=>{if(!e.target.closest('.mast') || e.target.closest('.mast a'))close()});
+  let timer;
+  for (const button of document.querySelectorAll('[data-text]')){
+    button.disabled=false;
+    button.onclick=async()=>{
+      const field=byId(button.dataset.text);
+      const value=field.textContent.trim();
+      if(!value)return;
+      const feedback=byId('copy-feedback');
+      try{await navigator.clipboard.writeText(value);feedback.textContent='Copied to clipboard.'}
+      catch{
+        const range=document.createRange();if(field.id==="file-sha"){
+          const raw=byId('file-result').firstChild;
+          const at=raw.data.indexOf(value);
+          range.setStart(raw,at);range.setEnd(raw,at+value.length);
+        }else range.selectNodeContents(field);
+        const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+        feedback.textContent='Text selected. Use Copy on your device.';
+      }
+      clearTimeout(timer);timer=setTimeout(()=>feedback.textContent='',3000);
+    }
+  }
+  if(!byId('explorer'))return;
+  function reveal(){
+    if(["#operator-discovery","#manifest-guide"].includes(location.hash)){
+      const detail=byId(location.hash.slice(1));
+      detail.open=true;
+      detail.scrollIntoView({block:"start"});
+    }
+  }
+  addEventListener("hashchange",reveal);
+  reveal();
+  const sections=[...document.querySelectorAll('main > section')];
+  function highlight(){
+    const id=sections.filter(s=>s.getBoundingClientRect().top<145).pop()?.id||'explorer';
+    const group={'directory-intake':'request','journey':'services','native-handoff':'request','continuity':'research','single-order':'research','open-source':'research','example':'services','support-research':'faq'}[id]||id;
+    for(const link of nav.querySelectorAll('a')){
+      if(link.hash==='#'+group)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');
+    }
+  }
+  addEventListener('scroll',highlight,{passive:true});addEventListener('resize',highlight);highlight();
+  for(const a of document.querySelectorAll('a[href="#operator-discovery"],a[href="#manifest-guide"]')){
+    a.onclick=()=>{byId(a.hash.slice(1)).open=true};
+  }
+  byId('to-file').onclick=()=>{byId('file-tab').click();byId('file-pane').scrollIntoView()};
+  const displayHash=()=>{
+    const digest=byId('file-result').textContent.match(/^([a-f0-9]{64})$/m)?.[1];
+    byId('file-sha').textContent=digest||'';
+    byId('file-tools').hidden=!digest;
+  };
+  new MutationObserver(displayHash).observe(byId('file-result'),{childList:true});
+  function guide(){
+    const visible=id=>!byId(id).hidden;
+    const phase=visible('signed-result')?(visible('submit-guide')?5:4):visible('check-signed')?3:visible('review-fields')?2:1;
+    const expired=byId('intake-state').textContent==='Expired';
+    const next=['','Enter the public fields. Your brief stays local.','Check the six fields and decide whether to save the unsigned file.','Check the signed JSON against your own public key.','Review the signed record. Sharing it is optional.','Manual submission only. Save the checked file and review the path.'][phase];
+    byId('public-next').textContent='Public listing · '+phase+' of 5 · '+ (expired?'Expired. Review again for a new ID and sign a fresh file.':next);
+    byId('public-meter').hidden=false;
+    [...byId('public-meter').children].forEach((li,i)=>{
+      li.classList.toggle('done',i+1<phase);
+      if(i+1===phase)li.setAttribute('aria-current','step');else li.removeAttribute('aria-current');
+    });
+    byId('expected-json').textContent=visible('sign-guide')?byId('draft-name').textContent.replace(/^unsigned-/,'signed-'):'signed-…json from your requester folder';
+  }
+  const watcher=new MutationObserver(guide);
+  for(const id of ['compose','review-fields','check-signed','signed-result','submit-guide','sign-guide','intake-state','draft-name']){
+    watcher.observe(byId(id),{attributes:true,attributeFilter:['hidden'],childList:true});
+  }
+  guide();
+})();
 </script></body></html>

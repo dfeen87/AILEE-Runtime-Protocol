@@ -1,5 +1,4 @@
-#!/bin/zsh
+#!/bin/sh
 set -eu
-cd -- "$(dirname "$0")"
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-exec python3 -B rehearsal.py
+cd "$(dirname "$0")"
+exec python3 -B free.py

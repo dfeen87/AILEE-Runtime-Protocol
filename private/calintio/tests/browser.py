@@ -25,7 +25,7 @@ def run(dest):
     with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
         folder = Path(temp).resolve()
         signer, obs, miner = stack.enter_context(pair(folder))
-        buyer, worker, policy, payee = prepare(signer, obs, miner, folder, "web", 10000)
+        buyer, worker, policy, payee = prepare(signer, obs, miner, folder, "web", 10000, build_draft=False)
         info = dict(dest=str(dest), folder=str(folder), **policy, payee=payee)
         for r in (buyer, worker):
             srv = stack.enter_context(make_server(r))

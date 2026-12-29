@@ -737,3 +737,40 @@ fn wrong_workload_and_oversized_inputs_never_show_a_receipt() {
         text.contains("Catalog not verified") && text.contains("No verified observation retained")
     );
 }
+
+#[test]
+fn control_center_discovery_without_companion_keeps_terminal_available() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("unused");
+    let help = cli(Some(&home), &["--help"], "");
+    assert!(help.status.success());
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(text.contains("window") && text.contains("Operator Control Center"));
+    let missing = d.path().join("missing");
+    let window = cli(Some(&home), &["window", "--companion", missing.to_str().unwrap()], "");
+    assert!(!window.status.success());
+    assert!(String::from_utf8_lossy(&window.stderr).contains("optional AILEE Operator Control Center"));
+    let menu = cli(Some(&home), &["dashboard"], "9\n0\n");
+    assert!(menu.status.success());
+    let text = String::from_utf8_lossy(&menu.stdout);
+    assert!(text.contains("9. Open AILEE Operator Control Center"));
+    assert!(text.contains("terminal dashboard remains available"));
+    assert!(!home.exists());
+}
+
+#[test]
+fn numbered_customer_and_inbox_choices_preserve_legacy_shortcuts() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("unused");
+    for (number, letter, title) in [
+        ("10", "C", "CUSTOMER SERVICES"),
+        ("11", "I", "SERVICE INBOX"),
+    ] {
+        let numeric = cli(Some(&home), &["dashboard"], &format!("{number}\n0\n0\n"));
+        let legacy = cli(Some(&home), &["dashboard"], &format!("{letter}\n0\n0\n"));
+        assert!(numeric.status.success() && legacy.status.success());
+        assert_eq!(numeric.stdout, legacy.stdout);
+        assert!(String::from_utf8_lossy(&numeric.stdout).contains(title));
+    }
+    assert!(!home.exists());
+}

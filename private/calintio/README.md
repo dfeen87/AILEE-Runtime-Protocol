@@ -1,62 +1,61 @@
-# Calintio • Private premium walkthrough
+# Calintio · Free verification
 
-AILEE Verify 2.5.0-rc.1 • regtest only • no deployment
+**Public download beta · Apple Silicon macOS · local paired rehearsal only**
 
-## Try one Web comparison
+Open **Start Operator.command** or run `./ailee-verify window --customer`. The original simple free preview remains available through Start Calintio.command. This starts two private browser tabs and an encrypted loopback relay. The default program needs Python with `cryptography`, a browser and the supplied native verifier. It does not use Bitcoin Core, an account, registration or an external signer. Keep the terminal open and both private links to yourself. Stop session or Control-C ends both roles; the Control Center keeps your private case locally.
 
-On Apple Silicon macOS use the included private binary or build it from the candidate source. Install Python 3.11+, Bitcoin Core with wallet support (tested on 30.2), jq and shasum. Run `python3 -B rehearsal.py` from this directory or open `Start Calintio.command`. Add `--no-open` to the Python command to print links only. The rehearsal starts two fresh peerless nodes, a disposable faucet, test wallets and two loopback cases. It never opens your normal Bitcoin datadir. The only funded input is from the disposable faucet.
+## Try the journey
 
-Keep the terminal open. Use the three tabs it opens. The terminal lists public keys, the funding outpoint, change address and payee for this run. Its case links carry private access tokens. Keep them off shared screens and out of messages. Files saved by the browser remain in Downloads. Use a new private folder for each run.
+1. In **Operator**, select one or more checks and set limits. Leave the receiving address blank for a wallet-free session. Confirm and select **Offer free checks**. Accepting a job and running it are separate choices.
+2. In **Customer**, select a check. The default is an included Web example. Review the metadata disclosure and choose **Request free check**. The operator sees file names, digests, policy pins, size and identifiers. These can be sensitive.
+3. In **Operator**, review and accept or decline. In **Customer**, approve the precise file transfer or cancel. Only share evidence you have permission to disclose. Sent data cannot be recalled.
+4. In **Operator**, review the authorized job and run it once. **Customer** replays the signed answer with the original files and shows the exact finding. The result is complete here. **Save verification receipt** exports the signed records. Keep the original files and the pins under **Identity and evidence details** separately.
+5. If the operator supplied a disposable regtest address, the customer can close the page, skip a tip or inspect one. No amount is preselected. The preview accepts 546–100,000 test sats as a local review limit. It shows the full address and amount. It has no tip signer, broadcast route or payment status lookup. Any actual regtest decision belongs to a separate disposable wallet. Compare the address, amount, network, fee and wallet history there. Never use real funds or a live address.
 
-1. **Pair.** In Customer enter the operator's public service key. In Operator enter the buyer's public key. These are service identities, separate from Bitcoin keys. In a real independent rehearsal both people must authenticate the other key separately.
-2. **Request.** In the unchanged intake choose Web, paste the customer's manifest digest and enter 10500 as the ceiling for one hour. Review and download the unsigned draft. Stop before any public signing or submission instructions. In Customer check that draft and sign the private regtest request. The public directory receives nothing. The exported ZIP contains the manifest, policy pins, file hashes, declared byte count and signed listing. Only disclose those to an authorized operator.
-3. **Quote and agreement.** Transfer each numbered ZIP privately to the opposite role. Operator checks 01 and enters 10000 test sats. Customer checks 02 against their retained request, then signs the proposal. Send 03 and confirm its order pin on a second channel. Operator compares that pin before countersigning. Customer checks 04 and explicitly approves the agreement.
-4. **Evidence.** Check the file hashes on the separate authorization screen. Authorize one run only with permission. ZIP 05 is the first to carry the exact evidence bytes. Operator validates them before choosing to run. Return 06. Customer replays the native driver using their retained files and trust, then saves the result. A matching report verifies the driver's stated predicate. It does not authenticate a publisher or guarantee the truth of a historical observation.
-5. **Review and invoice.** Customer chooses whether to sign a review. ZIP 07 includes their public registration and dedicated signed case history through that review. Never substitute an existing multi-order identity. Operator checks the review and issues 08 at 2 sat/vB. Customer independently confirms the recipient and checks 08. The agreed quote is the payment amount. There is no escrow, enforced payment, operator deposit or automatic refund.
-6. **Funding.** Use the terminal's customer outpoint and internal change address. Set the absolute maximum to 500 sats and rate cap to 5 sat/vB. Check the 20000 input, 10000 recipient, 368 fee and 9632 change. Accepting reserves the outpoint locally. Check the exact commitment, transaction ID and PSBT digest before export. Keep 09 in the customer environment. Do not send it to the operator.
-7. **Wallet.** Type `wallet` in the rehearsal terminal. In a separate customer terminal run the printed read-only inspection. Compare every field independently, including OP_RETURN and change. Stop here to decline. Only if you approve, execute the separate printed Bitcoin Core command. It checks the digest, signs and extracts the transaction without broadcasting. Load the resulting signed.hex in Customer. Use Cmd-Shift-G in the file picker for the full path. Never give Calintio wallet secrets, the wallet directory or an RPC credential.
-8. **Submission.** After native signature and exact transaction checks, compare the transaction ID again. Enter it to permit one regtest broadcast. If interrupted, reload and recover. Never resend a transaction to resolve a missing acknowledgement. Observe the pending payment. Enter `mine` in the rehearsal terminal to create two blocks and synchronize the two test nodes. Type `tip` to see both hashes.
-9. **Receipt.** Refresh evidence. Enter the wallet node's active tip for offline receipt verification. Return 10 to Operator. Operator verifies with their retained order, evidence and selected tip, then separately reconciles the wallet credit. The terminal prints the received test BTC. Recheck if the chain changes. The receipt includes public addresses, monetary amounts, signatures, inclusion proofs and the review journal. Keep it private.
-10. **Finish.** Close tabs and type `quit` after saving needed files. Temporary rehearsal cases and both disposable nodes are deleted. Delete unneeded downloads separately. To resume across sessions use persistent cases below.
+## Limits, persistence and recovery
 
-## Persistent cases and separate machines
+One pre-paired customer and operator share a private local session. The launcher creates separate service signing keys, transport keys and role folders. It provisions the public pins locally. Both tabs and the relay run on one host under one administrator. Separate origins isolate browser access. The host remains trusted. There is no public discovery or independent human identification in this profile.
 
-On each computer use a new private case directory with no existing identity. Only the participant's public regtest P2WPKH address is needed to initialize. For the buyer this is the address holding the input. The customer can supply a real authorized evidence directory and native manifest. The preview caps total evidence at 1 MiB. Use filenames and pins from the existing manifest guide. A replacement for the sample flags is `--manifest /absolute/manifest.json --evidence /absolute/evidence`. On the operator side use `--costs /absolute/local-costs.json` to replace the sample private cost policy.
+The operator can pause new work. Capacity is one active check. A workspace permits 1–5 accepted checks, up to 262,144 bytes each and 1,048,576 bytes total. Accepted reservations survive cancellation, failure and restart. Sessions last two hours. Requests have at most 15 minutes for dispatch and signed delivery. Each native subprocess times out after 45 seconds. These limits are per workspace. They do not enforce quotas across machines or new workspaces.
+
+For restart tests, use a new private directory outside the source tree.
 
 ```sh
-umask 077
-# Only point the application at a dedicated, synced, wallet-disabled regtest observer with txindex.
-export AILEE_CORE_CLI="$(command -v bitcoin-cli)"
-export AILEE_CORE_DIR="/absolute/path/to/regtest-observer"
-export AILEE_CORE_PORT="18443"
-# Customer machine
-python3 -B preview.py /private/path/order-b --create buyer --address "$FUNDING_ADDRESS" --sample web --open
-# Operator machine
-python3 -B preview.py /private/path/order-o --create operator --address "$PAYEE" --open
-# Resume an existing customer case after stopping its earlier process.
-python3 -B preview.py /private/path/order-b --open
+python3 -B free.py --case /absolute/path/to/private-case
 ```
 
-Use a shared controlled regtest chain and separately selected synchronized views. Observer access begins at funding inspection for the customer and receipt reconciliation for the operator. No RPC settings come from a peer. Replace the rehearsal's terminal values with your own test values. Fund a confirmed non-coinbase output on the registered customer script, at least two blocks deep. Use a fresh internal change address. An exact no-change plan is accepted at quote + 153 × rate, otherwise allow quote + 184 × rate and at least 546 change. Quote must be at least 546. This is a conservative application profile. The final fee rate is checked against actual signed vsize.
+Reopen that directory with the same command. New private links replace the old links. The relay keeps encrypted messages and metadata. Endpoint folders contain keys, original inputs, decisions, receipts and possibly pending evidence in plaintext. Keep the entire case private. The launcher does not delete persistent cases. After expiry, use saved receipts for historical replay. Neither a retry nor a restart authorizes another attempt. An interruption during operator execution leaves that reservation consumed. If the relay stays unavailable, preserve the case and its outbox. Do not duplicate the request.
 
-Run the separate inspection on the customer wallet machine. The original approved txid must come from the prior review, independent of the incoming ZIP. The inspector calls read-only Core methods and an offline native verifier. Keep the wallet datadir and these commands outside Calintio.
+For a custom input, add `--input /absolute/path/to/input` **only on initial creation**. The directory must contain `manifest.json` and `evidence/` with the specific files for that single driver. See `catalog.json` for the manifest shapes. Supply the manifest object itself. Local evidence is copied and checked before use. The native manifest checker enforces supported pins. Operators run only the five fixed offline commands in `free_protocol.py`.
+
+## Receipt semantics
+
+The free application signs a separate five-record chain comprising offer, request, acceptance, file release and delivery. The operator commits to an optional address in the offer and signs the exact destination with the report. The application checks the registry of locally provisioned keys, signatures, predecessors, input scope, time window and native report. A signature authenticates the operator's choice of destination. It cannot establish wallet ownership or payment. The downloadable JSON contains signed metadata and may contain the operator's address. Keep it private. It contains no evidence files, tip amount, wallet keys, paid invoice or settlement assertion.
+
+Replay with the previously retained pins and original input files, without an identity, relay or wallet.
 
 ```sh
-python3 -B wallet_review.py 09-wallet.zip --wallet "$CUSTOMER_WALLET" \
-  --datadir "$REGTEST_WALLET_DIR" --port "$WALLET_PORT" --txid "$APPROVED_TXID" \
-  --max-fee 500 --max-rate 5 --out reviewed.psbt
+python3 -B free_protocol.py receipt.json /absolute/path/to/evidence \
+  --operator "$OPERATOR" --customer "$CUSTOMER" --session "$SESSION" --request "$REQUEST"
 ```
 
-The wallet operator must compare recipient, amount, fee, commitment, ownership, change and digest. If approved, use Core's explicit wallet signing action with the reviewed base64 PSBT, ALL, no extra derivation disclosure and finalization. Export the finalized raw transaction hex only. Never broadcast twice. The preview handles the separate submission decision. A normal address-only wallet send cannot substitute for the commitment-bearing transaction.
+Each pin is a full lowercase hex value from the review screen. Native replay establishes only the stated predicate for those inputs. The Web example covers supplied comparison rules, history covers pinned replay, custody covers a signed chain to a retained head, reuse covers matching deterministic output and collective covers historical regtest inclusion at the supplied tip. Freshness, legal ownership, independent administration and earnings remain outside these findings.
 
-## Limits and recovery
+## Separate quoted research
 
-- Use the same case to resume, with an exclusive local lock. Keep the private directory intact, including the service identity, SQLite journal, retained evidence and decision record. ZIP integrity checks do not confer trust. Local access, OS integrity, the verifier binary, wallet and time sources are trusted. Files are private by permissions, without at-rest encryption by this preview.
-- Stopping is local. Notify the peer to close their side. A sent authorization cannot be recalled. If native execution is indeterminate, preserve the journal and do not redispatch. Recover committed exchange packets with `service exchange export --pin` and 2.5 invoices/acceptances with `service single-receipt recover --pin` under the case's identity. Never transmit the identity directory.
-- A refused wallet plan has no automatic release, replacement or further signing. Once accepted, the native reservation stays in that case. A fresh case cannot protect an outpoint against other applications or a lost journal. Check your own wallet before any subsequent decision. Invoice lifetime is one hour. Proof generation is bounded by the native 2,016-header window.
-- If the active tip changes, refresh the proof. A detached confirmation removes current credit. A missing transaction, unavailable node or conflict calls for manual reconciliation. A missing acknowledgement allows observation only. No automatic re-payment or refund.
-- The exchange's signed scope remains an unpaid rehearsal. The subsequent invoice is separate and optional. Single-receipt evidence never accrues batch rewards. Mainnet, independent human administration, commercial suitability, hardware wallet behavior and actual income remain unqualified.
+**Start Quoted Research.command** launches the preserved three-screen disposable regtest laboratory. **Start Offline Paid Research.command** opens the older ZIP rehearsal. These require additional lab dependencies and make disposable wallets. See `PAID_RESEARCH.md` and `ARCHITECTURE_AND_COSTS.md` for historical research documentation. Historical private reports are retained separately from the public-download package. The current manifest is at the root. The bundled intake and Explorer are retained research reference assets; the separate public website release is staged independently. No public wallet or mainnet flow is qualified.
 
-## Wallet references
+## Reproduce
 
-Bitcoin Core's [PSBT workflow](https://github.com/bitcoin/bitcoin/blob/v30.2/doc/psbt.md) and [BIP 174](https://bips.dev/174/) describe the format and separate roles. The customer inspector uses [decodepsbt](https://bitcoincore.org/en/doc/30.0.0/rpc/rawtransactions/decodepsbt/), [gettxout](https://bitcoincore.org/en/doc/30.0.0/rpc/blockchain/gettxout/) and [getaddressinfo](https://bitcoincore.org/en/doc/30.0.0/rpc/wallet/getaddressinfo/). Signing is an explicit [walletprocesspsbt](https://bitcoincore.org/en/doc/30.0.0/rpc/wallet/walletprocesspsbt/) decision in Core. See [finalizepsbt](https://bitcoincore.org/en/doc/30.0.0/rpc/rawtransactions/finalizepsbt/) for extraction.
+Use this directory on Apple Silicon macOS. Versions used here were Python 3.13.13, cryptography 51.0.1, Node 24.3.0, Playwright 1.66.1, axe-core 4.14.1, installed Chrome 156 and Bitcoin Core 30.2.0. The full lab needs bitcoind and bitcoin-cli on PATH. Supply NODE_PATH pointing to installed Playwright and axe-core modules. Use a new absolute directory outside the candidate. No live RPC or wallet arguments are accepted by the gate runner.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+python3 -B tests/test_free.py
+python3 -B tests/test_review.py
+bash tests/qualify_review.sh /absolute/path/to/new-results
+```
+
+The full runner creates disposable nodes only for the research and external tip checks. The Explorer test exits before public directory onboarding. `tests/replay_free.py` takes the evidence tree's `free/` directory. `tests/offline.py` takes `paid/drivers/`. The test pins establish consistency with archived fixtures, without conferring live trust.
+
+The bundled native executable is AILEE Verify 2.5.0. The current 2.5.0 source crate, historical 2.4.0 source crate and reference executable and 43 frozen inputs are under `native/`. The new free protocol is application code. The native paid exchange, positive quote floor and single-receipt semantics remain distinct.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Private, opt-in two-host pilot handoff CLI wrapping unmodified AILEE Verify 2.5.0-rc.1.
+"""Private, opt-in two-host pilot handoff CLI wrapping unmodified AILEE Verify 2.5.0.
 
 Zero open network ports, zero daemon, zero wallet access, zero arbitrary execution.
-Transfers ONLY bounded, checksummed ZIP bundles containing native AILEE Verify 2.5.0-rc.1
+Transfers ONLY bounded, checksummed ZIP bundles containing native AILEE Verify 2.5.0
 signed envelopes and manifest-pinned evidence bytes over any user-chosen private channel.
 
 Every transition requires explicit `--consent` (nothing runs automatically on receipt).
@@ -286,7 +286,7 @@ def cmd_customer_request(args):
         signed_req = _run_cli(Path(args.binary), home, ["sign-listing", str(req_in), "--issued-at", at], t)
         require(signed_req["body"]["issuer_key"] in trust["requesters"], "Signing identity not in local trust requesters")
     readme = (
-        f"AILEE Verify 2.5.0-rc.1 unpaid pilot request ({args.driver})\n"
+        f"AILEE Verify 2.5.0 unpaid pilot request ({args.driver})\n"
         f"Request ID: {req_id}\nManifest SHA-256: {ev_sha}\nDeclared evidence bytes: {total}\n"
         f"Illustrative ceiling: {args.max_quote_sat} sat | Expires at Unix {exp}\n"
         "Raw evidence is NOT included in this quote inquiry. Operator decides whether to quote.\n"
@@ -446,7 +446,7 @@ def cmd_operator_deliver(args):
         # Always recover the committed receipt via native export (same path as lost-stdout recovery).
         receipt = _run_cli(Path(args.binary), home, ["exchange", "export", "--pin", args.pin], t)
     readme = (
-        "AILEE Verify 2.5.0-rc.1 unpaid pilot delivery.\n"
+        "AILEE Verify 2.5.0 unpaid pilot delivery.\n"
         "Replay independently WITHOUT AILEE_HOME using your PRIOR retained order.pin, trust.json, and evidence.\n"
         "No payment, settlement, or independent administration is claimed.\n"
     ).encode()

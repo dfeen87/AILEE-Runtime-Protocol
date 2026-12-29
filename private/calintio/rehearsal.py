@@ -3,6 +3,7 @@
 import argparse
 import os
 import shlex
+from research_menu import OFFLINE_MENU, offline_choice
 import shutil
 import sys
 import tempfile
@@ -49,10 +50,12 @@ def main():
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             stack.callback(srv.lock.close)
             stack.callback(srv.shutdown)
+            if r == b:
+                buyer_server = srv
             links[r.name] = srv.url
-        links["intake"] = (HERE / "intake/index.html").as_uri() + "#directory-intake"
+
         print("PRIVATE REGTEST • Keep this terminal open. Closing deletes the disposable cases.")
-        print("Use only these three private tabs. Keep their links local.")
+        print("Use only these two private tabs. Keep their links local.")
         for name, url in links.items():
             print(name, url, flush=True)
             if not args.no_open:
@@ -60,7 +63,7 @@ def main():
         print("Buyer public key", Case(b).s["key"])
         print("Operator public key", Case(w).s["key"])
         print("Unsigned Web request • ceiling 10500 • one hour • manifest digest", Case(b).s["evidence_sha256"])
-        print("Do not run the public signing instructions. Load only the unsigned draft.")
+        print("Use Open private request builder in the customer case. Save unsigned-request.json.")
         print("Quote 10000 • invoice rate 2 • maximum fee 500 • maximum rate 5 • two blocks")
         print("Operator address", payee)
         print("Customer outpoint", f"{txid}:{vout}")
@@ -68,13 +71,13 @@ def main():
         print("Use the ZIPs in steps 01–08. After wallet export enter wallet below.")
         while True:
             try:
-                cmd = input("wallet / mine / tip / quit > ").strip()
+                cmd = offline_choice(input(OFFLINE_MENU))
             except (KeyboardInterrupt, EOFError):
                 break
             if cmd == "quit":
                 break
             if cmd == "wallet":
-                s = Case(b).s
+                s = Case(buyer_server.root).s
                 if s["stage"] != "wallet":
                     print("Complete unsigned export first. No signing or submission here.")
                     continue
@@ -88,7 +91,7 @@ def main():
                             sys.executable,
                             "-B",
                             str(HERE / "wallet_review.py"),
-                            str(b / "09-wallet.zip"),
+                            str(buyer_server.root / "09-wallet.zip"),
                             "--wallet",
                             "customer",
                             "--datadir",
@@ -134,7 +137,7 @@ def main():
                 print("Observer", node.rpc("getbestblockhash"))
             else:
                 print(
-                    "Use wallet for instructions, mine for two blocks after submission, tip for both block hashes, quit for cleanup."
+                    "Choose 1 (wallet), 2 (mine), 3 (tip), or 0 (quit). No automatic signing or broadcast."
                 )
 
 
