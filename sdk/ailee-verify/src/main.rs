@@ -34,6 +34,7 @@ mod web_graph;
 mod ignite;
 mod collective;
 mod ignite_graph;
+mod report;
 
 const MAX_CLI_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -387,6 +388,8 @@ enum Commands {
         #[arg(long)]
         bundle: PathBuf,
     },
+    /// Render a derived, deterministic human-readable report (`ailee-evidence-report/1`).
+    RenderReport(report::RenderArgs),
 }
 
 fn run_analyze_manifests(paths: &[PathBuf], cli_epoch: Option<u64>) -> ailee_verify::error::Result<Value> {
@@ -699,6 +702,7 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         Commands::CompareWebSnapshots { first, second, first_expected_sha256, second_expected_sha256 } =>
             web_observation::compare_snapshots(&first, &second, first_expected_sha256.as_deref(), second_expected_sha256.as_deref()),
         Commands::Query { .. } => Err(VerifyError::new("ERR_QUERY_SOURCE", "nested query denied")),
+        Commands::RenderReport(_) => Err(VerifyError::new("ERR_QUERY_SOURCE", "report renderer is not a query source")),
         Commands::Conformance {
             conformance_dir,
             output,
@@ -903,6 +907,18 @@ fn main() {
                 std::process::exit(1);
             }
             return;
+        }
+        Commands::RenderReport(args) => {
+            match report::run(args) {
+                Ok(text) => {
+                    print!("{text}");
+                    return;
+                }
+                Err(err) => {
+                    eprintln!("{}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
+                    std::process::exit(1);
+                }
+            }
         }
         Commands::Query { sql, verification } => run_query(&sql, verification),
         cmd => run_verification(cmd),

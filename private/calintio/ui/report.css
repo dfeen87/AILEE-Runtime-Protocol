@@ -1,0 +1,360 @@
+/* Shared accessible styles for derived `ailee-evidence-report/1` cards. */
+.ev-report {
+  --ev-bg: #f5f4fb;
+  --ev-card: #ffffff;
+  --ev-ink: #060a1c;
+  --ev-muted: #3b435e;
+  --ev-line: #c0c2d3;
+  --ev-code: #edeef3;
+  --ev-accent: #483170;
+  --ev-pass-bg: #e4f6ee;
+  --ev-pass-fg: #0a5439;
+  --ev-pass-bd: #247859;
+  --ev-fail-bg: #fdeceb;
+  --ev-fail-fg: #7f1d1d;
+  --ev-fail-bd: #b42318;
+  --ev-ind-bg: #fff5e2;
+  --ev-ind-fg: #6b4100;
+  --ev-ind-bd: #9f6000;
+  --ev-warn-bg: #fff2d6;
+  --ev-warn-bd: #9f6000;
+  background: var(--ev-card);
+  color: var(--ev-ink);
+  border: 1px solid var(--ev-line);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-top: 14px;
+  text-align: left;
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.ev-report.ev-dark,
+.ev-theme-dark .ev-report {
+  --ev-bg: #0a0b13;
+  --ev-card: #131522;
+  --ev-ink: #f4f6ff;
+  --ev-muted: #b8c0d8;
+  --ev-line: #343852;
+  --ev-code: #0b0d17;
+  --ev-accent: #d7c5ff;
+  --ev-pass-bg: #112e25;
+  --ev-pass-fg: #87f0c5;
+  --ev-pass-bd: #44a67f;
+  --ev-fail-bg: #35191d;
+  --ev-fail-fg: #ffb8b3;
+  --ev-fail-bd: #e06c64;
+  --ev-ind-bg: #312511;
+  --ev-ind-fg: #ffd98f;
+  --ev-ind-bd: #e0a534;
+  --ev-warn-bg: #2f2312;
+  --ev-warn-bd: #e0a534;
+}
+.ev-report header.ev-head {
+  display: block;
+  min-height: 0;
+  position: static;
+  padding: 16px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--ev-line);
+  border-radius: 0;
+  background: var(--ev-bg);
+  box-shadow: none;
+}
+.ev-kicker {
+  margin: 0 0 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ev-muted);
+}
+.ev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border: 2px solid;
+  margin-bottom: 8px;
+}
+.ev-badge.ev-pass {
+  background: var(--ev-pass-bg);
+  color: var(--ev-pass-fg);
+  border-color: var(--ev-pass-bd);
+}
+.ev-badge.ev-failure {
+  background: var(--ev-fail-bg);
+  color: var(--ev-fail-fg);
+  border-color: var(--ev-fail-bd);
+  border-width: 3px;
+}
+.ev-badge.ev-indeterminate {
+  background: var(--ev-ind-bg);
+  color: var(--ev-ind-fg);
+  border-color: var(--ev-ind-bd);
+  border-style: dashed;
+}
+.ev-title {
+  margin: 0 0 6px;
+  font-size: 1.08rem;
+  line-height: 1.28;
+  color: var(--ev-ink);
+}
+.ev-meta {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--ev-muted);
+}
+.ev-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.ev-notice {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-left: 4px solid var(--ev-warn-bd);
+  background: var(--ev-warn-bg);
+  color: var(--ev-ink);
+  border-radius: 4px;
+  font-size: 0.86rem;
+}
+.ev-report section.ev-sec {
+  display: block;
+  margin: 0;
+  padding: 14px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--ev-line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.ev-report section.ev-sec:last-child {
+  border-bottom: 0;
+}
+.ev-sec h4 {
+  margin: 0 0 8px;
+  font-size: 0.96rem;
+  color: var(--ev-ink);
+}
+.ev-sec p {
+  margin: 0 0 8px;
+  color: var(--ev-ink);
+}
+.ev-sec p:last-child {
+  margin-bottom: 0;
+}
+.ev-dl {
+  display: grid;
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  background: transparent;
+}
+.ev-dl dt {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ev-muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ev-dl dd {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ev-ink);
+  overflow-wrap: anywhere;
+}
+.ev-code-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ev-report .ev-code-row code {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ev-report code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  background: var(--ev-code);
+  color: var(--ev-ink);
+  padding: 2px 5px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.ev-checks {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 0.86rem;
+}
+.ev-checks th,
+.ev-checks td {
+  text-align: left;
+  padding: 7px 8px;
+  border-top: 1px solid var(--ev-line);
+  vertical-align: top;
+  color: var(--ev-ink);
+}
+.ev-checks th {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ev-muted);
+}
+.ev-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+  border: 1px solid;
+}
+.ev-pill.ev-pass {
+  background: var(--ev-pass-bg);
+  color: var(--ev-pass-fg);
+  border-color: var(--ev-pass-bd);
+}
+.ev-pill.ev-failure {
+  background: var(--ev-fail-bg);
+  color: var(--ev-fail-fg);
+  border-color: var(--ev-fail-bd);
+}
+.ev-pill.ev-indeterminate {
+  background: var(--ev-ind-bg);
+  color: var(--ev-ind-fg);
+  border-color: var(--ev-ind-bd);
+  border-style: dashed;
+}
+.ev-pill.ev-not_checked {
+  background: var(--ev-code);
+  color: var(--ev-muted);
+  border-color: var(--ev-line);
+}
+.ev-limits {
+  margin: 0;
+  padding-left: 18px;
+}
+.ev-limits li {
+  margin: 0 0 6px;
+  color: var(--ev-ink);
+}
+.ev-limits li:last-child {
+  margin-bottom: 0;
+}
+.ev-details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.ev-details summary {
+  cursor: pointer;
+  color: var(--ev-accent);
+  font-weight: 700;
+  padding: 4px 0;
+}
+.ev-pre {
+  background: var(--ev-code);
+  color: var(--ev-ink);
+  border: 1px solid var(--ev-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin: 10px 0 8px;
+  max-height: none;
+}
+.ev-report button.ev-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.2;
+  border-radius: 6px;
+  border: 1px solid var(--ev-line);
+  background: var(--ev-code);
+  color: var(--ev-ink);
+  cursor: pointer;
+  margin: 0;
+  box-shadow: none;
+}
+.ev-report button.ev-copy:hover {
+  filter: brightness(0.95);
+}
+.ev-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ev-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.ev-actions .ev-group-label {
+  font-size: 0.78rem;
+  color: var(--ev-muted);
+  font-weight: 700;
+  width: 100%;
+  margin-top: 4px;
+}
+@media (max-width: 600px) {
+  .ev-report header.ev-head,
+  .ev-report section.ev-sec {
+    padding: 13px 14px;
+  }
+  .ev-code-row {
+    flex-wrap: wrap;
+  }
+  .ev-dl {
+    grid-template-columns: 1fr;
+    gap: 2px 0;
+  }
+  .ev-dl dd {
+    margin-bottom: 6px;
+  }
+  .ev-checks thead {
+    display: none;
+  }
+  .ev-checks tr {
+    display: block;
+    border-top: 1px solid var(--ev-line);
+    padding: 7px 0;
+  }
+  .ev-checks td {
+    display: block;
+    border: 0;
+    padding: 2px 0;
+  }
+}
+
+.ev-report, .ev-report * {overflow-wrap:anywhere; min-width:0}
+.ev-report .ev-head p {margin-block: 0.6em}
+.ev-report .ev-details summary {line-height:1.5; padding-block:8px}
+.ev-report .ev-details summary:focus-visible {outline:3px solid var(--ev-accent);outline-offset:2px}
+.ev-report .ev-meta {font-size:0.88rem}
+.ev-report .ev-checks {max-width:100%}
+.ev-opt {display:flex; align-items:center; gap:10px; margin:12px 0}
+.ev-opt input[type=checkbox] {width:auto}
+@media print { .ev-report details::details-content {display:block;content-visibility:visible} .ev-actions,.ev-opt,.ev-report .ev-copy{display:none!important} }
+
+.ev-report .ev-head h4 {font-size:1rem; margin:1em 0 .25em; color:var(--ev-ink)}
+.ev-report .ev-head .ev-title {font-size:1.25rem; letter-spacing:-.02em; margin:0 0 .65em}
+.ev-report section.ev-sec {padding-block:8px}

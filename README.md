@@ -20,6 +20,16 @@ Current Version number: 51.0.0
 **Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
 
 
+## AILEE Verify 2.6.0 — Evidence interpretation and reproducible reporting
+
+The standalone verifier adds deterministic, human-readable evidence reports
+across Web, History, Custody, Reuse and Collective. The report explains what
+was checked, what the outcome establishes, limitations and offline replay.
+The original verifier result and signed receipt remain authoritative.
+Calintio's public gateway and the optional Control Center beta provide
+readable report previews and exports. See the [2.6.0 release notes](sdk/ailee-verify/RELEASE_NOTES_2.6.0.md).
+Runtime 51.0.0, Wire Spec v1 and existing payment research remain unchanged.
+
 ## AILEE Verify 2.5.0 — Free-first verification and Operator Control Center beta
 
 The [standalone verifier](sdk/ailee-verify/README.md) introduces a discoverable

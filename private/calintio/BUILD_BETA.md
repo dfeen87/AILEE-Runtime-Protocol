@@ -1,7 +1,7 @@
 # AILEE Control Center local public beta source
 
 The reviewed companion is distributed separately for Apple Silicon macOS from the
-AILEE Verify v2.5.0 release assets. The terminal-only crate has no GUI dependency.
+AILEE Verify v2.6.0 release assets. The terminal-only crate has no GUI dependency.
 This source tree intentionally does not include the packaged Rust binary, native
 reference binaries, package checksums, local cases, or historical private logs.
 

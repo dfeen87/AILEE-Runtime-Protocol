@@ -1,6 +1,6 @@
 # Calintio · Free verification
 
-**Public download beta · Apple Silicon macOS · local paired rehearsal only**
+**Operator Control Center beta · Apple Silicon macOS · local paired rehearsal only**
 
 Open **Start Operator.command** or run `./ailee-verify window --customer`. The original simple free preview remains available through Start Calintio.command. This starts two private browser tabs and an encrypted loopback relay. The default program needs Python with `cryptography`, a browser and the supplied native verifier. It does not use Bitcoin Core, an account, registration or an external signer. Keep the terminal open and both private links to yourself. Stop session or Control-C ends both roles; the Control Center keeps your private case locally.
 
@@ -9,7 +9,7 @@ Open **Start Operator.command** or run `./ailee-verify window --customer`. The o
 1. In **Operator**, select one or more checks and set limits. Leave the receiving address blank for a wallet-free session. Confirm and select **Offer free checks**. Accepting a job and running it are separate choices.
 2. In **Customer**, select a check. The default is an included Web example. Review the metadata disclosure and choose **Request free check**. The operator sees file names, digests, policy pins, size and identifiers. These can be sensitive.
 3. In **Operator**, review and accept or decline. In **Customer**, approve the precise file transfer or cancel. Only share evidence you have permission to disclose. Sent data cannot be recalled.
-4. In **Operator**, review the authorized job and run it once. **Customer** replays the signed answer with the original files and shows the exact finding. The result is complete here. **Save verification receipt** exports the signed records. Keep the original files and the pins under **Identity and evidence details** separately.
+4. In **Operator**, review the authorized job and run it once. **Customer** replays the signed answer with the original files and shows the exact finding. The result is complete here. **Save signed receipt** exports the signed records. Keep the original files and the pins under **Identity and evidence details** separately.
 5. If the operator supplied a disposable regtest address, the customer can close the page, skip a tip or inspect one. No amount is preselected. The preview accepts 546–100,000 test sats as a local review limit. It shows the full address and amount. It has no tip signer, broadcast route or payment status lookup. Any actual regtest decision belongs to a separate disposable wallet. Compare the address, amount, network, fee and wallet history there. Never use real funds or a live address.
 
 ## Limits, persistence and recovery
@@ -58,4 +58,4 @@ bash tests/qualify_review.sh /absolute/path/to/new-results
 
 The full runner creates disposable nodes only for the research and external tip checks. The Explorer test exits before public directory onboarding. `tests/replay_free.py` takes the evidence tree's `free/` directory. `tests/offline.py` takes `paid/drivers/`. The test pins establish consistency with archived fixtures, without conferring live trust.
 
-The bundled native executable is AILEE Verify 2.5.0. The current 2.5.0 source crate, historical 2.4.0 source crate and reference executable and 43 frozen inputs are under `native/`. The new free protocol is application code. The native paid exchange, positive quote floor and single-receipt semantics remain distinct.
+The bundled executable is AILEE Verify 2.6.0. The published 2.5.0 reference crate, historical 2.4.0 source crate and reference executable and 43 frozen inputs are under `native/`. The new free protocol is application code. The native paid exchange, positive quote floor and single-receipt semantics remain distinct.

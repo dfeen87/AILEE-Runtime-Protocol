@@ -1,0 +1,506 @@
+[
+  {
+    "slug": "web-pass",
+    "title": "Web \u2014 Pass",
+    "driver": "web",
+    "status": "pass",
+    "outcome": "Verified",
+    "policy": "standard",
+    "headline": "The two archived pages contain exactly the same bytes. The recorded URLs differ.",
+    "note": "Derived from v2.5.0 fixture output (exact commitment matched).",
+    "files": {
+      "report.json": [
+        7748,
+        "abee0b583ee7e9d5ae01b81ef08c66faca3cf5f355421294c2e4684bc5f6772f"
+      ],
+      "report.txt": [
+        5108,
+        "69233c29f0a9c3e1e3a85fc83b837d956059ed129761ce1423568b8e835012b2"
+      ],
+      "report.md": [
+        5491,
+        "e858066d3b63c7bff87c670c06144adc7bb5588305accb596e28cd24b6460c82"
+      ],
+      "report.html": [
+        13068,
+        "3a1be7fe983b2641799c2092e713d572e27190383e032a17b722501b79c88686"
+      ]
+    }
+  },
+  {
+    "slug": "history-pass",
+    "title": "History \u2014 Pass",
+    "driver": "history",
+    "status": "pass",
+    "outcome": "Verified",
+    "policy": "standard",
+    "headline": "Replay matched all 2 supplied events. The witness signature matched the supplied key.",
+    "note": "Derived from v2.5.0 fixture output (exact commitment matched).",
+    "files": {
+      "report.json": [
+        8499,
+        "10bf1cfacc70e38d277e77807cc4a6cc187d6b8297650705fdd1e2e5c8c0974b"
+      ],
+      "report.txt": [
+        5464,
+        "c6fb98164c6e288423a472a0c368f5443a06d4e24c70c903f600081e8639b3f2"
+      ],
+      "report.md": [
+        5871,
+        "f0e42dec2feb8612bd16ef850431300a90fac754c67206baa72078629c9b5865"
+      ],
+      "report.html": [
+        13557,
+        "02978549bd2ba50de33e8314d2579d2e9f0bf64faccec170a99ce606e3a489b6"
+      ]
+    }
+  },
+  {
+    "slug": "custody-pass",
+    "title": "Custody \u2014 Pass",
+    "driver": "custody",
+    "status": "pass",
+    "outcome": "Verified",
+    "policy": "standard",
+    "headline": "The signed chain links record 1 to the expected record 3.",
+    "note": "Derived from v2.5.0 fixture output (exact commitment matched).",
+    "files": {
+      "report.json": [
+        7468,
+        "99051259fd70e51790293d6c0497e666b446243d0df1c36310b5f40c2465343b"
+      ],
+      "report.txt": [
+        4740,
+        "e21258919d633e753b1979b38d17ec0b7541ad657605305d3713d6d9ad3a3ea8"
+      ],
+      "report.md": [
+        5099,
+        "c4982393a4cbbcefb69a2b7a4f7a2b168408d761648c1756cbcdb8968afada1d"
+      ],
+      "report.html": [
+        12537,
+        "ce91af10cfe7a9d2b4fb8e8b1084e28f2b7919d9782e3aac2f993958109c3923"
+      ]
+    }
+  },
+  {
+    "slug": "reuse-pass",
+    "title": "Reuse \u2014 Pass",
+    "driver": "reuse",
+    "status": "pass",
+    "outcome": "Verified",
+    "policy": "standard",
+    "headline": "The calculation matched the receipt for all 68,584 bytes across 17 chunks.",
+    "note": "Derived from v2.5.0 fixture output (exact commitment matched).",
+    "files": {
+      "report.json": [
+        7424,
+        "e8ffa1d68a54300619426e3ba392404c05e21cc8483ae40c176a5a5aa41399e2"
+      ],
+      "report.txt": [
+        4759,
+        "67b2881579defe912669ca0cde72aaee66ebb5a3377e06bd54a5ad2ec4226a26"
+      ],
+      "report.md": [
+        5142,
+        "e3751f356ee5b630f838ed89721030b9fd70a5fec64476f65bfa1bae69b0019d"
+      ],
+      "report.html": [
+        12658,
+        "b890cf014b334cb25a74052ee7f53f316759c0a33e2ca79a8bd26490ac42d277"
+      ]
+    }
+  },
+  {
+    "slug": "collective-pass",
+    "title": "Collective \u2014 Pass",
+    "driver": "collective",
+    "status": "pass",
+    "outcome": "Verified",
+    "policy": "standard",
+    "headline": "The signed group record replayed successfully. Its fingerprint appears in the supplied Bitcoin test chain.",
+    "note": "Derived from v2.5.0 fixture output (exact commitment matched).",
+    "files": {
+      "report.json": [
+        7273,
+        "c88502c2d0753c1d84d8231f1ff174ed3950c0132dde2720dd9a9047a24f9d72"
+      ],
+      "report.txt": [
+        4863,
+        "1a8efdace3cc4204777c52b7c197c5c79f77aaa22a80759abf0fcacb7817ac8e"
+      ],
+      "report.md": [
+        5214,
+        "1c431594a1d31ad36842acddb162f63367ff6452fad2ece2c1356d586760d1bb"
+      ],
+      "report.html": [
+        12572,
+        "6d28c0994a7649d51c20cbac9a5d1e0bb6aa7555dfe077d809b50e55496273b2"
+      ]
+    }
+  },
+  {
+    "slug": "web-failure",
+    "title": "Web \u2014 Refusal (ERR_WEB_GRAPH)",
+    "driver": "web",
+    "status": "failure",
+    "outcome": "Refused",
+    "policy": "standard",
+    "headline": "The verifier could not compare the archived pages.",
+    "note": "Mismatched graph commitment pin (rc=1).",
+    "files": {
+      "report.json": [
+        3896,
+        "628a9a4a32e2456f25094e66b11974cf7db75b77f7e140b6ba53e48dd90740b6"
+      ],
+      "report.txt": [
+        2265,
+        "03529af5f81889ead0e1c05e414b09ba6f3ff502acd7677e445cc631de931f3c"
+      ],
+      "report.md": [
+        2556,
+        "4652cfbab222e255c6a9fb77ad56435cb5d66629d4c43a75b0cf321b7746df2b"
+      ],
+      "report.html": [
+        9496,
+        "092f013791932810a8ce22228fa215ce9a5a57d7e292f0f863d91cd3d467a689"
+      ]
+    }
+  },
+  {
+    "slug": "history-failure",
+    "title": "History \u2014 Refusal (ERR_SIGNATURE_INVALID)",
+    "driver": "history",
+    "status": "failure",
+    "outcome": "Refused",
+    "policy": "standard",
+    "headline": "Cryptographic signature verification failed.",
+    "note": "Mismatched witness public key (rc=1).",
+    "files": {
+      "report.json": [
+        3940,
+        "9ec2ae619e8597fb93c2b6fb5593350cd0f7afda25f436145033067bf5e1b04c"
+      ],
+      "report.txt": [
+        2288,
+        "15415d88a2454f15a2ad42622bc8e8830d57e62dc4c1343074c17f525b283f7c"
+      ],
+      "report.md": [
+        2579,
+        "c625d179ca341ad356ae72c03a3e4aabe83f00b3a5f8f8f6f5d784a75206416b"
+      ],
+      "report.html": [
+        9523,
+        "58e90bfa8144ee28d52b63ee9bfc832b2d211e9fb7b1035101ebeda1ee41de65"
+      ]
+    }
+  },
+  {
+    "slug": "custody-failure",
+    "title": "Custody \u2014 Refusal (ERR_CUSTODY_PIN)",
+    "driver": "custody",
+    "status": "failure",
+    "outcome": "Refused",
+    "policy": "standard",
+    "headline": "The custody records did not match the supplied references.",
+    "note": "Mismatched expected terminal head digest (rc=1).",
+    "files": {
+      "report.json": [
+        4010,
+        "a8bb2e95fa41dc7dc445a5f799ec19d665fc4d5ffaa4c04bafeac485406a2835"
+      ],
+      "report.txt": [
+        2375,
+        "2041dc6f6cf527df356ffad9f6a61d25f0dfe81bb90a463c3a97552510c43e67"
+      ],
+      "report.md": [
+        2666,
+        "297ff4ea73a5eeaa81eb99e6f046d954642036ab0349b636d1bc6041dd2c9068"
+      ],
+      "report.html": [
+        9610,
+        "d07641963ba1a932c4f12534b534d0150d91924ea24d154dd180831c8e8ed815"
+      ]
+    }
+  },
+  {
+    "slug": "reuse-failure",
+    "title": "Reuse \u2014 Refusal (ERR_WEB_COMPUTATION)",
+    "driver": "reuse",
+    "status": "failure",
+    "outcome": "Refused",
+    "policy": "standard",
+    "headline": "The verifier could not confirm the calculation.",
+    "note": "Mismatched chunk-size pin (rc=1).",
+    "files": {
+      "report.json": [
+        4077,
+        "de6db1ac29d9f7df5edb8ee36b91fe372b506e25bb34238ef733e78be90521f0"
+      ],
+      "report.txt": [
+        2427,
+        "4d2d2f4871122f25d2ebfe508f2a7b237ead458c0dde70e3fce41c69e8dc1473"
+      ],
+      "report.md": [
+        2718,
+        "10a204ac06d2ade7d28f6e31f59f4b59f50a9760f8e7dd6169c7f5e36340c6f7"
+      ],
+      "report.html": [
+        9660,
+        "5942d5112341c4d9fec56cfbcb35bc79d63552dd836b2da96f5a16b1f3f2bf2e"
+      ]
+    }
+  },
+  {
+    "slug": "collective-failure",
+    "title": "Collective \u2014 Refusal (ERR_COLLECTIVE)",
+    "driver": "collective",
+    "status": "failure",
+    "outcome": "Refused",
+    "policy": "standard",
+    "headline": "The verifier could not confirm the group record.",
+    "note": "Refused collective package (generic code, no guessed sub-reason, rc=1).",
+    "files": {
+      "report.json": [
+        3968,
+        "f4e695aa65cee41cdc08a94486795b78792480f03ead294424231cc169fda2e8"
+      ],
+      "report.txt": [
+        2342,
+        "83b7853e2f8644915d2f383e481f131f9ef92b5f30834d2bb27466a7145691aa"
+      ],
+      "report.md": [
+        2633,
+        "a15bb265d9a757fcf71e1860febeca4d916b236f70158b631061e4c06d99f764"
+      ],
+      "report.html": [
+        9580,
+        "0314b8614ae075c856d92152df1e55eb458d5bea7000278c71234c82d5e40080"
+      ]
+    }
+  },
+  {
+    "slug": "web-indeterminate",
+    "title": "Web \u2014 Indeterminate (incomplete diagnostic)",
+    "driver": "web",
+    "status": "indeterminate",
+    "outcome": "Incomplete",
+    "policy": "standard",
+    "headline": "Only 1 of 2 packages verified. The full comparison is incomplete.",
+    "note": "verify-web-graph --diagnose exited 3; mirror rejected so comparison was not evaluated.",
+    "files": {
+      "report.json": [
+        7098,
+        "a39f846d21bd94d18499e0433f292a1b50518dee96f2d0c3dd05a4545c656055"
+      ],
+      "report.txt": [
+        4688,
+        "b10949d654bfc5c38975d9353fe7aa5f6750c111ed9a3a4e5b8bc62df62337fb"
+      ],
+      "report.md": [
+        5043,
+        "713bbec06af0c21de0ed39541d145bbee11454b93b56ede53d65da6ff010db8f"
+      ],
+      "report.html": [
+        12511,
+        "cbd974ef07e315179e68102623c228eb1d191f715b30d1ed5fcc4cf558ad1f8a"
+      ]
+    }
+  },
+  {
+    "slug": "history-indeterminate",
+    "title": "History \u2014 Indeterminate (missing witness key)",
+    "driver": "history",
+    "status": "indeterminate",
+    "outcome": "Incomplete",
+    "policy": "standard",
+    "headline": "The events replayed successfully. The witness signature remains unverified.",
+    "note": "CLI exited 0 for prefix replay, but witness_key was omitted; standard policy marks INDETERMINATE.",
+    "files": {
+      "report.json": [
+        8241,
+        "e7fa017020113956ffe5eac7263c1d795df8981fe9de9bb02c8ec4611bc2a8f0"
+      ],
+      "report.txt": [
+        5349,
+        "043d949a1c281170fa8dbcab3e6a21472d26063dec21c54cc7560bfeae4152f7"
+      ],
+      "report.md": [
+        5748,
+        "558b59ba96cb53095407ab14be067b84358024b6e3c269c3db4eef716554aa53"
+      ],
+      "report.html": [
+        13400,
+        "a5cee85fd2454ea23b3e5348062a664666f97e7331dd81e2dfbf20ac0fab1d93"
+      ]
+    }
+  },
+  {
+    "slug": "history-prefix-only",
+    "title": "History \u2014 Reduced Policy (prefix-only)",
+    "driver": "history",
+    "status": "pass",
+    "outcome": "Verified prefix only",
+    "policy": "prefix-only",
+    "headline": "The supplied sequence of signed events replayed successfully. This result covers that sequence only.",
+    "note": "Same unpinned native report rendered under explicit --evaluation-policy prefix-only.",
+    "files": {
+      "report.json": [
+        8200,
+        "b9e371a72053d9c228772db94cbb0fbd344207dde6bd01b34d7841fdbe5f37f2"
+      ],
+      "report.txt": [
+        5352,
+        "c7b527bed707bcefca3dd725003d8c5c1738c6430e3bc78fffe89f6f2f0d4924"
+      ],
+      "report.md": [
+        5751,
+        "28327bae8b0aff5ab99378f178d85ad791ba7f3634b8c2383636246cc3e88c7e"
+      ],
+      "report.html": [
+        13413,
+        "642ff291446b8ccee1a92b2c58c3e4877f69aaba5e66eb9b3c8a23cc825b7bef"
+      ]
+    }
+  },
+  {
+    "slug": "custody-indeterminate",
+    "title": "Custody \u2014 Indeterminate (unpinned terminal head)",
+    "driver": "custody",
+    "status": "indeterminate",
+    "outcome": "Incomplete",
+    "policy": "standard",
+    "headline": "Records 1 through 3 link correctly. The expected final record is unknown.",
+    "note": "CLI exited 0, but expected head pin was omitted.",
+    "files": {
+      "report.json": [
+        7380,
+        "9b4a09c92e20bc5c1ac5983672e71fa716d29d0da6ff709f49388fc1f6b961fc"
+      ],
+      "report.txt": [
+        4759,
+        "be87a73ad72d3a12f239607f3dbb36f9c1e11da026447e82f6788cc5667db5ad"
+      ],
+      "report.md": [
+        5114,
+        "ea1cbc529fe2c3074f656532b755e4b2f4be27bfec652820d2e9790b9a360d6f"
+      ],
+      "report.html": [
+        12537,
+        "b479400c4ef4cea78ffad90fd5b6ab68fe15776ee70e4a210ca81c1ec8cf3c00"
+      ]
+    }
+  },
+  {
+    "slug": "reuse-indeterminate",
+    "title": "Reuse \u2014 Missing input pin",
+    "driver": "reuse",
+    "status": "indeterminate",
+    "outcome": "Incomplete",
+    "policy": "standard",
+    "headline": "The calculation matched the receipt. The input still needs independent confirmation.",
+    "note": "The byte profile reproduced without a separately supplied body digest.",
+    "files": {
+      "report.json": [
+        7220,
+        "181d0f47b06c68c1a03b2cbfdddb343180329e3f8891b13aee513615c06bd503"
+      ],
+      "report.txt": [
+        4646,
+        "42189db86514211881b5d75caff167d42beec04d79e2506ddfbcce757fcc869f"
+      ],
+      "report.md": [
+        5025,
+        "d0cc7df13060fdd9bef3788324687ac381aea5f43fd07800b6f5938c3922be29"
+      ],
+      "report.html": [
+        12526,
+        "86f5a2556cf305c81e734d7818fca016041d8d2222341ff0bd8b0cf8740b5b25"
+      ]
+    }
+  },
+  {
+    "slug": "web-different-standard",
+    "title": "Web \u2014 Different bodies (standard)",
+    "driver": "web",
+    "status": "pass",
+    "outcome": "Verified comparison with different bodies",
+    "policy": "standard",
+    "headline": "The two archived pages contain different bytes. The recorded URLs differ.",
+    "note": "Two valid packages with different bytes. The equality requirement is a separate report policy.",
+    "files": {
+      "report.json": [
+        7531,
+        "c43bfc02b63e8ad083a3390de5e0d94ecef954d15ac41c39496c7cbcd6ee8330"
+      ],
+      "report.txt": [
+        5001,
+        "3c861307727664030eebe41cffdefd341f6f3b7e341482736139d969525dac85"
+      ],
+      "report.md": [
+        5376,
+        "a0557a6e945659b9766e49cec900e300f3a4432992eef75a97d6d8dc4c75176e"
+      ],
+      "report.html": [
+        12957,
+        "79b2f0f0460c3e59ed45b9a68e9cab49890cb82704f615c8f650258cb3d91e0d"
+      ]
+    }
+  },
+  {
+    "slug": "web-different-require-equal-bodies",
+    "title": "Web \u2014 Different bodies (require-equal-bodies)",
+    "driver": "web",
+    "status": "failure",
+    "outcome": "Mismatch",
+    "policy": "require-equal-bodies",
+    "headline": "The comparison succeeded. The saved pages differ, so the exact-match requirement was not met.",
+    "note": "Two valid packages with different bytes. The equality requirement is a separate report policy.",
+    "files": {
+      "report.json": [
+        7652,
+        "ad48c0f6c14a75f43fff3fa076adbdf3aefb86ffb7211e1abf187f6d35d097e6"
+      ],
+      "report.txt": [
+        5099,
+        "f04651539cc66aad82a4f04dff21fd2ac7666d589ec97819ea4299fca1b3d809"
+      ],
+      "report.md": [
+        5474,
+        "dd515aecffb891c188256403cfcdd33c797e941c81a06efc2d946acf44254ad2"
+      ],
+      "report.html": [
+        13025,
+        "56850e094c6c4f68c710c7a16a46a0e58ef94d11a1bd13e84ca84f9e413f289d"
+      ]
+    }
+  },
+  {
+    "slug": "collective-indeterminate",
+    "title": "Collective \u2014 Indeterminate (no regtest proof)",
+    "driver": "collective",
+    "status": "indeterminate",
+    "outcome": "Incomplete",
+    "policy": "standard",
+    "headline": "Collective package checks passed, but Bitcoin inclusion was not verified.",
+    "note": "CLI exited 0, but bitcoin_inclusion_verified is false (regtest proof omitted).",
+    "files": {
+      "report.json": [
+        6668,
+        "41acb1990220adcb28e0a5f920dc278dc6ee0828bf920fce238b1a94197402ca"
+      ],
+      "report.txt": [
+        4460,
+        "d36130c170192d094e21aab0ba3f5b3cc19da5e6b7a8094bbec527042f2544da"
+      ],
+      "report.md": [
+        4795,
+        "b3e05a355d2c9898bec6fd207433f051f049d5124d6ebab4f5a45c833f1a0304"
+      ],
+      "report.html": [
+        12075,
+        "ff554723991387735cfc06b9e7f054ad8e98576770b84ac70b7459565c3b9f96"
+      ]
+    }
+  }
+]

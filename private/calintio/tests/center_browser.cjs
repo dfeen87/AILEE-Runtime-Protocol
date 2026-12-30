@@ -117,7 +117,7 @@ async function open(role) {
     if (u.protocol === "blob:") return r.continue();
     if (
       u.origin !== new URL(url).origin ||
-      !/^\/(state|refresh|favicon.ico|decision|receipt\/[0-9a-f]{64}|(center|free)\.(js|css))?$/.test(
+      !/^\/(state|refresh|favicon.ico|decision|(receipt|report)\/[0-9a-f]{64}|(center|free|report)\.(js|css))?$/.test(
         u.pathname,
       )
     ) {
@@ -134,13 +134,13 @@ async function open(role) {
   durations(role + "_open_to_title", t);
   return p;
 }
-async function audit(step, photo = false) {
+async function audit(step, photo = false, opPage = op) {
   assert(
-    await op.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    await opPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     step + " overflow",
   );
-  if (!(await op.evaluate(() => !!window.axe))) await op.evaluate(axe);
-  let violations = await op.evaluate(async () =>
+  if (!(await opPage.evaluate(() => !!window.axe))) await opPage.evaluate(axe);
+  let violations = await opPage.evaluate(async () =>
     (
       await window.axe.run({
         runOnly: {
@@ -156,8 +156,8 @@ async function audit(step, photo = false) {
   assert.deepEqual(violations, [], step + " " + JSON.stringify(violations));
   report.scans.push(step);
   if (photo) {
-    await op.evaluate(() => window.scrollTo(0, 0));
-    await op.screenshot({
+    await opPage.evaluate(() => window.scrollTo(0, 0));
+    await opPage.screenshot({
       path: path.join(dest, step + ".png"),
       fullPage: true,
     });
@@ -222,13 +222,25 @@ async function run() {
     await action("run").waitFor();
     await go("cancel");
     await commit();
-    await cu.getByText("Request declined").waitFor();
+    await cu.getByRole("heading",{name:"Request declined",exact:true}).waitFor();
+    await cu.locator(".ev-report").waitFor();
+    assert((await cu.locator(".ev-report").innerText()).includes("No native verification result"));
+    assert.equal(await cu.locator("#receipt").count(),0);
+    await audit("no-result",false,cu);
+    const [closed]=await Promise.all([cu.waitForEvent("download"),cu.locator("#status-json").click()]);
+    const closedDoc=JSON.parse(fs.readFileSync(await closed.path()));
+    assert.equal(closedDoc.provenance.native_predicate_value,null);
+    assert.equal(closedDoc.verdict.result_issued,false);
     let st = state();
     assert.equal(st.attempts, 0);
     assert.equal(st.reserved, 1);
     assert.equal(st.activity[st.request].stage, "cancelled");
     await go("activity");
     await audit("decline-cancel");
+    const [cancelled]=await Promise.all([op.waitForEvent("download"),go("report-json-"+st.request)]);
+    const cancelledDoc=JSON.parse(fs.readFileSync(await cancelled.path()));
+    assert.equal(cancelledDoc.provenance.lifecycle_stage,"cancelled");
+    assert.equal(cancelledDoc.verdict.result_issued,false);
     await op.context().setOffline(true);
     await op.locator("#error").waitFor();
     assert(await op.locator("#screen").isHidden());
@@ -384,6 +396,51 @@ async function run() {
       go("save-" + pin),
     ]);
     await download.saveAs(path.join(dest, d + ".json"));
+    const signed = fs.readFileSync(path.join(dest,d+".json"));
+    const card = op.locator('[data-report-pin="'+pin+'"]');
+    for (let [page,host,label] of [[cu,cu.locator(".ev-report"),"customer"],[op,card,"operator"]]) {
+      await host.locator(".ev-title").waitFor();
+      const article = host.locator(".ev-title").locator("xpath=ancestor::article[1]");
+      const text = await article.innerText();
+      assert(text.indexOf("What was checked") < text.indexOf("Why it matters"));
+      assert(!/[0-9a-f]{64}/.test(text));
+      if (!i) await article.screenshot({path:path.join(dest,label+"-summary.png")});
+      assert((await host.innerText()).includes("authenticated the signed delivery"));
+      for (const fold of await host.locator("summary").all()) {
+        await fold.focus();
+        await page.keyboard.press("Enter");
+      }
+      await audit(label+"-"+d,false,page);
+      if (!i) await page.screenshot({path:path.join(dest,label+"-expanded.png"),fullPage:true});
+      assert.equal(await host.locator("details[open]").count(),4);
+      let json;
+      for (let [fmt,ext] of [["json","json"],["html","html"],["markdown","md"],["text","txt"]]){
+        const ctl=page===cu?cu.locator("#report-"+fmt):action("report-"+fmt+"-"+pin);
+        const [item]=await Promise.all([page.waitForEvent("download"),ctl.click()]);
+        const bytes=fs.readFileSync(await item.path());
+        assert(item.suggestedFilename().endsWith("."+ext));
+        if(fmt==="json"){
+          json=JSON.parse(bytes);
+          assert.equal(json.verdict.status,"pass");
+          assert.equal(json.provenance.native_report_commitment,snap.receipts[pin].report);
+          assert.equal(json.provenance.request_pin,pin);
+        }
+        assert(bytes.includes(json.report_sha256));
+        const out=path.join(dest,d+".report."+ext);
+        if(page===cu) fs.writeFileSync(out,bytes);
+        else assert.deepEqual(bytes,fs.readFileSync(out));
+      }
+    }
+    const [afterExport]=await Promise.all([cu.waitForEvent("download"),cu.locator("#receipt").click()]);
+    assert.deepEqual(JSON.parse(signed),JSON.parse(fs.readFileSync(await afterExport.path())));
+    const [sameRole]=await Promise.all([op.waitForEvent("download"),go("save-"+pin)]);
+    assert.deepEqual(signed,fs.readFileSync(await sameRole.path()));
+    const replayArgs=[path.join(base,"free_protocol.py"),path.join(dest,d+".json"),path.join(base,"fixtures",d),"--request",pin];
+    for(const [k,v] of Object.entries(snap.pins))replayArgs.push("--"+k,v);
+    for(const [fmt,ext] of [["html","html"],["text","txt"],["markdown","md"],["json","json"]]){
+      const offline=cp.execFileSync("python3",["-B",...replayArgs,"--report-format",fmt]);
+      assert.deepEqual(offline,fs.readFileSync(path.join(dest,d+".report."+ext)));
+    }
     await go("replay-" + pin);
     const restart = clock();
     await commit();

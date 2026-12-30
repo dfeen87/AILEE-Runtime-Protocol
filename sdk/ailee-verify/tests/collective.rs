@@ -297,10 +297,10 @@ fn collective_command_is_one_additive_cli_entry() {
         .filter(|cmd| *cmd != "help")
         .collect();
     // Keep every release command, including ordering, and enumerate the additions.
-    assert_eq!(commands.len(), 44);
+    assert_eq!(commands.len(), 45);
     assert_eq!(&commands[..4], &["onboard", "operator-status", "dashboard", "window"]);
     let commands = &commands[4..];
-    assert_eq!(commands.len(), 40);
+    assert_eq!(commands.len(), 41);
     assert_eq!(
         &commands[..4],
         &["service", "wallet", "rewards", "verify-settlement"]
@@ -344,6 +344,7 @@ fn collective_command_is_one_additive_cli_entry() {
             "verify-custody-transitions",
             "verify-custody-chain",
             "verify-federated-round",
+            "render-report",
         ]
     );
     assert_eq!(

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;sha256-8VqXhPw8WQVJ61T3u3Lrxfk+Z6q5CD3x/icHNM8kcFg=&#39;; img-src &#39;none&#39;; script-src &#39;none&#39;; connect-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;; object-src &#39;none&#39;">
+<title>AILEE Evidence Report - collective (Refused)</title>
+<style>:root{color-scheme:light dark;--bg:#edeef3;--card:#fcfcff;--ink:#060a1c;--muted:#3b435e;--line:#c0c2d3;--code:#edeef3;--pass-bg:#e7f6ef;--pass-fg:#0d563c;--pass-bd:#2a7f5f;--fail-bg:#fdeceb;--fail-fg:#7f1d1d;--fail-bd:#b42318;--ind-bg:#fff6e5;--ind-fg:#6b4400;--ind-bd:#a16207;--warn-bg:#fff3dc;--warn-bd:#b7791f;--accent:#483170;--glow:#c5c1d4}
+@media(prefers-color-scheme:dark){:root:not(:has(#light:target)){--bg:#0a0b13;--card:#131522;--ink:#f4f6ff;--muted:#abb2ca;--line:#2a2c43;--code:#0a0b13;--pass-bg:#102b22;--pass-fg:#86efc5;--pass-bd:#3c9e78;--fail-bg:#331819;--fail-fg:#ffb4ae;--fail-bd:#e06c64;--ind-bg:#2e2412;--ind-fg:#ffd98a;--ind-bd:#d69e2e;--warn-bg:#2b2214;--warn-bd:#d69e2e;--accent:#d7c5ff;--glow:#241d43}}
+:root:has(#dark:target){--bg:#0a0b13;--card:#131522;--ink:#f4f6ff;--muted:#abb2ca;--line:#2a2c43;--code:#0a0b13;--pass-bg:#102b22;--pass-fg:#86efc5;--pass-bd:#3c9e78;--fail-bg:#331819;--fail-fg:#ffb4ae;--fail-bd:#e06c64;--ind-bg:#2e2412;--ind-fg:#ffd98a;--ind-bd:#d69e2e;--warn-bg:#2b2214;--warn-bd:#d69e2e;--accent:#d7c5ff;--glow:#241d43}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px 40px;background:radial-gradient(ellipse at 75% -10%,var(--glow),transparent 38rem),var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.wrap{max-width:860px;margin:0 auto}
+.banner{border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--ink);padding:12px 14px;border-radius:10px;margin:0 0 16px;font-size:.92rem}
+.report{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow-wrap:anywhere}
+.head{padding:26px 28px;border-bottom:1px solid var(--line)}
+.kicker{margin:0 0 6px;font-size:.76rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+h1{letter-spacing:-.035em;margin:0 0 14px;font-size:clamp(1.35rem,3vw,1.8rem);line-height:1.2}
+.meta{margin:0;font-size:.88rem;color:var(--muted)}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:.82rem;font-weight:800;letter-spacing:.04em;margin-bottom:10px;border:2px solid}
+.badge.pass{background:var(--pass-bg);color:var(--pass-fg);border-color:var(--pass-bd)}
+.badge.failure{background:var(--fail-bg);color:var(--fail-fg);border-color:var(--fail-bd);border-width:3px}
+.badge.indeterminate{background:var(--ind-bg);color:var(--ind-fg);border-color:var(--ind-bd);border-style:dashed}
+.notice{margin:12px 0 0;padding:10px 12px;border-left:4px solid var(--warn-bd);background:var(--warn-bg);font-size:.9rem;border-radius:4px}
+section{padding:14px 28px;border-bottom:1px solid var(--line)}
+section:last-child{border-bottom:0}
+h2{margin:20px 0 5px;font-size:1.08rem;line-height:1.3}
+p{margin:0 0 10px}
+p:last-child{margin-bottom:0}
+dl{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:8px 16px;margin:12px 0 0}
+dt{font-size:.86rem;font-weight:700;color:var(--muted)}
+dd{margin:0;font-size:.93rem;overflow-wrap:anywhere}
+.checks{width:100%;border-collapse:collapse;margin-top:12px;font-size:.9rem}
+.checks th,.checks td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
+.checks th{font-size:.78rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.pill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:.75rem;font-weight:800;white-space:nowrap;border:1px solid}
+.pill.pass{background:var(--pass-bg);color:var(--pass-fg);border-color:var(--pass-bd)}
+.pill.failure{background:var(--fail-bg);color:var(--fail-fg);border-color:var(--fail-bd)}
+.pill.indeterminate{background:var(--ind-bg);color:var(--ind-fg);border-color:var(--ind-bd);border-style:dashed}
+.pill.not_checked{background:var(--code);color:var(--muted);border-color:var(--line)}
+.limits{margin:0;padding-left:20px}
+.limits li{margin:0 0 8px}
+.limits li:last-child{margin-bottom:0}
+details>summary{cursor:pointer;font-weight:700;color:var(--accent);padding:4px 0}
+summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:4px}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+code{background:var(--code);padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
+.foot{margin-top:14px;font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
+@media(max-width:600px){body{padding:12px 10px 28px}.head,section{padding:16px}dl{grid-template-columns:1fr;gap:2px 0}dd{margin-bottom:8px}.checks thead{display:none}.checks tr{display:block;border-top:1px solid var(--line);padding:8px 0}.checks td{display:block;border:0;padding:2px 0}}
+@media print{:root:has(#light),:root:has(#dark),:root{--bg:#fff;--card:#fff;--ink:#000;--muted:#333;--line:#aaa;--code:#f3f3f3;--pass-bg:#fff;--pass-fg:#000;--pass-bd:#000;--fail-bg:#fff;--fail-fg:#000;--fail-bd:#000;--ind-bg:#fff;--ind-fg:#000;--ind-bd:#000;--warn-bg:#fff;--warn-bd:#555;--accent:#000}body{padding:0;font-size:11pt;background:white;color:black}.wrap{max-width:none}.report{border:1px solid #000;border-radius:0}section,.head,.banner{padding:8pt 10pt}tr,li,dt,dd,pre,h2{break-inside:avoid}h2,summary,dt{break-after:avoid}details{break-inside:auto}details::details-content{display:block;content-visibility:visible}details>summary{color:#000}.checks{font-size:9.5pt}pre{font-size:8.5pt;border-color:#999}}
+</style>
+</head>
+<body><span id="light"></span><span id="dark"></span>
+<main class="wrap">
+<article class="report" aria-labelledby="report-title">
+<header class="head"><p class="kicker">AILEE Verify · collective · Archived example · No live observation</p>
+<h1 id="report-title">The verifier could not confirm the group record.</h1><div class="badge failure" role="status">Refused</div><h2>What was checked</h2><p>The verifier attempted the collective inclusion check and stopped before it could return a result.</p>
+<h2>Why it matters</h2><p>The error alone cannot identify which check failed. It gives no assurance about the group signatures or Bitcoin inclusion.</p><p class="meta">Bitcoin regtest is an isolated test network. This check establishes no mainnet finality, payment or independent operation.</p></header>
+<section><details><summary>Scope, inputs and policy</summary><p>The supplied error code records a refusal. No native predicate was returned.</p>
+<p class="meta">Driver: collective · Policy: standard · Redaction: shareable-redacted · Format: ailee-evidence-report/1</p><dl><dt>Driver</dt><dd>Collective inclusion (collective)</dd>
+<dt>Native command</dt><dd>verify-collective-package</dd>
+<dt>Native error code</dt><dd>ERR_COLLECTIVE</dd>
+<dt>Evaluation policy</dt><dd>standard</dd>
+<dt>Native exit code</dt><dd>1</dd>
+</dl></details>
+</section>
+<section><details><summary>Technical evidence and individual checks</summary><p>Native result / bitcoin_inclusion_verified = no value / Exit 1</p><p>Refused with exact native code ERR_COLLECTIVE. No verified result was issued.</p><p class="meta">Report policy met: <strong>false</strong> &middot; Report authorizes retry: <strong>false</strong></p>
+<table class="checks">
+<thead><tr><th>Claim</th><th>Status</th><th>Detail</th></tr></thead>
+<tbody>
+<tr><td>bitcoin_inclusion_verified</td><td><span class="pill not_checked">NOT CHECKED</span></td><td>Native verifier refused with ERR_COLLECTIVE.</td></tr>
+</tbody>
+</table></details>
+</section>
+<section><details><summary>Limits and assumptions</summary><ul class="limits"><li><strong>Cause vs. intent:</strong> A refusal establishes only that the verifier rejected the supplied input and pins; it cannot prove whether a mismatch was accidental or adversarial.</li>
+<li><strong>No inferred sub-reason:</strong> Only the exact native error code is recorded; no unverified specific failure cause is guessed from a generic error.</li>
+</ul></details>
+</section>
+<section><details><summary>Offline instructions and reference values</summary><dl><dt>Native report commitment</dt><dd><code>none (refused before report emission)</code></dd>
+<dt>Omitted / redacted</dt><dd><code>raw_evidence_bytes, local_paths, session_tokens, tip_destination</code></dd>
+<dt>Required offline artifacts</dt><dd>Original evidence files (retained separately), Independently obtained caller pins</dd>
+</dl>
+<pre>ailee-verify verify-collective-package --help</pre>
+<p class="meta">Help lists the options only. Reuse the exact refused input, original arguments and independent pins offline. Compare the exit status and error code. The code alone cannot reconstruct those inputs.</p>
+
+<p class="foot">Canonical report digest (excluding report_sha256): <code>f64de83856b46b652379411fdd02e41d42977b630d0c17aaf70eb2fc6d4fb293</code><br>Generated by ailee-verify 2.6.0 · Template ailee-report-templates/1 (en-US-fixed)</p></details></section></article>
+<footer class="foot">Derived report · Keep the original evidence and any signed receipt.</footer></main></body></html>

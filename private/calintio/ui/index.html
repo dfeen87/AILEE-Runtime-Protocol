@@ -6,6 +6,8 @@
     <title>Calintio · Private order</title>
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/common.js"></script>
+    <link rel="stylesheet" href="/report.css" />
+    <script defer src="/report.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -69,6 +71,7 @@
             <div class="card" id="standard-card">
               <div id="payment-status"></div>
               <p class="intro" id="intro"></p>
+              <div id="manual-report"></div>
               <div id="cost"></div>
               <p id="expiry" role="status"></p>
               <p id="tip-text" class="context"></p>
@@ -182,7 +185,7 @@
       </section>
       <div id="notice" role="status"></div>
       <footer>
-        Private case · AILEE Verify 2.6 preview (native engine 2.5.0-rc.1) ·
+        Private case · AILEE Verify 2.6 preview (native engine 2.6.0) ·
         Test sats only<br />Never enter wallet passwords, keys, seed words or
         RPC credentials here. Stopping locally cannot recall shared files.
       </footer>

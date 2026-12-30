@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 import webbrowser
 from contextlib import ExitStack, contextmanager
 from http.server import ThreadingHTTPServer
@@ -31,10 +32,11 @@ try:
     from free_service import ROLES, Endpoint, provision
     from premium import BIN, HERE, atomic, call, digest, encode, parse, require, sha
     from relay import make_relay_server
+    import reporting
 except ModuleNotFoundError as exc:
     sys.exit(f"Missing {exc.name}. See CONTROL_CENTER.md for optional setup.")
 
-ENGINE = "2762c179bf44ebf833e9bd11beb8eb72c81de5960aa7c06b94b1f96932627af8"
+ENGINE = "1508259ebf757bda9a749b73780e608001855b3576f19b86200cd4d3bf6bd6a7"
 LIVE = ".control-session"
 ACTIVE = ("review", "accepted", "ready")
 ACTIONS = ("pause", "resume", "accept", "decline", "cancel", "run")
@@ -203,6 +205,30 @@ class Center:
         require(chain[0] == self.op.load()["offer"], "Receipt belongs to another offer.")
         return chain
 
+    def report(
+        self,
+        pin,
+        *,
+        fmt="json",
+        redaction="shareable-redacted",
+        include_url_paths=False,
+        include_io_values=False,
+    ):
+        state = self.op.load()
+        require(pin in state["archive"], "Unknown request.")
+        event = state.get("display_history", {}).get(pin)
+        if event and event["stage"] in reporting.LIFECYCLES:
+            return self.status_report(pin, event, fmt)
+        chain = self.customer.receipt(pin)
+        require(chain[0] == state["offer"], "Receipt belongs to another offer.")
+        return self.customer.report(
+            pin,
+            fmt=fmt,
+            redaction=redaction,
+            include_url_paths=include_url_paths,
+            include_io_values=include_io_values,
+        )
+
     def receipts(self, state):
         with self.customer.mu:
             archive = self.customer.load()["archive"]
@@ -227,6 +253,24 @@ class Center:
                         predicate=PREDICATE[driver],
                     )
         return dict(self.history)
+
+    @staticmethod
+    def status_report(pin, event, fmt):
+        return reporting.render_lifecycle(event["driver"], event["stage"], fmt=fmt,
+            execution_mode="derived-from-saved-report", receipt_format="calintio/free-check/1",
+            request_pin=pin, declared_input_bytes=event["size"])
+
+    def derived_reports(self, state, receipts):
+        out = {}
+        for pin in receipts:
+            out[pin] = reporting.display(self.customer.report, pin, preview=True)
+        for pin, event in state.get("display_history", {}).items():
+            if pin in out:
+                continue
+            stage = event.get("stage")
+            if stage in reporting.LIFECYCLES:
+                out[pin] = reporting.display(self.status_report, pin, event, "json")
+        return out
 
     def snapshot(self, force=False):
         op = self.op
@@ -266,6 +310,7 @@ class Center:
                 payment_verified=False,
                 earnings_verified=False,
                 receipts=receipts,
+                derived_reports=self.derived_reports(state, receipts),
                 activity=activity,
                 received=state["received"],
                 tip_enabled=bool(state.get("address")),
@@ -329,25 +374,48 @@ class Dashboard(FreeHandler):
     def do_GET(self):
         if not self.valid():
             return self.reply(b"{}", 403)
+        parsed = urlsplit(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
         assets = {
             "/": ("center.html", "text/html; charset=utf-8"),
             "/center.css": ("center.css", "text/css"),
             "/center.js": ("center.js", "text/javascript"),
+            "/report.css": ("report.css", "text/css"),
+            "/report.js": ("report.js", "text/javascript"),
         }
-        if self.path in assets:
-            name, mime = assets[self.path]
+        if path in assets:
+            name, mime = assets[path]
             return self.reply((HERE / "ui" / name).read_bytes(), mime=mime)
-        if self.path == "/favicon.ico":
+        if path == "/favicon.ico":
             return self.reply(b"", 204)
         if not self.authorized():
             return self.reply(b"{}", 403)
         try:
             center = self.server.center
-            if self.path in ("/state", "/refresh"):
-                return self.reply(encode(center.snapshot(self.path == "/refresh")))
-            if re.fullmatch("/receipt/[a-f0-9]{64}", self.path):
+            if path in ("/state", "/refresh"):
+                return self.reply(encode(center.snapshot(path == "/refresh")))
+            if re.fullmatch("/receipt/[a-f0-9]{64}", path):
                 with center.op.mu:
-                    return self.reply(encode(center.receipt(self.path.split("/")[-1])))
+                    return self.reply(encode(center.receipt(path.split("/")[-1])))
+            if re.fullmatch("/report/[a-f0-9]{64}", path):
+                pin = path.split("/")[-1]
+                fmt = qs.get("format", ["json"])[0]
+                redaction = qs.get("redaction", ["shareable-redacted"])[0]
+                inc_urls = qs.get("include_url_paths", ["0"])[0] == "1"
+                inc_io = qs.get("include_io_values", ["0"])[0] == "1"
+                dl = qs.get("download", ["0"])[0] == "1"
+                require(redaction == "shareable-redacted" and not inc_urls and not inc_io, "Use customer view for private export")
+                with center.op.mu:
+                    out = center.report(
+                        pin,
+                        fmt=fmt,
+                        redaction=redaction,
+                        include_url_paths=inc_urls,
+                        include_io_values=inc_io,
+                    )
+                raw = reporting.as_bytes(out, fmt)
+                return self.send_report(raw, fmt, f"ailee-{pin[:12]}{reporting.report_ext(fmt)}", download=dl)
             return self.reply(b"{}", 404)
         except Exception:
             return self.reply(

@@ -10,36 +10,59 @@ import re
 import secrets
 import tempfile
 import threading
+from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 from free_service import Endpoint, ROLES, provision
 from premium import HERE, encode, parse, require
 from preview import Handler
 from relay import make_relay_server
+import reporting
 
 
 class FreeHandler(Handler):
     def do_GET(self):
         if not self.valid():
             return self.reply(b"{}", 403)
+        parsed = urlsplit(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
         assets = {
             "/": ("free.html", "text/html; charset=utf-8"),
             "/free.css": ("free.css", "text/css"),
             "/free.js": ("free.js", "text/javascript"),
+            "/report.css": ("report.css", "text/css"),
+            "/report.js": ("report.js", "text/javascript"),
         }
-        if self.path in assets:
-            f, mime = assets[self.path]
+        if path in assets:
+            f, mime = assets[path]
             return self.reply((HERE / "ui" / f).read_bytes(), mime=mime)
-        if self.path == "/favicon.ico":
+        if path == "/favicon.ico":
             return self.reply(b"", 204)
         if not self.authorized():
             return self.reply(b"{}", 403)
         try:
             actor = self.server.actor
-            if self.path == "/state":
+            if path == "/state":
                 return self.reply(encode(actor.view()))
-            if actor.role == "customer" and re.fullmatch("/receipt/[a-f0-9]{64}", self.path):
-                return self.reply(encode(actor.receipt(self.path.split("/")[-1])))
+            if actor.role == "customer" and re.fullmatch("/receipt/[a-f0-9]{64}", path):
+                return self.reply(encode(actor.receipt(path.split("/")[-1])))
+            if actor.role == "customer" and re.fullmatch("/report/[a-f0-9]{64}", path):
+                pin = path.split("/")[-1]
+                fmt = qs.get("format", ["json"])[0]
+                redaction = qs.get("redaction", ["shareable-redacted"])[0]
+                inc_urls = qs.get("include_url_paths", ["0"])[0] == "1"
+                inc_io = qs.get("include_io_values", ["0"])[0] == "1"
+                dl = qs.get("download", ["0"])[0] == "1"
+                out = actor.report(
+                    pin,
+                    fmt=fmt,
+                    redaction=redaction,
+                    include_url_paths=inc_urls,
+                    include_io_values=inc_io,
+                )
+                raw = reporting.as_bytes(out, fmt)
+                return self.send_report(raw, fmt, f"ailee-{pin[:12]}{reporting.report_ext(fmt)}", download=dl)
             return self.reply(b"{}", 404)
         except Exception:
             return self.reply(

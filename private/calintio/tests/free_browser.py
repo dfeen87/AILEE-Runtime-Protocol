@@ -22,6 +22,7 @@ def run(root, out, mobile, addr=None):
         if prog == "ailee-verify":
             assert args[1:4] == ["service", "exchange", "manifest"] or args[1] in [
                 "verify-web-graph",
+                "render-report",
                 "verify-custody-chain",
                 "verify-history-interchange",
                 "verify-web-computation",

@@ -1,7 +1,7 @@
 # AILEE Operator Control Center
 
-**Local public beta · Apple Silicon macOS · no remote dispatch or real payments**
-Use the terminal, or open a dashboard in your browser. This download runs locally. Nothing is submitted publicly. This package keeps the reviewed Calintio customer preview and the original Rust executable.
+**Local reporting candidate · Apple Silicon macOS · no remote dispatch or real payments**
+Use the terminal, or open a dashboard in your browser. This download runs locally. Nothing is submitted publicly. This package keeps the reviewed Calintio customer preview and adds offline reporting to the released verifier. See ../README.md for the review procedure.
 
 ## Open it
 
@@ -102,4 +102,4 @@ python3 -B tests/center_bench.py
 bash tests/qualify_review.sh "$PWD/../original-results"
 ```
 
-For the Rust suites, extract the bundled `native/ailee-verify-2.5.0.crate` into a scratch directory, enter the extracted crate and run `cargo test --locked --offline` and `cargo test --locked --offline --release` with the locked crates cached. Keep the original `SHA256SUMS` for Prompt 1. `CONTROL_CENTER.sha256` covers this entire package except itself.
+For candidate regressions, use the repository sdk/ailee-verify source directory and the locked commands in the verifier README. The 2.5.0 crate in this folder is the published baseline. The two companion checksum files were refreshed for this review. The architecture notes describe earlier builds.

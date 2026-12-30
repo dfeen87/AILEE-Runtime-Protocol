@@ -279,6 +279,7 @@ function entries() {
 }
 function entry([pin, r], detail = false) {
   const receipt = s.receipts[pin],
+    derived = s.derived_reports?.[pin],
     label = receipt ? "Replayed" : stateLabel[r.stage] || "Saved";
   const cl = receipt
     ? "good"
@@ -289,13 +290,18 @@ function entry([pin, r], detail = false) {
         : "";
   const row = `<div class="row"><div class="ident">${tile(r.driver)}<div><strong>${name(r.driver)}</strong><div class="caption">${stamp(r.at)} · ${bytes(r.size)}</div></div></div>${chip(label, cl)}</div>`;
   if (!detail) return row;
-  return `<article class="card">${row}${
-    receipt
-      ? `<p>Customer replay matched the signed report against the original files.</p><p class="mono">${esc(receipt.predicate)} = true</p><div class="line spaced buttons">${btn("replay-" + pin, "Replay again", "", "refresh")}${btn("save-" + pin, "Save receipt", "", "download")}</div>`
-      : active() && s.request === pin
-        ? btn("inbox", "Open request", "link", "arrow")
-        : `<p>${r.stage === "delivered" ? "Delivery signed. No matching replay is recorded here yet." : "No verified receipt. This request will not run automatically."}</p>`
-  }${more("Request & report details", { request: pin, ...r })}</article>`;
+  const reportSlot = derived ? `<div class="ev-slot" data-report-pin="${esc(pin)}"></div>` : "";
+  const files = derived ? '<div class="ev-actions"><span class="ev-group-label">' +
+    (receipt ? "Redacted report downloads" : "Status only · No verified receipt") + '</span>' +
+    ["html","text","markdown","json"].map((fmt,i) => btn("report-"+fmt+"-"+pin,
+      "Save "+["HTML","text","Markdown","JSON"][i]+" report","","file")).join("") + '</div>' : "";
+  return '<article class="card">'+row+reportSlot+files+(
+    receipt ? '<div class="ev-actions"><span class="ev-group-label">Original signed receipt</span>' +
+      btn("replay-"+pin,"Replay again","","refresh")+btn("save-"+pin,"Save signed receipt","","shield")+'</div>' :
+        (active() && s.request === pin
+          ? btn("inbox", "Open request", "link", "arrow")
+          : `<p>${r.stage === "delivered" ? "Delivery signed. No matching replay is recorded here yet." : "No verified receipt. This request will not run automatically."}</p>`)
+  ) + more("Raw request & metadata", {request:pin,...r}) + '</article>';
 }
 function overview() {
   let items = entries();
@@ -467,8 +473,12 @@ function paint(focus = false) {
   const prev = document.activeElement;
   const offer = $("offer"),
     keep = offer && !s.offer && page === "settings";
+  // Keep expanded evidence and keyboard focus with its own receipt across polls.
+  const savedReports = new Map();
+  if (!focus) for (const slot of document.querySelectorAll("#screen [data-report-pin]"))
+    savedReports.set(slot.dataset.reportPin, slot.firstElementChild);
   const opened = Array.from(
-    document.querySelectorAll("#screen details[open]"),
+    Array.from(document.querySelectorAll("#screen details[open]")).filter(d => !d.closest(".ev-report")),
     (d) => d.querySelector("summary").textContent,
   );
   nav();
@@ -496,13 +506,24 @@ function paint(focus = false) {
     { overview, inbox, activity, settings }[page]();
   if (keep && $("offer")) $("offer").replaceWith(offer);
   if ($("offer")) $("offer").onsubmit = offerReview;
+  if (typeof renderEvidenceReport === "function") {
+    for (const slot of document.querySelectorAll("[data-report-pin]")) {
+      const rep = s.derived_reports?.[slot.dataset.reportPin];
+      if (rep) {
+        const saved = savedReports.get(slot.dataset.reportPin);
+        const card = saved && saved.dataset.digest === rep.report_sha256 ? saved : renderEvidenceReport(rep);
+        card.dataset.digest = rep.report_sha256;
+        slot.replaceChildren(card);
+      }
+    }
+  }
   updateReadiness();
   if (focus) {
     window.scrollTo(0, 0);
     $("title").focus({ preventScroll: true });
   } else {
     for (const d of document.querySelectorAll("#screen details"))
-      if (opened.includes(d.querySelector("summary").textContent))
+      if (!d.closest(".ev-report") && opened.includes(d.querySelector("summary").textContent))
         d.open = true;
     if (
       prev &&
@@ -728,6 +749,32 @@ async function click(action) {
         }
       },
     );
+    return;
+  }
+  if (action.startsWith("report-")) {
+    const m = action.match(/^report-(html|text|markdown|json)-([a-f0-9]{64})$/);
+    if (!m) return;
+    const fmt = m[1], pin = m[2];
+    const params = new URLSearchParams({format:fmt, download:"1"});
+    try {
+      const r = await fetch("/report/" + pin + "?" + params.toString(), {
+        cache: "no-store",
+        redirect: "error",
+        credentials: "omit",
+        headers: { "X-Case": token },
+      });
+      if (!r.ok) throw new Error("Report export failed.");
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "ailee-" + pin.slice(0, 12) + ".report." + (fmt === "text" ? "txt" : fmt === "markdown" ? "md" : fmt);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      notify("Redacted report saved. Keep the original signed receipt separately.");
+    } catch {
+      error("Readable report export failed. Preserve the original case and inputs.");
+    }
     return;
   }
   if (action.startsWith("save-")) {
