@@ -374,6 +374,41 @@ async function download(id) {
     error(e.message);
   }
 }
+async function downloadReport(id, fmt, reveal) {
+  try {
+    const params = new URLSearchParams({
+      format: fmt,
+      download: "1",
+      redaction: reveal ? "full-local" : "shareable-redacted",
+      include_url_paths: reveal ? "1" : "0",
+      include_io_values: reveal ? "1" : "0",
+    });
+    const r = await fetch("/report/" + id + "?" + params.toString(), {
+      cache: "no-store",
+      redirect: "error",
+      credentials: "omit",
+      headers: { "X-Case": token },
+    });
+    if (!r.ok) throw Error("Report export failed.");
+    const url = URL.createObjectURL(await r.blob());
+    let a = node("a");
+    a.href = url;
+    const opt = $("reveal-local");
+    if(opt) opt.checked=false;
+    a.download = "ailee-" + id.slice(0, 12) + ".report." + (fmt === "text" ? "txt" : fmt === "markdown" ? "md" : fmt);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) {
+    error(e.message);
+  }
+}
+function statusExports(pin) {
+  const group = node("div",undefined,"ev-actions");
+  group.append(node("span","Save status only · No verified receipt","ev-group-label"));
+  for (const [fmt,label] of [["html","HTML"],["text","Text"],["markdown","Markdown"],["json","JSON"]])
+    group.append(plain(label,"status-"+fmt,()=>downloadReport(pin,fmt,false)));
+  return group;
+}
 function result(s) {
   const k = s.result.driver,
     tip = s.tip;
@@ -444,17 +479,30 @@ function result(s) {
     );
     return;
   }
-  heading("Verified result", "✓  Complete · Free");
-  panel.append(
-    node("h2", profiles[k][0]),
-    p(profiles[k][1]),
-    node(
-      "p",
-      "Your device repeated the check with your original files and matched the operator’s signed result.",
-      "box",
-    ),
-    plain("Save verification receipt", "receipt", () => download(s.request)),
+  heading("Verified result", "Result · Free check");
+  panel.append(node("h2", profiles[k][0]));
+  if (s.derived_report && typeof renderEvidenceReport === "function") {
+    panel.append(renderEvidenceReport(s.derived_report));
+  } else {
+    panel.append(p("Readable view unavailable. Keep your signed receipt and original inputs."));
+  }
+  const revealWrap = checkbox(
+    "Include private URL paths, queries or event values in this local download. Review before sharing.",
+    "reveal-local",
   );
+  const revealBox = revealWrap.firstChild;
+  const exportRow = node("div", undefined, "ev-actions");
+  exportRow.append(
+    node("span", "Derived readable exports (shareable-redacted by default)", "ev-group-label"),
+    plain("Save HTML report", "report-html", () => downloadReport(s.request, "html", revealBox.checked)),
+    plain("Save text report", "report-text", () => downloadReport(s.request, "text", revealBox.checked)),
+    plain("Save Markdown report", "report-markdown", () => downloadReport(s.request, "markdown", revealBox.checked)),
+    plain("Save JSON report", "report-json", () => downloadReport(s.request, "json", revealBox.checked)),
+    node("span", "Authoritative signed receipt (separate)", "ev-group-label"),
+    plain("Save signed receipt", "receipt", () => download(s.request)),
+  );
+  if (["web","history","reuse"].includes(k)) panel.append(revealWrap);
+  panel.append(exportRow);
   if (s.destination && !tip) {
     const r = node("div", undefined, "actions");
     r.append(
@@ -464,7 +512,10 @@ function result(s) {
         display(s, true);
       }),
     );
-    panel.append(p("You’re done. A thank-you is entirely optional."), r);
+    panel.append(
+      node("p", "Separate from this verification result: a thank-you tip is entirely optional (regtest only).", "box"),
+      r,
+    );
   } else if (tip?.choice === "prepared")
     panel.append(
       plain("View saved tip details", "details", () => {
@@ -535,11 +586,15 @@ function customer(s) {
         refused: "Operator limit reached",
       }[st] || "Request " + st,
     );
-    panel.append(
-      p(
-        "No verified result was issued for this request. No automatic retry will run.",
-      ),
-    );
+    if (s.derived_report && typeof renderEvidenceReport === "function") {
+      panel.append(renderEvidenceReport(s.derived_report), statusExports(s.request));
+    } else {
+      panel.append(
+        p(
+          "No verified result was issued for this request. No automatic retry will run.",
+        ),
+      );
+    }
     if (s.offer && s.slots_left > 0 && s.bytes_left > 0)
       panel.append(plain("New request", "again", () => act("again")));
   }
@@ -581,11 +636,13 @@ function display(s, focus = false) {
       $("records").append(
         more(
           "Saved receipts (" + s.saved.length + ")",
-          ...s.saved.map((id) =>
-            plain("Save " + id.slice(0, 12) + "…", "save-" + id, () =>
-              download(id),
-            ),
-          ),
+          ...s.saved.map((id) => {
+            const row = node("div",undefined,"ev-actions");
+            row.append(plain("Save receipt " + id.slice(0, 12) + "…","save-"+id,()=>download(id)));
+            for (const [fmt,label] of [["html","HTML"],["text","Text"],["markdown","Markdown"],["json","JSON"]])
+              row.append(plain(label+" report","saved-"+fmt+"-"+id,()=>downloadReport(id,fmt,false)));
+            return row;
+          }),
         ),
       );
   }

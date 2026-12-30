@@ -17,7 +17,9 @@ for row in data["fixtures"]:
     assert sha((vectors / row["path"]).read_bytes()) == row["sha256"]
 out = {}
 inputs = parse((HERE / "catalog.json").read_bytes())
-for ver, binary in [("2.4.0", base), ("2.5.0", BIN)]:
+baseline = subprocess.check_output([base,"--version"]).decode().strip().split()[-1]
+assert baseline in ("2.4.0","2.5.0")
+for ver, binary in [(baseline, base), ("2.6.0", BIN)]:
     assert subprocess.check_output([binary, "--version"]).decode().strip() == "ailee-verify " + ver
     f = dest / (ver + ".json")
     subprocess.run([binary, "conformance", "--conformance-dir", vectors, "--output", f], check=True)
@@ -31,6 +33,6 @@ for ver, binary in [("2.4.0", base), ("2.5.0", BIN)]:
         assert native_manifest(m) == rec["manifest_sha256"]
         summary["drivers"][driver] = result
     out[ver] = summary
-assert out["2.4.0"]["vectors"] == out["2.5.0"]["vectors"]
+assert out[baseline]["vectors"] == out["2.6.0"]["vectors"]
 (dest / "crosscheck.json").write_text(json.dumps(out, indent=2) + "\n")
 print("PASS 43 identical vector outcomes and 5 native report commitments per binary")

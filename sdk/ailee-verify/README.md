@@ -1,8 +1,22 @@
-# `ailee-verify` (`v2.5.0`)
+# `ailee-verify` (`v2.6.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## 2.6.0 · Evidence interpretation and reproducible reporting
+
+The native `render-report` command derives deterministic, readable reports from
+saved native verification output across all five verification drivers. It
+distinguishes a successful check, policy mismatch, incomplete evidence and a
+refusal, with explicit scope and offline replay instructions. HTML, Markdown,
+plain text and JSON exports preserve the underlying native verdict; a derived
+report never replaces a signed receipt. Reports default to redaction and need
+no external service. Use `ailee-verify render-report --help`.
+
+The optional Apple Silicon Control Center beta integrates report export into
+the existing customer and operator workflows. See [2.6.0 release notes](RELEASE_NOTES_2.6.0.md).
+Payment research is unchanged; no live payment or dispatch capability is added.
 
 ## 2.5.0 · Free-first verification and Operator Control Center beta
 

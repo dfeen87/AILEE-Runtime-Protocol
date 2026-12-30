@@ -46,7 +46,7 @@ async function run() {
         if (target.protocol === "blob:") return r.continue();
         if (
           target.origin !== new URL(url).origin ||
-          !/^\/(state|free\.(js|css)|decision|favicon.ico|receipt\/[a-f0-9]{64})?$/.test(
+          !/^\/(state|(free|report)\.(js|css)|decision|favicon.ico|receipt\/[a-f0-9]{64})?$/.test(
             target.pathname,
           )
         ) {

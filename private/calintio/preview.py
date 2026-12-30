@@ -25,6 +25,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import reporting
 from local_cases import Workspace, check_sender, identity_intact, retained_bytes
 from premium import (
     BIN,
@@ -501,6 +502,8 @@ def view(case, workspace, server=None):
         if server and server.relay_state:
             s["relay"] = server.relay_state.summary(server.transport_keys, include_invite=False)
         return s
+    if s["role"] == "buyer" and s.get("report"):
+        s["derived_report"] = reporting.display(reporting.order_report, case)
     s.update(actions=choices(s))
     if s["stage"] == "signed" and case.recovered()["observe_only"]:
         s.update(actions=["recover"], payment="Submission recorded · observe only")
@@ -581,6 +584,21 @@ def view(case, workspace, server=None):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def send_report(self, raw, fmt, name, download=False):
+        mime = reporting.report_mime(fmt)
+        csp = reporting.report_csp(fmt, raw)
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", csp)
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.end_headers()
+        self.wfile.write(raw)
+
     def log_message(self, *args):
         pass
 
@@ -619,6 +637,8 @@ class Handler(BaseHTTPRequestHandler):
             "/builder": ("builder.html", "text/html; charset=utf-8"),
             "/builder.js": ("builder.js", "text/javascript"),
             "/common.js": ("common.js", "text/javascript"),
+            "/report.js": ("report.js", "text/javascript"),
+            "/report.css": ("report.css", "text/css"),
             "/app.js": ("app.js", "text/javascript"),
             "/app.css": ("app.css", "text/css"),
         }
@@ -674,6 +694,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(encode(state))
             if self.headers.get("X-Generation") != str(state["generation"]):
                 return self.reply(encode({"error": "Case changed. Reload before downloading."}), 409)
+            from urllib.parse import parse_qs, urlsplit
+            parsed = urlsplit(self.path)
+            if parsed.path == "/report":
+                qs = parse_qs(parsed.query)
+                fmt = qs.get("format", ["json"])[0]
+                try:
+                    case = Case(self.server.root)
+                    require(not state.get("read_only") and state.get("derived_report"), "Report unavailable")
+                    out = reporting.order_report(
+                        case, fmt=fmt, redaction=qs.get("redaction", ["shareable-redacted"])[0],
+                        include_url_paths=qs.get("include_url_paths", ["0"])[0] == "1",
+                        include_io_values=qs.get("include_io_values", ["0"])[0] == "1")
+                    raw = reporting.as_bytes(out, fmt)
+                    name = f"ailee-{case.pin[:12]}{reporting.report_ext(fmt)}"
+                except Exception:
+                    return self.reply(encode({"error": "Unable to replay the original delivery."}), 400)
+                return self.send_report(raw, fmt, name, download=True)
             for n in state["exports"]:
                 if self.path == "/" + n:
                     return self.reply((self.server.root / n).read_bytes(), mime="application/zip")
@@ -1100,8 +1137,8 @@ if __name__ == "__main__":
     a = ap.parse_args()
     root = a.case.resolve()
     require(
-        subprocess.check_output([BIN, "--version"]).strip() == b"ailee-verify 2.5.0",
-        "Build the private 2.5.0 verifier",
+        subprocess.check_output([BIN, "--version"]).strip() == b"ailee-verify 2.6.0",
+        "Restore the candidate reporting verifier",
     )
     if a.create:
         m = None

@@ -15,12 +15,14 @@ from free_protocol import (
     number,
     offer_body,
     replay,
+    replay_with_native,
     seal,
     unpack,
     validate,
     verify_native,
 )
 from premium import HERE, atomic, encode, parse, require
+import reporting
 from transport import RelayHTTPClient, TransportKeys, open_envelope, seal_envelope
 
 ROLES = ("customer", "operator")
@@ -107,6 +109,7 @@ class Endpoint:
         self.client = RelayHTTPClient(url, self.keys, timeout=2)
         self.problem = None
         self.result_cache = None
+        self.derived_cache = {}
         s = self.load()
         if s["stage"] == "running":
             self.failure(s, "interrupted")
@@ -163,8 +166,77 @@ class Endpoint:
     def check_result(self, s):
         job = validate(s["chain"], self.pins, 5)
         result = replay(s["chain"], self.pins, self.originals(job), s["request"])
-        self.result_cache = (fingerprint(s["chain"]), result)
+        mark = fingerprint(s["chain"])
+        self.result_cache = (mark, result)
         return result
+
+    def report(
+        self,
+        request,
+        *,
+        fmt="json",
+        redaction="shareable-redacted",
+        include_url_paths=False,
+        include_io_values=False,
+        preview=False,
+    ):
+        with self.mu:
+            s = self.load()
+            if request not in s["archive"]:
+                require(s.get("request") == request and s["stage"] in reporting.LIFECYCLES,
+                        "No report for this request")
+                require(redaction=="shareable-redacted" and not include_io_values and not include_url_paths,
+                        "Lifecycle exports are redacted")
+                chain = s["chain"]
+                require(2 <= len(chain) <= 4 and fingerprint(chain[1]) == request, "Request changed")
+                return self.lifecycle_report(s["stage"], validate(chain, self.pins, len(chain)), request, fmt=fmt)
+            chain = s["archive"][request]
+            job = validate(chain, self.pins, 5)
+            require(fingerprint(chain[1]) == request, "Request changed")
+            key = (fingerprint(chain), fmt, redaction, bool(include_url_paths), bool(include_io_values))
+            if preview and key in self.derived_cache:
+                return self.derived_cache[key]
+            result, native_report = replay_with_native(chain, self.pins, self.originals(job), request)
+            if key not in self.derived_cache:
+                out = reporting.render_native(
+                    job["manifest"]["driver"],
+                    native_report,
+                    expected_commitment=result["report"],
+                    fmt=fmt,
+                    redaction=redaction,
+                    include_url_paths=include_url_paths,
+                    include_io_values=include_io_values,
+                    execution_mode="locally-replayed",
+                    receipt_format="calintio/free-check/1",
+                    request_pin=request,
+                    manifest_sha256=native_manifest(job["manifest"]),
+                    declared_input_bytes=job["bytes"],
+                    native_exit_code=0,
+                )
+                if redaction == "full-local":
+                    return out
+                self.derived_cache[key] = out
+            return self.derived_cache[key]
+
+    def lifecycle_report(self, stage, job=None, request_pin=None, *, fmt="json"):
+        if not job:
+            return None
+        driver = job["manifest"]["driver"]
+        size = job["bytes"]
+        msha = native_manifest(job["manifest"])
+        key = ("lifecycle", stage, driver, request_pin, size, fmt)
+        if key not in self.derived_cache:
+            self.derived_cache[key] = reporting.render_lifecycle(
+                driver,
+                stage,
+                fmt=fmt,
+                execution_mode="derived-from-saved-report",
+                receipt_format="calintio/free-check/1",
+                request_pin=request_pin,
+                manifest_sha256=msha,
+                declared_input_bytes=size,
+            )
+        return self.derived_cache[key]
 
     def receipt(self, request):
         with self.mu:
@@ -502,5 +574,19 @@ class Endpoint:
                         result=s["result"],
                         tip=s.get("tip"),
                         destination=s["chain"][-1]["body"]["destination"],
+                        derived_report=reporting.display(self.report, s["request"], preview=True),
+                    )
+                elif s["stage"] in (
+                    "declined",
+                    "refused",
+                    "cancelled",
+                    "expired",
+                    "interrupted",
+                    "failed",
+                ):
+                    v["derived_report"] = reporting.display(self.lifecycle_report,
+                        s["stage"],
+                        job=s["chain"][1]["body"] if s["chain"] else None,
+                        request_pin=s.get("request"),
                     )
             return v

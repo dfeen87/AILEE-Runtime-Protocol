@@ -101,7 +101,7 @@ def unpack(job, files):
     return data
 
 
-def verify_native(job, files, binary=BIN):
+def verify_native_full(job, files, binary=BIN):
     """Mirror economy/work.rs using only the fixed native, offline verification commands."""
     m = job["manifest"]
     native_manifest(m)
@@ -194,7 +194,11 @@ def verify_native(job, files, binary=BIN):
         ensure_ascii=False,
         allow_nan=False,
     ).encode()
-    return sha(encoded + b"\n")
+    return sha(encoded + b"\n"), report
+
+
+def verify_native(job, files, binary=BIN):
+    return verify_native_full(job, files, binary=binary)[0]
 
 
 def seal(keys, kind, body):
@@ -275,12 +279,12 @@ def validate(chain, pins, length, current=None):
     return r
 
 
-def replay(chain, pins, files, request_hash):
+def replay_with_native(chain, pins, files, request_hash, binary=BIN):
     job = validate(chain, pins, 5)
     require(fingerprint(chain[1]) == digest(request_hash), "Unexpected request")
-    report = verify_native(job, files)
+    report, native_report = verify_native_full(job, files, binary=binary)
     require(report == chain[-1]["body"]["report"], "Operator result differs from native replay")
-    return dict(
+    result = dict(
         request=request_hash,
         driver=job["manifest"]["driver"],
         predicate=PREDICATE[job["manifest"]["driver"]],
@@ -290,6 +294,11 @@ def replay(chain, pins, files, request_hash):
         payment_verified=False,
         earnings_verified=False,
     )
+    return result, native_report
+
+
+def replay(chain, pins, files, request_hash):
+    return replay_with_native(chain, pins, files, request_hash)[0]
 
 
 if __name__ == "__main__":
@@ -302,9 +311,22 @@ if __name__ == "__main__":
     ap.add_argument("evidence", type=Path)
     for field in ("operator", "customer", "session", "request"):
         ap.add_argument("--" + field, required=True)
+    ap.add_argument("--report-format",choices=("json","html","markdown","text"),
+                    help="After signed replay, print a redacted derived report instead of the replay summary")
     a = ap.parse_args()
     pins = {k: digest(getattr(a, k)) for k in ("operator", "customer", "session")}
     require(a.receipt.stat().st_size <= 32768, "Receipt too large")
     records = parse(a.receipt.read_bytes())
     job = validate(records, pins, 5)
-    print(json.dumps(replay(records, pins, collect(a.evidence, job["manifest"])[0], a.request), indent=2))
+    files = collect(a.evidence, job["manifest"])[0]
+    if a.report_format:
+        import reporting
+        import sys
+        result, native = replay_with_native(records, pins, files, a.request)
+        out = reporting.render_native(result["driver"], native, expected_commitment=result["report"],
+            fmt=a.report_format, execution_mode="locally-replayed", receipt_format=DOMAIN,
+            request_pin=a.request, manifest_sha256=native_manifest(job["manifest"]),
+            declared_input_bytes=job["bytes"], native_exit_code=0)
+        sys.stdout.buffer.write(reporting.as_bytes(out,a.report_format))
+    else:
+        print(json.dumps(replay(records, pins, files, a.request), indent=2))

@@ -401,6 +401,7 @@ function stateSignature(s) {
     s.notice?.msg_id || null,
     s.invoice_error || null,
     s.delivery_error || null,
+    s.derived_report?.report_sha256 || null,
     s.estimate_error || null,
     s.signed_error || null,
     s.depth ?? null,
@@ -706,14 +707,53 @@ function renderWalletCompatPanel(s, target, idPrefix = "adv") {
 function renderResultHero(s, host) {
   const resCard = el("section", "", "hero-result");
   resCard.id = "result-hero";
-  resCard.append(
-    el("span", "Independently verified on your device", "badge verified"),
-    el("h2", results[s.driver] || "Verification passed"),
-    el("p", "Your device reproduced the operator’s report directly from your authorized local files. This confirms the stated predicate only — not publisher identity or historical truth."),
-  );
+  if (s.derived_report && typeof renderEvidenceReport === "function") {
+    resCard.append(renderEvidenceReport(s.derived_report, { dark: true }));
+  } else {
+    resCard.append(el("p","Readable report unavailable. Keep the original signed delivery and local evidence."));
+  }
+  const revealWrap = el("label", "", "ev-opt");
+  const revealBox = el("input");
+  revealBox.type = "checkbox";
+  revealBox.id = "reveal-local-report";
+  revealWrap.append(revealBox, el("span", "Include URL paths & raw I/O in downloaded report (local opt-in only)"));
+  if (s.derived_report && ["web","history","reuse"].includes(s.driver)) resCard.append(revealWrap);
+
+  const exportBar = el("div", "", "ev-actions");
+  exportBar.append(el("span", "Derived readable exports (shareable-redacted by default; not authoritative)", "ev-group-label"));
+  for (const [fmt, label] of [["html", "Save HTML report"], ["text", "Save text report"], ["markdown", "Save Markdown report"], ["json", "Save JSON report"]]) {
+    const rb = el("button", label, "alt");
+    rb.type = "button";
+    rb.id = "save-report-" + fmt;
+    rb.onclick = async () => {
+      try {
+        const reveal = revealBox.checked;
+        revealBox.checked = false;
+        const qs = new URLSearchParams({
+          format: fmt,
+          download: "1",
+          redaction: reveal ? "full-local" : "shareable-redacted",
+          include_url_paths: reveal ? "1" : "0",
+          include_io_values: reveal ? "1" : "0",
+        });
+        const r = await fetch("/report?" + qs.toString(), {
+          headers: { "X-Case": token, "X-Generation": String(generation) },
+          cache: "no-store",
+        });
+        if (!r.ok) throw Error("Report export failed.");
+        const blob = await r.blob();
+        save("ailee-" + String(s.pin || "case").slice(0, 12) + ".report." + (fmt === "text" ? "txt" : fmt === "markdown" ? "md" : fmt), blob);
+      } catch (e) {
+        failure(e);
+      }
+    };
+    exportBar.append(rb);
+  }
+  if (s.derived_report) resCard.append(exportBar);
+
   const det = el("details");
   det.id = "result-details";
-  det.append(el("summary", "Evidence & receipt details"));
+  det.append(el("summary", "Original signed delivery and order details"));
   const dlHost = el("div");
   const rows = [
     ["Service", drivers[s.driver] || s.driver],
@@ -2209,6 +2249,8 @@ function render(s) {
   recover(s);
   historyPanel(s);
 
+  $("manual-report").replaceChildren();
+  if (!threeScreen && !s.read_only && s.role === "buyer" && s.report) renderResultHero(s, $("manual-report"));
   if (threeScreen) {
     $("customer-flow").hidden = false;
     $("standard-card").hidden = true;
