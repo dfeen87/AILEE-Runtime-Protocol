@@ -1,8 +1,23 @@
-# `ailee-verify` (`v2.6.0`)
+# `ailee-verify` (`v2.7.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## 2.7.0 · Private operator connectivity beta
+
+The optional, separately distributed Calintio private-connectivity beta connects
+consenting customer and operator roles through encrypted, authenticated handoffs.
+The qualified rehearsal stages both roles on one Apple Silicon Mac. Guided
+pairing, capacity limits, explicit acceptance and evidence disclosure, automatic
+delivery and offline recipient replay eliminate manual ZIP exchange for the
+bundled five-driver samples. Adaptive polling reduces idle CPU and network use.
+
+The standalone Rust 2.7.0 crate retains the 2.6.0 native verification algorithms,
+wire contracts and report templates; generated reports identify their actual tool
+version. The companion research artifact deliberately pins the exactly reviewed
+2.6.0 executable. It does not expose public remote execution, establish separately
+administered machines, or implement payments. See [2.7.0 release notes](RELEASE_NOTES_2.7.0.md).
 
 ## 2.6.0 · Evidence interpretation and reproducible reporting
 

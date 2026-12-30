@@ -11,3 +11,7 @@ to run an arbitrary binary. Use the reviewed download and its CONTROL_CENTER.md
 guide. All default requests are paired local free rehearsals; optional tipping
 and quoted payment use test sats only. Public remote operation and payment
 remain unqualified.
+
+## 2.7 private connectivity beta
+
+The 2.7 companion research distribution is a separately packaged Apple Silicon macOS sample rehearsal, using the byte-identical previously qualified 2.6.0 verifier. The standalone 2.7.0 crate has identical native verification algorithms; the new companion is not embedded in that crate. Use the two Start Private launchers in the reviewed distribution and see [the connectivity guide](PRIVATE_CONNECTIVITY.md). The public walkthrough is static; off-host operation, independently administered machines, and real payments are unqualified. Never substitute an arbitrary binary or relax the companion pin.

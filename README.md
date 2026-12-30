@@ -20,6 +20,17 @@ Current Version number: 51.0.0
 **Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
 
 
+## AILEE Verify 2.7.0 — Private operator connectivity beta
+
+The separate Apple Silicon macOS [private connectivity companion](private/calintio/PRIVATE_CONNECTIVITY.md)
+adds guided pairing, consent-driven encrypted sample requests, adaptive polling and
+automatic delivery with independent recipient replay. Qualification covers five
+drivers on one Mac using separate processes, identities, and case stores; independent
+administration, WAN operation and public dispatch remain unqualified. The standalone
+Rust crate retains its native 2.6 verification behavior; the beta pins its previously
+reviewed 2.6.0 executable. See [2.7.0 release notes](sdk/ailee-verify/RELEASE_NOTES_2.7.0.md).
+Runtime 51.0.0, Wire Spec v1, Bitcoin semantics and separate payment research are unchanged.
+
 ## AILEE Verify 2.6.0 — Evidence interpretation and reproducible reporting
 
 The standalone verifier adds deterministic, human-readable evidence reports

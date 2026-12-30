@@ -104,6 +104,7 @@ async function act(action, params = {}) {
       consent: true,
       params,
       revision: state.revision,
+      ...(state.pilot ? { request: state.request ?? null } : {}),
     });
     mode = action === "tip" ? "details" : "";
     display(s, true);
@@ -159,10 +160,17 @@ function heading(t, label) {
   h.tabIndex = -1;
   panel.append(h);
 }
+function disclosure(job) {
+  return more("Exact file digests and policy pins",
+    rows([...Object.entries(job.manifest.files), ...Object.entries(job.manifest.pins)]));
+}
 function note(job) {
   return rows([
     ["Check", profiles[job.manifest.driver][0]],
-    ["Files", Object.keys(job.manifest.files).join(", ")],
+    ["Files", Object.keys(job.manifest.files).map(name => {
+      const n = state?.choices?.[job.manifest.driver]?.sizes?.[name];
+      return n ? name + " (" + fmt(n) + " bytes)" : name;
+    }).join(", ")],
     ["Size", fmt(job.bytes) + " bytes"],
   ]);
 }
@@ -183,7 +191,8 @@ function pins(s) {
     "Identity and evidence details",
     rows(r),
     p(
-      "Pairing is local to this preview. Retain these pins separately for offline replay.",
+      s.pilot ? "Keep these pins separately to replay the signed receipt offline." :
+        "Pairing is local to this preview. Retain these pins separately for offline replay.",
     ),
   );
 }
@@ -311,6 +320,14 @@ function operator(s) {
 }
 function select(s) {
   heading("Request a free check", "Free verification");
+  if (s.pilot) {
+    panel.append(node("p", (s.reachable ? "Your operator offers " : "Last signed offer · ") + s.offer.drivers.map(k => profiles[k][0]).join(", ") +
+      ". Up to " + fmt(Math.min(s.offer.limit, s.bytes_left)) + " bytes for this check.", "pilot-offer"));
+    if (!s.reachable) {
+      panel.append(p("Waiting for a fresh relay response. Nothing will be requested automatically."));
+      return;
+    }
+  }
   const choices = Object.keys(profiles).filter(
     (k) =>
       s.choices[k] &&
@@ -336,6 +353,7 @@ function select(s) {
     let c = s.choices[service.value];
     detail.replaceChildren(
       note(c),
+      ...(s.pilot ? [disclosure(c)] : []),
       node(
         "small",
         c.example
@@ -481,6 +499,7 @@ function result(s) {
   }
   heading("Verified result", "Result · Free check");
   panel.append(node("h2", profiles[k][0]));
+  if (s.pilot) panel.append(p("The signature checked out. This device repeated the check and matched the operator’s result."));
   if (s.derived_report && typeof renderEvidenceReport === "function") {
     panel.append(renderEvidenceReport(s.derived_report));
   } else {
@@ -524,23 +543,29 @@ function result(s) {
       }),
     );
   else if (tip) panel.append(p("Tip skipped. Your result stays available."));
-  if (s.offer && s.slots_left > 0 && s.bytes_left > 0)
+  if (s.offer && (!s.pilot || s.reachable) && s.slots_left > 0 && s.bytes_left > 0)
     panel.append(plain("New request", "again", () => act("again")));
 }
 function customer(s) {
   const st = s.stage,
     cancel = plain("Cancel request", "cancel", () => act("cancel"));
-  if (st === "verified") result(s);
+  if (s.pilot && s.connection === "expired" && ["available","waiting","accepted","requested","released"].includes(st)) {
+    heading("Session expired");
+    panel.append(p(st === "released" ? "The outcome is uncertain. Preserve both cases and do not send the files again." :
+      "Work has stopped. Keep this case for your records. Use a new pair for a new check."));
+    if (s.job) panel.append(note(s.job));
+  } else if (st === "verified") result(s);
   else if (st === "available") select(s);
   else if (st === "waiting") {
-    heading("Request a free check");
+    heading(s.paused ? "Offers paused" : "Request a free check");
     panel.append(
       p(
-        "Waiting for your paired operator to offer free checks. No files have been shared.",
+        s.paused ? "Your operator paused new requests. This page will update if they resume." :
+        "Waiting for your paired operator to offer free checks. No files have been shared for this request.",
       ),
     );
   } else if (st === "requested") {
-    heading("Request sent");
+    heading(s.pilot && s.queued ? "Request queued" : "Request sent");
     panel.append(
       p("Waiting for the operator to accept. Your files are still here."),
       note(s.job),
@@ -553,6 +578,7 @@ function customer(s) {
         "These files will be encrypted for your paired operator. Files cannot be recalled once sent.",
       ),
       note(s.job),
+      ...(s.pilot ? [disclosure(s.job)] : []),
       node(
         "small",
         "Operator key " +
@@ -561,7 +587,7 @@ function customer(s) {
           new Date(s.job.until * 1000).toLocaleTimeString() +
           ".",
       ),
-      form(
+      s.pilot && !s.reachable ? cancel : form(
         "release",
         "Share files for this check",
         "I have permission to share exactly these files for one free check.",
@@ -571,9 +597,10 @@ function customer(s) {
       ),
     );
   } else if (st === "released") {
-    heading("Checking your files");
+    heading(s.pilot ? (s.queued ? "File transfer pending" : "Waiting for a signed result") : "Checking your files");
     panel.append(
       p(
+        s.pilot ? "Running requires separate operator approval. Do not resend the files. This device will replay any signed result against your originals." :
         "Your operator will run the check. Your device will verify the signed result against your original files.",
       ),
       note(s.job),
@@ -583,6 +610,7 @@ function customer(s) {
       {
         failed: "Verification did not pass",
         interrupted: "Check interrupted",
+        expired: "Request expired",
         refused: "Operator limit reached",
       }[st] || "Request " + st,
     );
@@ -595,16 +623,35 @@ function customer(s) {
         ),
       );
     }
-    if (s.offer && s.slots_left > 0 && s.bytes_left > 0)
+    if (s.offer && (!s.pilot || s.reachable) && s.slots_left > 0 && s.bytes_left > 0)
       panel.append(plain("New request", "again", () => act("again")));
   }
 }
 function display(s, focus = false) {
-  $("status").textContent =
-    s.problem ||
-    s.warning ||
-    (s.queued ? "Encrypted message queued for delivery." : "");
-  if (state && s.revision === state.revision && !focus) return;
+  const connection = {
+    offline: "Offline or relay check failed. Retrying automatically. Keep this case open.",
+    held: "Transfer on hold. Preserve this case.",
+    expired: "Session expired. Saved receipts remain available.",
+    responded: "Private relay responded · Session ends " + new Date(s.until*1000).toLocaleTimeString(),
+    waiting: "Connecting to the private relay…",
+  }[s.connection];
+  const queued = s.queued && s.connection !== "expired"
+    ? s.stage === "cancelled" ? "Cancellation queued. Your operator may not have received it yet." : "Encrypted message queued."
+    : "";
+  const status = s.pilot ? [connection, s.warning, ["offline","expired"].includes(s.connection) ? "" : s.problem, queued].filter(Boolean).join("  ") :
+    s.problem || s.warning || (s.queued ? "Encrypted message queued for delivery." : "");
+  if ($("status").textContent !== status) $("status").textContent = status;
+  if (s.pilot) $("status").classList.toggle("responded", s.reachable && !s.queued && !s.warning && !s.problem);
+  const recovering = panel.inert;
+  panel.inert = $("records").inert = false;
+  if (!recovering && state && s.revision === state.revision && s.connection === state.connection &&
+      (!s.pilot || s.queued === state.queued) && !focus) return;
+  if (s.pilot) {
+    if (location.hash) history.replaceState(null, "", location.pathname);
+    document.body.classList.add("pilot");
+    document.querySelector(".over").textContent = "AILEE Verify   /   Private pilot";
+    document.querySelector("footer").textContent = "A relay response does not confirm operator presence. Only the paired operator receives files you release. Results apply to the supplied files and policy.";
+  }
   state = s;
   $("role").textContent = s.role === "customer" ? "Customer" : "Operator";
   panel.hidden = false;
@@ -624,6 +671,10 @@ function display(s, focus = false) {
       "Verified result",
       s.destination ? "Optional tip" : null,
     ];
+    if (s.pilot) {
+      steps = ["Request", "Share files", "Result"];
+      index = s.stage === "verified" ? 2 : ["accepted", "released"].includes(s.stage) ? 1 : 0;
+    }
     steps.forEach((t, i) => {
       if (t) {
         const el = node("span", i + 1 + "  " + t);
@@ -658,11 +709,18 @@ async function refresh() {
     if (mark === stamp && !busy)
       display(s, state !== null && state.revision !== s.revision);
   } catch (e) {
-    $("status").textContent =
-      "Session unavailable. Reopen the private link to resume. Do not repeat a pending decision.";
+    if (busy || stamp !== mark) return;
+    $("status").classList.remove("responded");
+    panel.inert = $("records").inert = true;
+    const msg = "Local session unavailable. Status may be stale. Stop and resume the same case from the terminal. Do not repeat a pending decision.";
+    if ($("status").textContent !== msg) $("status").textContent = msg;
   } finally {
     polling = false;
   }
 }
-refresh();
-setInterval(refresh, 500);
+if (token) {
+  refresh();
+  setInterval(refresh, 500);
+} else {
+  $("status").textContent = "This tab has no private access. Stop and resume the same customer case from the terminal. Do not repeat a pending decision.";
+}

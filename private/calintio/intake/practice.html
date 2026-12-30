@@ -2,9 +2,10 @@
 <html lang="en">
   <head>
     <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-ooBj/iHdlyqjjgBRIWxRZh3KAtHLrvl6VJdYg0Uh5uI=' 'sha256-STbtUF+fM61oNeJpQlzGQPyz3BAlhwAzHKJUfPip4Rk='; style-src 'sha256-UoaMutpzTjeiNlcPeUDCFl84lAxdldBV+MOMHwILn9k=' 'sha256-nlODJUwkfaj0rbYngj4WrT2IZQA01xSnOe1kjcMNU3A='; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'" />
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Private rehearsal guide | Calintio</title>
+    <title>Local Control Center beta guide | Calintio</title>
     <link
       rel="icon"
       type="image/svg+xml"
@@ -645,62 +646,103 @@ html:not(.has-menu) .mast {
   }
 }
 </style>
-  </head>
+  <style>.calintio-status{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 18px;min-height:34px;padding:3px 0 8px;font-size:.78rem;color:var(--muted)}
+.site-indicator{display:flex;align-items:center;gap:8px;font-weight:700;color:#a7f3ce}
+.site-indicator[data-state=offline]{color:#f1c786}
+.site-indicator .status-light{width:9px;height:9px;border-radius:50%;background:#75efbd;box-shadow:0 0 0 3px #75efbd24;flex:0 0 9px}
+.site-indicator[data-state=online] .status-light,.site-indicator[data-state=preview] .status-light{animation:calintio-status-pulse 2.7s ease-in-out infinite}
+.site-indicator[data-state=offline] .status-light{background:#f1c786;box-shadow:none}
+@keyframes calintio-status-pulse{0%,100%{opacity:1;box-shadow:0 0 0 2px #75efbd26,0 0 9px #75efbd65}50%{opacity:.18;box-shadow:none}}
+@media(prefers-reduced-motion:reduce){.site-indicator .status-light{animation:none!important}}
+.bitcoin-indicator{color:#b9b4d5;text-decoration:none;line-height:1.4;white-space:normal}
+.bitcoin-indicator:hover{text-decoration:underline}
+.status-detail{color:var(--muted)}
+html{scroll-padding-top:140px}
+@media(max-width:990px){html{scroll-padding-top:130px}.calintio-status{align-items:flex-start;justify-content:flex-start}}
+@media(max-width:760px){.context-help-row .context-help-button{min-width:36px;flex-basis:36px;height:36px}.calintio-status{gap:4px 12px;font-size:.72rem}.status-detail{display:inline}}
+@media(max-width:430px){html{scroll-padding-top:150px}.calintio-status{line-height:1.35}}
+
+/* Header brand mark, independent of the verification features. */
+.mast .nav{padding:7px 0}
+.mast .brand-logo{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;inline-size:50px;block-size:50px;border-radius:50%;overflow:hidden}
+.mast .brand-logo img{display:block;inline-size:100%;block-size:100%;object-fit:contain;border-radius:50%}
+@media(max-width:990px){.mast .brand-logo{inline-size:46px;block-size:46px}}
+
+/* Theme toggle and alternative palette; original dark CSS remains intact. */
+#theme-toggle{display:inline-flex;align-items:center;gap:5px;background:transparent;border:1px solid #625c86;color:var(--accent);border-radius:99px;font:650 .72rem/1.1 system-ui;padding:6px 9px;white-space:nowrap;min-height:28px}#theme-toggle:hover{background:#34284d}#theme-toggle svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+
+.mast .nav nav{gap:10px clamp(12px,1.45vw,21px)}
+#theme-toggle[hidden],#theme-toggle svg[hidden]{display:none}
+#theme-toggle,#menu-btn{cursor:pointer}
+#theme-toggle:focus-visible,#menu-btn:focus-visible{outline:3px solid var(--green);outline-offset:3px}
+@media(max-width:990px){.mast .nav nav{gap:6px 14px}}
+html[data-theme="light"]{--bg:#f5f6fa;--panel:#fff;--line:#d3d5e4;--muted:#47516b;--ink:#182035;--accent:#49307d;--green:#14694a;color-scheme:light}
+html[data-theme="light"] body{background:radial-gradient(ellipse 760px 440px at 79% 0,#e4dcf7 0,transparent 85%),var(--bg)}
+html[data-theme="light"] .mast{background:#f6f5fa;border-color:#d3d5e4}
+html[data-theme="light"] #theme-toggle,html[data-theme="light"] #menu-btn{background:#f8f6fc;border-color:#8373a2;color:#483170}
+html[data-theme="light"] #theme-toggle:hover{background:#e8dff8}
+html[data-theme="light"] .site-indicator{color:#14654a}
+html[data-theme="light"] .site-indicator .status-light{background:#16885b}
+html[data-theme="light"] .site-indicator[data-state="offline"]{color:#8a5218}
+html[data-theme="light"] .site-indicator[data-state="offline"] .status-light{background:#c47b22;box-shadow:none}
+html[data-theme="light"] .bitcoin-indicator{color:#363056}
+html[data-theme="light"] .btn{background:var(--accent);color:white;border-color:var(--accent)}
+html[data-theme="light"] .btn:hover{background:#392369;color:white}
+html[data-theme="light"] .btn.secondary{background:transparent;color:var(--accent);border-color:#9383b4}
+html[data-theme="light"] .btn.secondary:hover{background:#eae6f4;color:var(--ink)}
+html[data-theme="light"] pre{background:#f4f2fa;border-color:#d5cde6;color:var(--ink)}
+html[data-theme="light"] .badge{background:#eee9f7;border-color:#b7a6d5;color:var(--accent)}
+html[data-theme="light"] .status-box{background:#f2eff8;border-color:#d5cde6}
+html[data-theme="light"] .waypoint{background:#f2eff8;border-color:#d5cde6;color:var(--ink)}
+html[data-theme="light"] .waypoint p,html[data-theme="light"] .split ol{color:var(--muted)}
+html[data-theme="light"] .quick-copy{background:#eee9f7;border-color:#9383b4;color:var(--accent)}
+html[data-theme="light"] #public-next{color:var(--accent)}
+html[data-theme="light"] .request-progress li{background:#d3d5e4}
+html[data-theme="light"] .request-progress .done{background:#14694a}
+html[data-theme="light"] .request-progress [aria-current]{background:#49307d}
+html[data-theme="light"] #copy-feedback:not(:empty){background:#e1f2e8;color:#145738;border-color:#34835d}
+html[data-theme="light"] .skip{color:#fff}
+</style><script>(()=>{"use strict";const root=document.documentElement,key="calintio-color-theme";let light=true;try{light=localStorage.getItem(key)!=="dark";}catch{}function apply(){root.dataset.theme=light?"light":"dark";}apply();document.addEventListener("DOMContentLoaded",()=>{const b=document.getElementById("theme-toggle"),label=document.getElementById("theme-label");function update(){label.textContent=light?"Dark":"Light";b.title=light?"Switch to dark theme":"Switch to light theme";b.setAttribute("aria-label",b.title);document.getElementById("theme-sun").toggleAttribute("hidden",light);document.getElementById("theme-moon").toggleAttribute("hidden",!light);}b.hidden=false;update();b.addEventListener("click",()=>{light=!light;apply();update();try{localStorage.setItem(key,light?"light":"dark");}catch{}});});})();</script></head>
   <body>
-    <a class="skip" href="#start">Skip to instructions</a>
-    <div class="mast">
-      <header class="wrap nav">
-        <a class="brand" href="index.html#explorer">Calintio<span>.</span></a
-        ><button
-          id="menu-btn"
-          type="button"
-          aria-expanded="false"
-          aria-controls="menu"
-        >
-          Menu
-        </button>
-        <nav aria-label="Main navigation" id="menu">
-          <a href="index.html#explorer">Explorer</a
-          ><a href="index.html#services">Services</a
-          ><a href="index.html#request">Request</a
-          ><a href="directory/index.html">Directory</a
-          ><a href="index.html#get-involved">Operators</a
-          ><a href="index.html#research">Research</a
-          ><a href="index.html#faq">Help</a
-          ><a href="practice.html" class="lab" aria-current="page"
-            >Private rehearsal</a
-          >
-        </nav>
-      </header>
-    </div>
+    <a class="skip" href="#free">Skip to instructions</a>
+    <div class="mast"><header class="wrap nav"><a class="brand brand-logo" href="index.html#top" aria-label="Calintio home"><img src="assets/calintio-brand-logo.jpg" alt="" width="100" height="100"></a><button id="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menu</button><nav aria-label="Main navigation" id="menu"><a href="index.html#explorer">Explorer</a><a href="index.html#services">Services</a><a href="index.html#request">Request</a><a href="https://dfeen87.github.io/AILEE-Service-Directory/">Directory</a><a href="index.html#get-involved">Operators</a><a href="index.html#research">Research</a><a href="index.html#glossary">Glossary</a><a href="index.html#faq">Help</a><a href="practice.html" class="lab" aria-current="page">Local beta guide</a></nav></header><div class="wrap calintio-status" aria-label="Website and Bitcoin evidence status"><div class="site-indicator" data-state="preview"><span class="status-light" aria-hidden="true"></span><span id="calintio-connection" role="status">Calintio · page loaded</span><button id="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch color theme" hidden><svg id="theme-sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg><svg id="theme-moon" aria-hidden="true" viewBox="0 0 24 24" hidden><path d="M20.4 14.1A8.8 8.8 0 0 1 9.9 3.6 8.9 8.9 0 1 0 20.4 14.1Z"/></svg><span id="theme-label">Light</span></button></div><a class="bitcoin-indicator" href="index.html#continuity" title="Historical inclusion under supplied pins; observed 2026-12-29 00:24 UTC. Live chain selection and sync are not verified.">Bitcoin mainnet evidence <span class="status-separator" aria-hidden="true">·</span> <span>Archived tip 982,080</span><span class="status-detail"> · Not a live sync monitor</span></a></div></div>
     <main class="wrap">
       <div class="hero">
         <div>
-          <p class="tag">Private guide · AILEE Verify 2.5 · Regtest</p>
-          <h1>Practice an order<span>.</span></h1>
-          <p class="hero-copy">
-            Rehearse a Web comparison with sample evidence. Test sats have no
-            real Bitcoin value. Keep the public directory and your real wallet
-            out of this exercise.
-          </p>
+          <p class="tag">Local guide · Public beta</p>
+          <h1>Practice a free check<span>.</span></h1>
+          <p class="hero-copy">Use a sample website comparison to see what each person approves. Both roles run on one Mac. No account, wallet or public listing is needed. This guide cannot start a job.</p>
         </div>
         <div class="hero-mark">
-          <a class="btn secondary" href="#customer">Customer steps ↓</a
-          ><a class="btn secondary" href="#operator">Operator steps ↓</a>
+          <a class="btn" href="#free">Free check ↓</a><a class="btn secondary" href="#customer">Test order · Customer ↓</a
+          ><a class="btn secondary" href="#operator">Test order · Operator ↓</a>
         </div>
       </div>
+      <section id="free">
+        <p class="tag">Default · Free verification</p>
+        <h2>From sample to receipt</h2>
+        <p>On Apple Silicon macOS, obtain <code>AILEE-Control-Center-macos-arm64-v2.6.0-beta.zip</code> from the <a href="https://github.com/dfeen87/AILEE-Runtime-Protocol/releases" target="_blank" rel="noopener noreferrer">AILEE Verify v2.6.0 release assets</a>. Extract it and open <strong>Start Operator.command</strong> or choose <strong>9</strong> in its terminal dashboard. To open both roles directly, use <code>./ailee-verify window --customer</code>. You need Python with <code>cryptography</code>, a browser and the bundled verifier. Keep the terminal open and both tab links private.</p>
+        <ol>
+          <li><strong>Operator</strong> · Checks start off. Select Web, set limits, leave the receiving address blank and choose <strong>Offer free checks</strong>.</li>
+          <li><strong>Customer</strong> · Choose the sample and review the file names, sizes, fingerprints, reference values and identifiers. Even these details can be sensitive. Approve sharing them only if you agree, then select <strong>Request free check</strong>.</li>
+          <li><strong>Operator</strong> · Accept or decline. After acceptance, the customer can cancel or separately release the listed files. Only share authorized files. You cannot recall them.</li>
+          <li><strong>Operator</strong> · Run the authorized check once. The customer tab repeats it with the original files and the same software. Both roles share one administrator.</li>
+          <li><strong>Customer</strong> · Save the verification receipt. Keep it private. Save the originals and keep trusted reference values separately. Use Stop session or Control-C to close the session. The private case is retained on your device; keep it private.</li>
+        </ol>
+        <p><strong>Optional test tip</strong> · If an operator supplied a test address, you can skip the tip without affecting the result. The preview only displays an address and amount. Any transfer requires a separate disposable test wallet. Never use real funds.</p>
+        <a href="index.html#glossary">Look up a term →</a>
+      </section>
       <section id="start">
-        <p class="tag">Start on your computer</p>
-        <h2>Open two private cases</h2>
+        <p class="tag">Separate advanced research exercise · Test coins only</p>
+        <h2>Practice a quoted test order</h2>
         <ol>
           <li>
-            Open the extracted <strong>Calintio</strong> folder, one level above
-            this guide’s <code>intake</code> folder. The local rehearsal needs
+            Open the private package folder. This older ZIP exercise uses an isolated Bitcoin test network (regtest). Test sats have no real value. Keep real wallets and public listings out of this exercise. The local rehearsal needs
             Python 3.11+, Bitcoin Core with wallet support, jq and shasum. The
             bundled verifier is for Apple Silicon Macs.
           </li>
           <li>
-            On Mac open <strong>Start Calintio.command</strong>. Alternatively
+            On Mac open <strong>Start Offline Paid Research.command</strong>. Alternatively
             open Terminal inside <strong>Calintio</strong> and run the command
             below. Choose one method, once. This starts disposable test nodes.
           </li>
@@ -716,12 +758,7 @@ html:not(.has-menu) .mast {
           Copy rehearsal command
         </button>
         <p class="subtle">
-          This guide cannot start a process or access a case. For separate
-          machines or a persistent workspace use the
-          <strong>Persistent cases</strong> section in
-          <a href="../README.md">Calintio/README.md</a> on each machine. The
-          examples below are for the disposable rehearsal.
-        </p>
+          These numbered files belong only to the disposable test order. For recovery or persistent cases, consult PAID_RESEARCH.md in the private package. The free rehearsal uses different records.</p>
       </section>
       <div class="split">
         <section id="customer">
@@ -821,6 +858,6 @@ html:not(.has-menu) .mast {
       </section>
     </main>
     <div id="copy-feedback" role="status"></div>
-    <script src="review.js"></script>
+    <script src="review.js"></script><script>(()=>{'use strict';const status=document.querySelector('.site-indicator'),label=document.getElementById('calintio-connection');const publicSite=location.protocol==='https:'&&['calintio.com','calintio.web.app'].includes(location.hostname);function update(){const online=navigator.onLine;status.dataset.state=!publicSite?'preview':online?'online':'offline';label.textContent=!publicSite?'Local preview · ready':online?'Calintio · online':'Calintio · offline';status.title=!publicSite?'Local preview; no live network status':online?'Public page loaded; browser reports network connectivity. This is not Bitcoin chain synchronization.':'Browser reports no network connectivity.';}update();window.addEventListener('online',update);window.addEventListener('offline',update);})();</script>
   </body>
 </html>
