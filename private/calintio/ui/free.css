@@ -288,3 +288,24 @@ footer {
     width: calc(100% - 24px);
   }
 }
+
+/* Match the light Calintio intake while keeping the case on its own origin. */
+body.pilot { background: #f7f7fc; --muted:#55576b; --green:#553d8c; color:#1e2239; }
+.pilot .brand { color:#29213f }
+.pilot .brand rect, .pilot .brand path { fill:#573898; stroke:#573898 }
+.pilot .brand path { fill:none; stroke:white }
+.pilot #panel { border-color:#dedfed; box-shadow:0 12px 36px #32255708 }
+.pilot .tag { background:#eee9fc; color:#4c3487 }
+.pilot dl { background:#f6f6fb; font-variant-numeric:tabular-nums }
+.pilot .pilot-offer { color:#125a49; font-size:.95rem; font-weight:550 }
+.pilot button:not(.secondary) { background:#533991 }
+.pilot button:not(.secondary):hover { background:#412773 }
+.pilot button.secondary { color:#46317c; background:#f3effd; border-color:#d7ceec }
+.pilot button:not(.secondary):disabled { background:#e4e2ed; color:#575467 }
+.pilot input[type="checkbox"] { accent-color:#533991 }
+.pilot :focus-visible { outline:3px solid #107366; outline-offset:3px }
+.pilot #status:empty { display:none }
+.pilot #title:focus { outline:none }
+.pilot #panel details { margin-top:14px }
+.pilot #panel summary { font-size:.95rem }
+.pilot #status.responded { color:#125a49; background:#e4f4ee }

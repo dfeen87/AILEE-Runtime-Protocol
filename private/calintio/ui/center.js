@@ -120,14 +120,14 @@ function updateReadiness() {
   const enable = $("enable"), setup = $("relaySetupStatus");
   if (enable) enable.disabled = !ready || busy;
   if (setup) {
-    const message = ready ? "Local relay ready." : "Connecting to the local relay. You can choose services while waiting.";
+    const message = expired() ? "Session ended." : s?.connection === "offline" ? "Relay offline or unavailable. Retrying automatically." : ready ? "Local relay ready." : "Connecting to the local relay. You can choose services while waiting.";
     if (setup.textContent !== message) setup.textContent = message;
   }
   if ($("modal").open && task && needsRelay(task.action)) {
     $("commit").disabled = busy || !ready;
     const note = $("relayDecisionStatus");
     note.hidden = ready;
-    if (!ready) note.textContent = "Waiting for a fresh local relay response. Review and confirm when ready.";
+    if (!ready) note.textContent = expired() ? "Session ended. Close this decision." : "Waiting for a fresh local relay response. Review and confirm when ready.";
   }
 }
 const stateLabel = {
@@ -145,6 +145,7 @@ const stateLabel = {
 };
 function availability() {
   if (expired()) return "Session ended";
+  if (s.connection === "offline") return "Relay unavailable";
   if (active()) return "Slot occupied";
   if (s.stage === "off") return "Off duty";
   if (s.stage === "paused") return "Paused";
@@ -171,7 +172,7 @@ function hero() {
   let [t, p, d, b] = expired()
     ? [
         "Session ended",
-        "Keep your case for historical replay. Start a new case for new requests.",
+        s.pilot ? "Keep this case for your records. New requests need a new case." : "Keep your case for historical replay. Start a new case for new requests.",
         "activity",
         "Review evidence",
       ]
@@ -202,7 +203,7 @@ function hero() {
           : full()
             ? [
                 "Free limit reached",
-                "This case has no capacity left. You can still review receipts and replay results.",
+                s.pilot ? "This case has no capacity left. You can still review signed deliveries." : "This case has no capacity left. You can still review receipts and replay results.",
                 "activity",
                 "View evidence",
               ]
@@ -251,17 +252,19 @@ function health() {
       row(
         "server",
         "Local relay",
-        fresh() ? "Responded" : "Unconfirmed",
+        expired() ? "Ended" : fresh() ? "Responded" : s.connection === "offline" ? "Offline" : "Unconfirmed",
         fresh() ? "goodtext" : "",
       ) +
       row(
         "pulse",
-        "Last heartbeat",
+        s.pilot ? "Last relay check" : "Last heartbeat",
         '<span id="heartbeat">' + stamp(s.relay_poll) + "</span>",
       ) +
       row("web", "Public directory", "Not queried") +
-      row("custody", "Remote connection", "Unconfirmed") +
-      '<p class="caption">A heartbeat records a local relay poll only.</p>',
+      (s.pilot ? row("custody", "Customer replay", "Unobserved") +
+        '<p class="caption">The local relay cannot confirm that the customer is online.</p>' :
+        row("custody", "Remote connection", "Unconfirmed") +
+        '<p class="caption">A heartbeat records a local relay poll only.</p>'),
   );
 }
 function entries() {
@@ -274,13 +277,13 @@ function entries() {
       at: s.job.at,
     };
   for (let [pin, r] of Object.entries(s.receipts))
-    all[pin] = { ...r, stage: "replayed" };
+    all[pin] = { ...r, stage: s.pilot ? "delivered" : "replayed" };
   return Object.entries(all).sort((a, b) => b[1].at - a[1].at);
 }
 function entry([pin, r], detail = false) {
   const receipt = s.receipts[pin],
     derived = s.derived_reports?.[pin],
-    label = receipt ? "Replayed" : stateLabel[r.stage] || "Saved";
+    label = receipt ? (s.pilot ? "Delivery signed" : "Replayed") : stateLabel[r.stage] || "Saved";
   const cl = receipt
     ? "good"
     : r.stage === "review" || r.stage === "ready"
@@ -297,7 +300,7 @@ function entry([pin, r], detail = false) {
       "Save "+["HTML","text","Markdown","JSON"][i]+" report","","file")).join("") + '</div>' : "";
   return '<article class="card">'+row+reportSlot+files+(
     receipt ? '<div class="ev-actions"><span class="ev-group-label">Original signed receipt</span>' +
-      btn("replay-"+pin,"Replay again","","refresh")+btn("save-"+pin,"Save signed receipt","","shield")+'</div>' :
+      (s.pilot ? "" : btn("replay-"+pin,"Replay again","","refresh"))+btn("save-"+pin,"Save signed receipt","","shield")+'</div>' :
         (active() && s.request === pin
           ? btn("inbox", "Open request", "link", "arrow")
           : `<p>${r.stage === "delivered" ? "Delivery signed. No matching replay is recorded here yet." : "No verified receipt. This request will not run automatically."}</p>`)
@@ -323,7 +326,7 @@ function overview() {
 function steps() {
   const complete = !!s.receipts[s.request],
     i = complete
-      ? 5
+      ? (s.pilot ? 4 : 5)
       : { review: 1, accepted: 2, ready: 3, running: 3, delivered: 4 }[
           s.stage
         ] || 0;
@@ -334,7 +337,7 @@ function steps() {
       "Operator acceptance",
       "Customer file release",
       "Run & sign delivery",
-      "Customer replay",
+      s.pilot ? "Customer replay · unobserved" : "Customer replay",
     ]
       .map(
         (v, j) =>
@@ -354,7 +357,7 @@ function inbox() {
       )
     : "";
   if (!active())
-    return `<div class="grid"><div class="stack">${card("Private requests", empty("inbox", "No request to review", !s.offer ? "Set up your availability to offer a free check." : expired() ? "This session ended. Reopen saved results in Activity & Evidence." : s.stage === "paused" ? "Your offers are paused." : full() ? "Your allowance has been reserved." : "Use the separate Calintio customer link from the terminal to request a check.") + btn(s.offer ? "activity" : "settings", s.offer ? "View activity" : "Set up availability", "link", "arrow"))}${offline}</div>${health()}</div>`;
+    return `<div class="grid"><div class="stack">${card("Private requests", empty("inbox", "No request to review", expired() ? "This session ended. Reopen saved results in Activity & Evidence." : !s.offer ? "Set up your availability to offer a free check." : s.stage === "paused" ? "Your offers are paused." : full() ? "Your allowance has been reserved." : s.pilot ? "Waiting for the paired customer." : "Use the separate Calintio customer link from the terminal to request a check.") + btn(s.offer || expired() ? "activity" : "settings", s.offer || expired() ? "View activity" : "Set up availability", "link", "arrow"))}${offline}</div>${health()}</div>`;
   const j = s.job,
     m = j.manifest,
     d = m.driver,
@@ -371,7 +374,7 @@ function inbox() {
       [
         ["Customer", s.pins.customer],
         ["File scope", Object.keys(m.files).join(", ")],
-        ["Workload", bytes(j.bytes) + " · 1 check · 0 sat"],
+        ["Workload", bytes(j.bytes) + (s.pilot ? " · 1 free check" : " · 1 check · 0 sat")],
         ["Complete before", stamp(j.until)],
         ["Request", s.request],
       ],
@@ -383,16 +386,18 @@ function activity() {
   const items = entries();
   return `<div class="grid"><div class="stack">${items.length ? items.map((r) => entry(r, true)).join("") : card("Session records", empty("file", "No verification records", "Completed results stay available for offline review."))}</div><div class="stack">${s.request && (active() || s.stage === "delivered") ? steps() : ""}${card(
     "Recovery",
-    `<p>${s.restored ? "Reopened saved state. " : ""}${s.queued ? "Keep the session open. The relay will retry saved messages." : "No messages waiting to send."}</p><p class="sub">Reopen with <code>window --case</code> and the original folder. Keep the entire folder private. An interrupted attempt stays consumed.</p>${rows(
+    `<p>${s.restored ? "Reopened saved state. " : ""}${expired() && s.queued ? "Session ended. Preserve any unsent messages for review." : s.queued ? "Keep the session open. The relay will retry saved messages." : "No messages waiting to send."}</p><p class="sub">Reopen with <code>${s.pilot ? "pilot operator --case" : "window --case"}</code> and the original folder. Keep the entire folder private. An interrupted attempt stays consumed.</p>${rows(
       [
         ["Native attempts", s.attempts],
-        ["Replay matches", Object.keys(s.receipts).length],
+        [s.pilot ? "Signed deliveries" : "Replay matches", Object.keys(s.receipts).length],
         ["Queued", s.queued],
       ],
     )}${more("Technical diagnostics", { engine: s.engine, engine_pin_checked: stamp(s.checked_at), state: s.stage, revision: s.revision, local_poll_at_snapshot: stamp(s.relay_poll), polls_at_snapshot: s.relay_samples, last_peer_message: stamp(s.peer_message), messages: s.received, session_until: stamp(s.until), problem: s.problem, warning: s.warning || null, pins: s.pins })}${s.native.inbox ? more("Native journal snapshot", s.native.inbox) : ""}`,
   )}${health()}</div></div>`;
 }
 function identity() {
+  if (s.pilot) return "<p>These session keys identify the paired endpoints. Keep your case private.</p>" +
+    more("Identity & session pins", s.pins);
   const n = native(),
     ext = s.native.external;
   return `<p>${!n ? "Native journal unavailable. Check the original folder and permissions." : n.identity_initialized ? "Native identity verified locally." : "The paired session works without a native identity."}</p>${
@@ -419,7 +424,7 @@ function settings() {
           ["Reserved", s.reserved + " of " + o.jobs],
           ["Per check", bytes(o.limit)],
           ["Total used", bytes(s.volume) + " of " + bytes(o.budget)],
-          ["Tip address", s.tip_enabled ? "Committed · regtest" : "Disabled"],
+          ...(s.pilot ? [] : [["Tip address", s.tip_enabled ? "Committed · regtest" : "Disabled"]]),
           ["Ends", stamp(s.until)],
         ],
       )}${toggle()}`
@@ -433,10 +438,14 @@ function settings() {
         .join("")}</div></fieldset>
  <div class="fields"><label>Checks<input type="number" required min="1" max="5" value="1" id="jobs"></label><label>Bytes per check<input type="number" required min="1" max="262144" value="262144" id="limit"></label><label>Total bytes<input type="number" required min="1" max="1048576" value="262144" id="budget"></label></div>
  <p class="sub">One at a time. Up to five checks, 256 KiB each and 1 MiB total. Reservations survive cancellation and restart.</p>
- <details id="tipOption"><summary>Optional tip address for this offer</summary><label>Public regtest P2WPKH address<input type="text" maxlength="44" id="destination" autocomplete="off" spellcheck="false" placeholder="bcrt1q…"></label><p class="caption">Shared with the customer on successful delivery. Independent of native registration. Leave blank to disable tips. Never enter a key or recovery phrase.</p></details>
+ ${s.pilot ? "" : `<details id="tipOption"><summary>Optional tip address for this offer</summary><label>Public regtest P2WPKH address<input type="text" maxlength="44" id="destination" autocomplete="off" spellcheck="false" placeholder="bcrt1q…"></label><p class="caption">Shared with the customer on successful delivery. Independent of native registration. Leave blank to disable tips. Never enter a key or recovery phrase.</p></details>`}
  <p id="relaySetupStatus" class="caption" role="status"></p><p id="formError" role="alert" hidden></p><button type="submit" class="primary spaced" id="enable" disabled>Review offer ${icon("arrow", 16)}</button></form>`;
   if (expired() && !o)
     setup = "<p>Session ended. Start a new case to offer work.</p>";
+  if (s.pilot) return `<div class="grid"><div class="stack">${card("Free work", setup, chip(availability()))}</div>
+    <div class="stack">${card("Private pairing", (expired() ? "<p>Pairing expired. Keep these pins with the case.</p>" :
+    "<p>This signed offer goes only to your paired customer. Pause at any time between checks.</p>") +
+    more("Identity & session pins", s.pins))}</div></div>`;
   const obs = s.observation;
   const rewards = `<p>${obs ? "External record · payment unverified" : s.tip_enabled ? "No tip observation imported." : "Tips are off for this offer."}</p>${
     obs
@@ -470,6 +479,13 @@ function nav() {
     `<span class="avatar">${esc(operator.slice(0, 2).toUpperCase())}</span><span>${esc(operator)}<small>Session ${short(s.pins.session)}</small></span>`;
 }
 function paint(focus = false) {
+  if (s.pilot) {
+    if (location.hash) history.replaceState(null, "", location.pathname);
+    pages.settings[0] = "Services & limits";
+    document.querySelector(".foot p").textContent = "Paired operator · Private relay";
+    decisions.run[1] = "Run the Rust verifier once. A successful result goes to the paired customer for replay. An interrupted attempt stays consumed.";
+    decisions.stop[1] = "Stop this operator and the private relay. Reopen the same case to resume queued deliveries.";
+  }
   const prev = document.activeElement;
   const offer = $("offer"),
     keep = offer && !s.offer && page === "settings";
@@ -490,9 +506,9 @@ function paint(focus = false) {
         stamp(s.until),
       inbox: "Review each request before reserving time or running a check.",
       activity:
-        "Follow delivery and replay signed results against the original files.",
+        s.pilot ? "Signed deliveries are recorded here. Only the customer can confirm replay." : "Follow delivery and replay signed results against the original files.",
       settings:
-        "Manage your local identity, free work limits and optional tips.",
+        s.pilot ? "Choose which checks to offer and how much work to reserve." : "Manage your local identity, free work limits and optional tips.",
     }[page];
   document.title = title + " · AILEE Control Center";
   $("screen").innerHTML =
@@ -547,7 +563,9 @@ function apply(next, force = false) {
     lastShape = shape;
     paint(force);
     if (was?.stage !== s.stage)
-      $("live").textContent = stateLabel[s.stage] || availability();
+      $("live").textContent = (s.pilot && s.stage === "delivered" ? "Delivery signed" : stateLabel[s.stage]) || availability();
+    else if (s.pilot && was?.connection !== s.connection)
+      $("live").textContent = expired() ? "Session expired" : fresh() ? "Relay responded" : "Waiting for the relay";
   } else if ($("heartbeat")) $("heartbeat").textContent = stamp(s.relay_poll);
   updateReadiness();
 }
@@ -575,7 +593,7 @@ async function api(path, data) {
   if (!r.ok)
     throw new Error(
       body.error ||
-        "Open the current private operator link from your terminal.",
+        "Local access unavailable.",
     );
   return body;
 }
@@ -588,7 +606,8 @@ function offline(msg) {
   if ($("modal").open && !busy) $("modal").close();
   error(
     msg +
-      " State may be stale. Reopen the private link or refresh. Check saved state before repeating any decision.",
+      (s?.pilot || !token ? " State may be stale. Stop and resume the same operator case from the terminal. Check saved state before repeating any decision." :
+        " State may be stale. Reopen the private link or refresh. Check saved state before repeating any decision."),
   );
 }
 async function poll(force = false) {
@@ -634,7 +653,7 @@ function offerReview(e) {
   e.preventDefault();
   if (!s || busy || stale || expired() || !fresh()) { updateReadiness(); return; }
   let driversSelected = new FormData(e.target).getAll("driver"),
-    addr = $("destination").value.trim() || null;
+    addr = $("destination")?.value.trim() || null;
   $("formError").hidden = true;
   if (!driversSelected.length) {
     $("formError").hidden = false;
@@ -656,7 +675,7 @@ function offerReview(e) {
       ["Checks", params.jobs],
       ["Per check", bytes(params.limit)],
       ["Total budget", bytes(params.budget)],
-      ["Tip address", addr || "Disabled"],
+      ...(s.pilot ? [] : [["Tip address", addr || "Disabled"]]),
       ["Expires", stamp(s.until)],
     ]) +
       "<p>These terms are fixed for this session. Only the paired customer can request a check. Each acceptance and run still needs your approval.</p>",
@@ -868,7 +887,7 @@ $("confirm").onsubmit = async (e) => {
         observe: "Observation saved. Payment unverified.",
         run:
           next.stage === "delivered"
-            ? "Delivery signed. Check replay status below."
+            ? (s.pilot ? "Delivery signed. Customer replay is separate." : "Delivery signed. Check replay status below.")
             : "Verification failed. No successful receipt issued.",
         accept: "Reserved. Waiting for the customer to release files.",
         replay: "Replay matched the signed report.",
@@ -907,8 +926,13 @@ $("profile").dataset.do = "profile";
 document.addEventListener("click", (e) =>
   click(e.target.closest("[data-do]")?.dataset.do),
 );
-poll();
-setInterval(() => poll(), 850);
+if (token) {
+  poll();
+  setInterval(() => poll(), 850);
+} else {
+  offline("This tab has no private access.");
+  $("refresh").disabled = $("end").disabled = true;
+}
 document.querySelector(".skip").onclick = (event) => {
   event.preventDefault();
   $("main").focus();

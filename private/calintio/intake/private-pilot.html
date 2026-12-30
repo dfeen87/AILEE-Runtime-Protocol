@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-iupgchrIRti9GmK2rjLckilHik1vL8R1852YpS2EHgQ='; style-src 'sha256-GJT24H5YPdYUDm/cKXNwvZbOxIxbo+ooUJaSxIsCaIo='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Calintio · Private check walkthrough</title><style>/* Shared accessible styles for derived `ailee-evidence-report/1` cards. */
+.ev-report {
+  --ev-bg: #f5f4fb;
+  --ev-card: #ffffff;
+  --ev-ink: #060a1c;
+  --ev-muted: #3b435e;
+  --ev-line: #c0c2d3;
+  --ev-code: #edeef3;
+  --ev-accent: #483170;
+  --ev-pass-bg: #e4f6ee;
+  --ev-pass-fg: #0a5439;
+  --ev-pass-bd: #247859;
+  --ev-fail-bg: #fdeceb;
+  --ev-fail-fg: #7f1d1d;
+  --ev-fail-bd: #b42318;
+  --ev-ind-bg: #fff5e2;
+  --ev-ind-fg: #6b4100;
+  --ev-ind-bd: #9f6000;
+  --ev-warn-bg: #fff2d6;
+  --ev-warn-bd: #9f6000;
+  background: var(--ev-card);
+  color: var(--ev-ink);
+  border: 1px solid var(--ev-line);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-top: 14px;
+  text-align: left;
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.ev-report.ev-dark,
+.ev-theme-dark .ev-report {
+  --ev-bg: #0a0b13;
+  --ev-card: #131522;
+  --ev-ink: #f4f6ff;
+  --ev-muted: #b8c0d8;
+  --ev-line: #343852;
+  --ev-code: #0b0d17;
+  --ev-accent: #d7c5ff;
+  --ev-pass-bg: #112e25;
+  --ev-pass-fg: #87f0c5;
+  --ev-pass-bd: #44a67f;
+  --ev-fail-bg: #35191d;
+  --ev-fail-fg: #ffb8b3;
+  --ev-fail-bd: #e06c64;
+  --ev-ind-bg: #312511;
+  --ev-ind-fg: #ffd98f;
+  --ev-ind-bd: #e0a534;
+  --ev-warn-bg: #2f2312;
+  --ev-warn-bd: #e0a534;
+}
+.ev-report header.ev-head {
+  display: block;
+  min-height: 0;
+  position: static;
+  padding: 16px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--ev-line);
+  border-radius: 0;
+  background: var(--ev-bg);
+  box-shadow: none;
+}
+.ev-kicker {
+  margin: 0 0 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ev-muted);
+}
+.ev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border: 2px solid;
+  margin-bottom: 8px;
+}
+.ev-badge.ev-pass {
+  background: var(--ev-pass-bg);
+  color: var(--ev-pass-fg);
+  border-color: var(--ev-pass-bd);
+}
+.ev-badge.ev-failure {
+  background: var(--ev-fail-bg);
+  color: var(--ev-fail-fg);
+  border-color: var(--ev-fail-bd);
+  border-width: 3px;
+}
+.ev-badge.ev-indeterminate {
+  background: var(--ev-ind-bg);
+  color: var(--ev-ind-fg);
+  border-color: var(--ev-ind-bd);
+  border-style: dashed;
+}
+.ev-title {
+  margin: 0 0 6px;
+  font-size: 1.08rem;
+  line-height: 1.28;
+  color: var(--ev-ink);
+}
+.ev-meta {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--ev-muted);
+}
+.ev-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.ev-notice {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-left: 4px solid var(--ev-warn-bd);
+  background: var(--ev-warn-bg);
+  color: var(--ev-ink);
+  border-radius: 4px;
+  font-size: 0.86rem;
+}
+.ev-report section.ev-sec {
+  display: block;
+  margin: 0;
+  padding: 14px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--ev-line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.ev-report section.ev-sec:last-child {
+  border-bottom: 0;
+}
+.ev-sec h4 {
+  margin: 0 0 8px;
+  font-size: 0.96rem;
+  color: var(--ev-ink);
+}
+.ev-sec p {
+  margin: 0 0 8px;
+  color: var(--ev-ink);
+}
+.ev-sec p:last-child {
+  margin-bottom: 0;
+}
+.ev-dl {
+  display: grid;
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  background: transparent;
+}
+.ev-dl dt {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ev-muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ev-dl dd {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ev-ink);
+  overflow-wrap: anywhere;
+}
+.ev-code-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ev-report .ev-code-row code {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ev-report code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  background: var(--ev-code);
+  color: var(--ev-ink);
+  padding: 2px 5px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.ev-checks {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 0.86rem;
+}
+.ev-checks th,
+.ev-checks td {
+  text-align: left;
+  padding: 7px 8px;
+  border-top: 1px solid var(--ev-line);
+  vertical-align: top;
+  color: var(--ev-ink);
+}
+.ev-checks th {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ev-muted);
+}
+.ev-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+  border: 1px solid;
+}
+.ev-pill.ev-pass {
+  background: var(--ev-pass-bg);
+  color: var(--ev-pass-fg);
+  border-color: var(--ev-pass-bd);
+}
+.ev-pill.ev-failure {
+  background: var(--ev-fail-bg);
+  color: var(--ev-fail-fg);
+  border-color: var(--ev-fail-bd);
+}
+.ev-pill.ev-indeterminate {
+  background: var(--ev-ind-bg);
+  color: var(--ev-ind-fg);
+  border-color: var(--ev-ind-bd);
+  border-style: dashed;
+}
+.ev-pill.ev-not_checked {
+  background: var(--ev-code);
+  color: var(--ev-muted);
+  border-color: var(--ev-line);
+}
+.ev-limits {
+  margin: 0;
+  padding-left: 18px;
+}
+.ev-limits li {
+  margin: 0 0 6px;
+  color: var(--ev-ink);
+}
+.ev-limits li:last-child {
+  margin-bottom: 0;
+}
+.ev-details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.ev-details summary {
+  cursor: pointer;
+  color: var(--ev-accent);
+  font-weight: 700;
+  padding: 4px 0;
+}
+.ev-pre {
+  background: var(--ev-code);
+  color: var(--ev-ink);
+  border: 1px solid var(--ev-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin: 10px 0 8px;
+  max-height: none;
+}
+.ev-report button.ev-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.2;
+  border-radius: 6px;
+  border: 1px solid var(--ev-line);
+  background: var(--ev-code);
+  color: var(--ev-ink);
+  cursor: pointer;
+  margin: 0;
+  box-shadow: none;
+}
+.ev-report button.ev-copy:hover {
+  filter: brightness(0.95);
+}
+.ev-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ev-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.ev-actions .ev-group-label {
+  font-size: 0.78rem;
+  color: var(--ev-muted);
+  font-weight: 700;
+  width: 100%;
+  margin-top: 4px;
+}
+@media (max-width: 600px) {
+  .ev-report header.ev-head,
+  .ev-report section.ev-sec {
+    padding: 13px 14px;
+  }
+  .ev-code-row {
+    flex-wrap: wrap;
+  }
+  .ev-dl {
+    grid-template-columns: 1fr;
+    gap: 2px 0;
+  }
+  .ev-dl dd {
+    margin-bottom: 6px;
+  }
+  .ev-checks thead {
+    display: none;
+  }
+  .ev-checks tr {
+    display: block;
+    border-top: 1px solid var(--ev-line);
+    padding: 7px 0;
+  }
+  .ev-checks td {
+    display: block;
+    border: 0;
+    padding: 2px 0;
+  }
+}
+
+.ev-report, .ev-report * {overflow-wrap:anywhere; min-width:0}
+.ev-report .ev-head p {margin-block: 0.6em}
+.ev-report .ev-details summary {line-height:1.5; padding-block:8px}
+.ev-report .ev-details summary:focus-visible {outline:3px solid var(--ev-accent);outline-offset:2px}
+.ev-report .ev-meta {font-size:0.88rem}
+.ev-report .ev-checks {max-width:100%}
+.ev-opt {display:flex; align-items:center; gap:10px; margin:12px 0}
+.ev-opt input[type=checkbox] {width:auto}
+@media print { .ev-report details::details-content {display:block;content-visibility:visible} .ev-actions,.ev-opt,.ev-report .ev-copy{display:none!important} }
+
+.ev-report .ev-head h4 {font-size:1rem; margin:1em 0 .25em; color:var(--ev-ink)}
+.ev-report .ev-head .ev-title {font-size:1.25rem; letter-spacing:-.02em; margin:0 0 .65em}
+.ev-report section.ev-sec {padding-block:8px}
+
+:root{font:16px/1.52 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#211e36;background:#f7f7fc;--muted:#56566f;--ink:#4e348a}
+*{box-sizing:border-box}
+body,h1,h2,p,ol,dl{margin:0}
+body>header{background:white;border-bottom:1px solid #dfdfeb}
+.top,main,footer{max-width:1040px;margin:auto;width:calc(100% - 64px)}
+.top,.brand,.row,.actions{display:flex;align-items:center;gap:12px}
+.top{justify-content:space-between;padding:20px 0}
+.brand{letter-spacing:-.04em;font-size:1.4rem;font-weight:740}
+.label,.eyebrow{font-size:.75rem;font-weight:720;letter-spacing:.1em;text-transform:uppercase;color:var(--ink)}
+.label{padding:6px 11px;background:#efebfa;border-radius:20px;letter-spacing:.05em}
+main{display:grid;grid-template-columns:.83fr 1.5fr;gap:44px;padding:52px 0 36px;align-items:start}
+h1{font-size:clamp(2.25rem,4.3vw,3.25rem);letter-spacing:-.055em;line-height:1.05;margin:12px 0 18px}
+h2{font-size:1.68rem;line-height:1.15;letter-spacing:-.035em;margin:10px 0 14px}
+p,small,footer,dt{color:var(--muted)}
+ol{list-style:none;padding:30px 0 22px}
+ol>li{display:flex;align-items:center;gap:13px;padding:12px 0;color:var(--muted);font-weight:600}
+ol>li span{border:1px solid #cfcddd;border-radius:50%;width:31px;height:31px;display:grid;place-items:center;font-size:.9rem}
+ol>li[aria-current]{color:var(--ink)}
+ol>li[aria-current] span{background:var(--ink);color:white;border-color:var(--ink)}
+.box{background:white;box-shadow:0 10px 32px #31255508;border:1px solid #dfdfeb;border-radius:20px;padding:30px;min-width:0;overflow-wrap:anywhere}
+#question{font-weight:600;display:block;margin:22px 0 10px}
+select,button,input{font:inherit;accent-color:var(--ink)}
+select,button{min-height:46px;border-radius:10px;padding:10px 16px;cursor:pointer}
+select{background:white;border:1px solid #8b849e;color:#201b3c;width:100%;margin-top:7px}
+button{border:0;font-weight:650;background:var(--ink);color:white}
+button:disabled{background:#e4e2ef;color:#58556c;cursor:default}
+:focus-visible{outline:3px solid #0b7163;outline-offset:4px}
+h2:focus{outline:none}
+button.secondary{color:var(--ink);background:#f0edf9}
+.bundle{padding:16px 18px;background:#f7f6fb;border-radius:12px;margin:18px 0 12px}
+.row{justify-content:space-between;padding:3px 0;font-size:.94rem}
+.row:last-child{margin-top:9px;padding-top:11px;border-top:1px solid #dedce8;font-weight:660}
+dd{margin:0;font-variant-numeric:tabular-nums}
+#pins{font-size:.92rem;margin:14px 0}
+#pins summary{cursor:pointer;color:var(--ink);font-weight:620}
+#pins dt{margin-top:9px}
+#pins dd{font: .84rem/1.45 ui-monospace,monospace}
+#confirm{display:flex;gap:10px;align-items:start;margin:22px 0 18px}
+input{width:20px;height:20px;flex:none;margin:2px 0}
+[hidden]{display:none!important}
+.actions{flex-wrap:wrap}
+footer{border-top:1px solid #dfdfeb;padding:20px 0 30px;font-size:.88rem}
+#answer:not(:empty){margin:20px 0}
+@media(max-width:760px){.top,main,footer{width:calc(100% - 32px)} main{display:block;padding:26px 0}.box{padding:19px} h1{font-size:2.25rem;margin:8px 0 12px}ol{display:flex;justify-content:space-between;gap:6px;padding:10px 0}ol>li{font-size:.82rem;gap:6px}ol>li span{width:23px;height:23px;font-size:.75rem}.brand{font-size:1.2rem;gap:7px}.label{font-size:.66rem}.top{padding:14px 0}.actions button{width:100%}h2{font-size:1.5rem}}
+</style></head>
+<body><header><div class="top"><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#533991"/><path d="M23 9a10 10 0 1 0 1 13M11 16l4 4 10-11" stroke="white" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Calintio</div><span class="label">Offline preview</span></div></header>
+<main><div><div class="eyebrow">AILEE Verify · Private pilot</div><h1>Try a private check.</h1>
+<p>Walk through a free request with sample files. This preview stays on your device. It contacts no operator and sends nothing.</p>
+<ol aria-label="Progress"><li><span>1</span>Request</li><li><span>2</span>Share files</li><li><span>3</span>Result</li></ol></div>
+<section class="box" aria-labelledby="title"><div class="eyebrow" id="phase"></div><h2 id="title" tabindex="-1"></h2><p id="intro"></p>
+<noscript>Enable JavaScript to step through the offline examples.</noscript>
+<label id="question">Sample check<select id="service"><option value="web">Web comparison</option><option value="history">History replay</option><option value="custody">Custody chain</option><option value="reuse">Computation replay</option><option value="collective">Collective inclusion</option></select></label>
+<div id="scope"><dl class="bundle" id="bundle"></dl>
+<details id="pins"><summary>File digests and policy pins</summary><dl id="fields"></dl></details>
+<label id="confirm"><input type="checkbox" id="okay"><span id="consent"></span></label></div>
+<div id="answer"></div><div class="actions"><button id="go" disabled>Preview request</button><button id="back" class="secondary" hidden>Cancel request</button></div></section></main>
+<footer>Sample data only · No account, wallet or payment required. A real check requires a paired operator and the local companion.</footer>
+<script>"use strict";
+/* Shared zero-innerHTML renderer for derived `ailee-evidence-report/1` JSON.
+ * Authoritative prose and verdicts originate strictly from Rust `ailee-verify render-report`. */
+(function (root) {
+  function mk(tag, text, cls) {
+    const n = document.createElement(tag);
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    if (cls) n.className = cls;
+    return n;
+  }
+
+  function checkLabel(s) {
+    if (s === "pass") return "PASS";
+    if (s === "failure") return "FAILURE";
+    if (s === "indeterminate") return "INDETERMINATE";
+    return "NOT CHECKED";
+  }
+
+  function copyBtn(text, label, liveEl) {
+    const b = mk("button", label || "Copy", "ev-copy");
+    b.type = "button";
+    b.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(String(text));
+        if (liveEl) liveEl.textContent = "Copied to clipboard.";
+      } catch {
+        if (liveEl) liveEl.textContent = "Copy unavailable in this browser; select the text manually.";
+      }
+    };
+    return b;
+  }
+
+  function renderEvidenceReport(report, options) {
+    const opts = options || {};
+    const wrap = mk("article", undefined, opts.dark ? "ev-report ev-dark" : "ev-report");
+    if (!report || report.version !== "ailee-evidence-report/1" || report.derived_only !== true || report.authoritative !== false) {
+      wrap.append(mk("p", "Derived report unavailable or unrecognized format. Rely on the signed native receipt.", "ev-notice"));
+      return wrap;
+    }
+
+    const v = report.verdict || {};
+    const sec = report.sections || {};
+    const prov = report.provenance || {};
+    const red = report.redaction || {};
+    const live = mk("span", "", "ev-sr");
+    live.setAttribute("role", "status");
+    live.setAttribute("aria-live", "polite");
+
+    const head = mk("header", undefined, "ev-head");
+    head.append(mk("p", "AILEE Verify · " + prov.driver, "ev-kicker"));
+    head.append(mk("h3", v.headline || "Verification report", "ev-title"));
+    const badge = mk("div", v.outcome, "ev-badge ev-" + (v.status === "pass" ? "pass" : v.status === "failure" ? "failure" : "indeterminate"));
+    badge.setAttribute("role", "status");
+    head.append(badge);
+    if (red.profile === "full-local") head.append(mk("p", "Private export. Review before sharing.", "ev-notice"));
+    head.append(mk("h4", "What was checked"), mk("p", sec.what_was_checked.summary));
+    head.append(mk("h4", "Why it matters"), mk("p", sec.what_this_means.summary));
+    head.append(mk("p", v.boundary, "ev-meta"), mk("p", v.evidence_basis, "ev-meta"));
+    wrap.append(head);
+
+    const s1 = mk("section", undefined, "ev-sec");
+    const dl1 = mk("dl", undefined, "ev-dl");
+    for (const item of sec.what_was_checked.items || []) {
+      dl1.append(mk("dt", item.label), mk("dd", item.value));
+    }
+    function fold(label, ...items) {
+      const d = mk("details", undefined, "ev-details");
+      d.append(mk("summary",label), ...items);
+      return d;
+    }
+    const scope = fold("Scope, inputs and policy",
+      mk("p", "Policy: " + prov.evaluation_policy + " · Redaction: " + red.profile + " · " + report.version, "ev-meta"));
+    if (v.policy_notice) scope.append(mk("p", v.policy_notice, "ev-notice"));
+    scope.append(dl1);
+    s1.append(scope);
+    wrap.append(s1);
+
+    // 2. Findings
+    const s2 = mk("section", undefined, "ev-sec");
+    const native = mk("p", "Native result · " + prov.native_predicate + " = " + (prov.native_predicate_value ?? "no value") +
+      (prov.native_exit_code == null ? "" : " · Exit " + prov.native_exit_code), "ev-meta");
+    const tbl = mk("table", undefined, "ev-checks");
+    const thead = mk("thead");
+    const hr = mk("tr");
+    hr.append(mk("th", "Claim"), mk("th", "Status"), mk("th", "Detail"));
+    thead.append(hr);
+    const tbody = mk("tbody");
+    for (const c of sec.verified_finding.checks || []) {
+      const tr = mk("tr");
+      const tdLabel = mk("td", c.label);
+      const tdSt = mk("td");
+      const cls = ["pass", "failure", "indeterminate", "not_checked"].includes(c.status) ? c.status : "not_checked";
+      tdSt.append(mk("span", checkLabel(c.status), "ev-pill ev-" + cls));
+      const tdDet = mk("td", c.detail);
+      tr.append(tdLabel, tdSt, tdDet);
+      tbody.append(tr);
+    }
+    tbl.append(thead, tbody);
+    s2.append(fold("Technical evidence and individual checks",native,mk("p",sec.verified_finding.summary),tbl));
+    wrap.append(s2);
+
+    const s4 = mk("section", undefined, "ev-sec");
+    const ul = mk("ul", undefined, "ev-limits");
+    for (const lim of sec.what_this_cannot_establish.limits || []) {
+      const li = mk("li");
+      li.append(mk("strong", lim.topic + ": "), document.createTextNode(lim.text));
+      ul.append(li);
+    }
+    s4.append(fold("Limits and assumptions",ul));
+    wrap.append(s4);
+
+    // 5. How to replay it (expandable <details>)
+    const s5 = mk("section", undefined, "ev-sec");
+    const det = mk("details", undefined, "ev-details");
+    if (opts.openDetails) det.open = true;
+    det.append(mk("summary", "Offline instructions and reference values"));
+    const dl5 = mk("dl", undefined, "ev-dl");
+    for (const c of sec.how_to_replay.commitments || []) {
+      const dd = mk("dd", undefined, "ev-code-row");
+      dd.append(mk("code", c.value));
+      if (/^[0-9a-f]{32,64}$/.test(c.value)) dd.append(copyBtn(c.value, "Copy", live));
+      dl5.append(mk("dt", c.label), dd);
+    }
+    for (const rv of sec.how_to_replay.reference_values || []) {
+      const dd = mk("dd");
+      dd.append(mk("code", rv.value));
+      dl5.append(mk("dt", rv.label), dd);
+    }
+    dl5.append(
+      mk("dt", "Omitted / redacted"),
+      mk("dd", undefined),
+    );
+    dl5.lastChild.append(mk("code", (red.omitted_fields || []).join(", ")));
+    dl5.append(
+      mk("dt", "Required offline artifacts"),
+      mk("dd", (sec.how_to_replay.required_offline_artifacts || []).join(", ")),
+    );
+    det.append(dl5);
+    const pre = mk("pre", sec.how_to_replay.replay_command, "ev-pre");
+    pre.tabIndex = 0;
+    det.append(pre);
+    det.append(copyBtn(sec.how_to_replay.replay_command, "Copy replay command", live));
+    det.append(mk("p", sec.how_to_replay.replay_note, "ev-meta"));
+    det.append(mk("p", "Canonical report digest (excluding report_sha256): " + report.report_sha256, "ev-meta ev-mono"));
+    s5.append(det);
+    wrap.append(s5);
+    wrap.append(live);
+
+    return wrap;
+  }
+
+  root.renderEvidenceReport = renderEvidenceReport;
+})(window);
+
+const examples={"collective":{"report":{"authoritative":false,"derived_only":true,"generator":{"locale":"en-US-fixed","template_id":"ailee-report-templates/1","template_sha256":"6920c9b56e50462b1f01d6860865ae1408e15bb81a75a920b295a93b3f4740a7","tool":"ailee-verify","tool_version":"2.6.0"},"provenance":{"driver":"collective","evaluation_policy":"standard","execution_mode":"archived_specimen","lifecycle_stage":null,"manifest_sha256":"c10494353614b6a8f63c0cda0feb0ac2bd77450984130fb3ad99da888244b5a5","native_error_code":null,"native_exit_code":0,"native_predicate":"bitcoin_inclusion_verified","native_predicate_value":true,"native_report_commitment":"6a6906131f50757e44ad10cd04937f810df4b9843d106de188b825c927bb895d","receipt_envelope_version":null,"reduced_policy":false,"replayed_this_action":false,"request_pin":null,"source_profile":"collective-interchange/1"},"redaction":{"contains_unverified_external_notes":false,"include_io_values":false,"include_url_paths":false,"omitted_fields":["raw_evidence_bytes","local_paths","session_tokens","tip_destination"],"profile":"shareable-redacted"},"report_sha256":"4b70ce4aa39b3adc80aa540640ca9f52f83580b26d4d1d82dd4db5bf7f581b05","sections":{"how_to_replay":{"commitments":[{"kind":"sha256","label":"Native report commitment","value":"6a6906131f50757e44ad10cd04937f810df4b9843d106de188b825c927bb895d"},{"kind":"sha256","label":"Policy pin","value":"9a58964ae186f59b668397261ff80832a9360b86593a3e8119d25d5e8c0e0cb9"},{"kind":"sha256","label":"Commitment pin","value":"a6370ad52ad70d1a4727e5ffa02d3c7e069a362642d323782b84f2da6006ca62"},{"kind":"sha256","label":"Review pin","value":"4fcd22a82759a64476b1576130560dc296576edaf911b56eed4a9474711efb1c"},{"kind":"block_hash","label":"Caller-supplied regtest tip","value":"650bd8a996a3e214b6299dc383fc695a2dd9b0413063860281e796d832a2c7c3"},{"kind":"txid","label":"Regtest txid (test network only)","value":"62112fbc2134f627579cf97c98bcd31804c13fae02d91137464184c467206cca"},{"kind":"block_hash","label":"Regtest anchor block hash","value":"3ddf10f86b4652239d9d0cd39c54587509869dc504a3910b281e9d3f406456f0"},{"kind":"sha256","label":"Manifest SHA-256","value":"c10494353614b6a8f63c0cda0feb0ac2bd77450984130fb3ad99da888244b5a5"}],"reference_values":[{"label":"Broadcast flag","literal_text":true,"value":"false"},{"label":"Modeled fee (simulation only, not real payment)","literal_text":true,"value":"234 vB at 2,000 msat/vB. Modeled fee 468 sat (ceiling 500 sat)"},{"label":"Modeled comparison (simulation only, not savings)","literal_text":true,"value":"separate 1,872 modeled sat vs shared 468 modeled sat (difference 1,404 modeled sat)"}],"replay_command":"ailee-verify verify-collective-package --plan ./plan --package ./package --policy-pin 9a58964ae186f59b668397261ff80832a9360b86593a3e8119d25d5e8c0e0cb9 --commitment-pin a6370ad52ad70d1a4727e5ffa02d3c7e069a362642d323782b84f2da6006ca62 --review-pin 4fcd22a82759a64476b1576130560dc296576edaf911b56eed4a9474711efb1c --regtest-proof ./inclusion --trusted-regtest-tip 650bd8a996a3e214b6299dc383fc695a2dd9b0413063860281e796d832a2c7c3","replay_note":"Obtain policy, commitment, review and any regtest tip pins independently of the package. Run offline from the evidence directory with the original pins. Compare the complete native JSON with the original result. The native commitment is SHA-256 of compact, recursively key-sorted UTF-8 JSON [\"ailee-service/2\",\"native-report\",RESULT] followed by one LF. To check the saved result with this candidate, run ailee-verify render-report --driver collective --native-report result.json --evaluation-policy standard --expected-report-commitment 6a6906131f50757e44ad10cd04937f810df4b9843d106de188b825c927bb895d. This checks the result digest only.","required_offline_artifacts":["plan","package","policy_pin, commitment_pin, review_pin (retained separately)","inclusion & trusted_regtest_tip (for regtest inclusion check)"]},"verified_finding":{"checks":[{"detail":"4 roster member(s) checked against policy and review pins.","id":"signature_consent","label":"Member P-256 signatures & consent limits","status":"pass"},{"detail":"16 scoped records across 4 unique payloads.","id":"prefix_replay","label":"Immutable transcript prefix replay","status":"pass"},{"detail":"Regtest test proof: 3 of 3 confirmations at caller-supplied regtest tip (NOT mainnet).","id":"regtest_inclusion","label":"Bitcoin regtest inclusion proof","status":"pass"},{"detail":"mainnet_anchored=false; broadcast=false; modeled fees are simulation figures only.","id":"mainnet_anchor","label":"Bitcoin mainnet anchor / real settlement","status":"not_checked"}],"status":"pass","summary":"4 members signed the plan. Replay covered 16 records and 4 distinct payloads."},"what_this_cannot_establish":{"epistemic_flags":{"bitcoin_anchor_verified":false,"bitcoin_finality_verified":false,"broadcast":false,"earnings_verified":false,"execution_verified":false,"freshness_verified":false,"funding_verified":false,"historical_capture_authenticated":false,"historical_time_verified":false,"independent_administration_verified":false,"live_freshness_verified":false,"mainnet_anchored":false,"operational_authority":false,"ownership_verified":false,"payment_verified":false,"pin_source_independence_verified":false,"publisher_claims_verified":false,"publisher_identity_verified":false,"settlement_verified":false},"limits":[{"id":"limit.collective.regtest_only","text":"Regtest inclusion is isolated test evidence only (mainnet_anchored=false). Modeled fee numbers are not real fees paid, savings, or earnings.","topic":"Regtest simulation & modeled fees"},{"id":"limit.collective.chain_selection","text":"Checking headers against a caller-supplied regtest tip does not verify global best-chain selection, consensus validity, or irreversible finality.","topic":"Chain selection & finality"},{"id":"limit.collective.freshness_exec","text":"Does not verify live freshness, external execution, independent administration, or operational authority.","topic":"Freshness, execution & independence"}]},"what_this_means":{"summary":"You can trace the group record to the supplied regtest tip. The agreed fee limits apply only to the simulation.","summary_id":"collective.pass.regtest_included"},"what_was_checked":{"items":[{"label":"Driver","value":"Collective inclusion (collective)"},{"label":"Roster & records","value":"4 members, 16 scoped records, 4 unique payloads"},{"label":"Evaluation policy","value":"standard"},{"label":"Regtest proof supplied","value":"Yes (isolated regtest)"},{"label":"Declared input size","value":"41,796 bytes"}],"summary":"The verifier checked member signatures and agreed fee limits, then replayed the simulated group records.","summary_id":"collective.scope.package"}},"verdict":{"boundary":"Bitcoin regtest is an isolated test network. This check establishes no mainnet finality, payment or independent operation.","evidence_basis":"Example from saved native output. The example carries no independent proof of origin.","headline":"The signed group record replayed successfully. Its fingerprint appears in the supplied Bitcoin test chain.","headline_id":"collective.pass.regtest_included","outcome":"Verified","policy_notice":null,"result_issued":true,"retry_permitted":false,"status":"pass"},"version":"ailee-evidence-report/1"},"sizes":{"inclusion":1054,"package":38753,"plan":1989},"manifest":{"driver":"collective","files":{"inclusion":"5cf323820e343dc3b9a7c294ea7e4cc2d528994b1451746531bdbd7c607c1875","package":"3bba9bb5f5803eb1ceed67eedd0ed59095021ba0f46253f90598b44ff388eec6","plan":"a7b3c6299605a01365033220e98776d9898e97ab1b2fe4e47d2f62a2e0a3ee9b"},"pins":{"commitment":"a6370ad52ad70d1a4727e5ffa02d3c7e069a362642d323782b84f2da6006ca62","policy":"9a58964ae186f59b668397261ff80832a9360b86593a3e8119d25d5e8c0e0cb9","review":"4fcd22a82759a64476b1576130560dc296576edaf911b56eed4a9474711efb1c","tip":"650bd8a996a3e214b6299dc383fc695a2dd9b0413063860281e796d832a2c7c3"}}},"custody":{"report":{"authoritative":false,"derived_only":true,"generator":{"locale":"en-US-fixed","template_id":"ailee-report-templates/1","template_sha256":"6920c9b56e50462b1f01d6860865ae1408e15bb81a75a920b295a93b3f4740a7","tool":"ailee-verify","tool_version":"2.6.0"},"provenance":{"driver":"custody","evaluation_policy":"standard","execution_mode":"archived_specimen","lifecycle_stage":null,"manifest_sha256":"2883a657b1b666c6842459133b7b4c7f0a00831abb1f24493f5e4ab11eed0fc7","native_error_code":null,"native_exit_code":0,"native_predicate":"custody_chain_verified","native_predicate_value":true,"native_report_commitment":"ee48aeea0f7a6945a8860c3a829b91c164121a2d4cbaa9bcc9126ce79f0c945d","receipt_envelope_version":null,"reduced_policy":false,"replayed_this_action":false,"request_pin":null,"source_profile":"ailee-continuity-receipt/1"},"redaction":{"contains_unverified_external_notes":false,"include_io_values":false,"include_url_paths":false,"omitted_fields":["raw_evidence_bytes","local_paths","session_tokens","tip_destination","custody_endpoints_and_routes","tls_and_bearer_credentials","raw_state_snapshots"],"profile":"shareable-redacted"},"report_sha256":"f8b01e35b4a57b6e7ae039f2b27e1c4beddc296141258e12761ce3207961c133","sections":{"how_to_replay":{"commitments":[{"kind":"sha256","label":"Native report commitment","value":"ee48aeea0f7a6945a8860c3a829b91c164121a2d4cbaa9bcc9126ce79f0c945d"},{"kind":"sha256","label":"Enrollment digest","value":"2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530"},{"kind":"sha256","label":"Retained record digest (seq 1)","value":"c96c8094f776b9d3fca4b03df64dd03fe7698f2f2324f997e45fd486da40dd2c"},{"kind":"sha256","label":"Head record digest (seq 3)","value":"cad92cf534a28ec0d202391651eb4dc7a25b23e7c5b5fe19d12be045defe1aa8"},{"kind":"sha256","label":"Run ID","value":"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be"},{"kind":"sha256","label":"Manifest SHA-256","value":"2883a657b1b666c6842459133b7b4c7f0a00831abb1f24493f5e4ab11eed0fc7"}],"reference_values":[{"label":"Custodian ID","literal_text":true,"value":"cust-fixture"},{"label":"Peer ID","literal_text":true,"value":"a"},{"label":"History ID","literal_text":true,"value":"0123456789abcdef0123456789abcdef"},{"label":"Terminal witness head count","literal_text":true,"value":"0"},{"label":"Terminal accepted head version","literal_text":true,"value":"0"}],"replay_command":"ailee-verify verify-custody-chain --receipts ./chain --custodian-key \"$CUSTODIAN_KEY\" --custodian-id cust-fixture --run-id acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be --peer-id a --enrollment-digest 2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530 --retained-seq 1 --retained-digest c96c8094f776b9d3fca4b03df64dd03fe7698f2f2324f997e45fd486da40dd2c --expected-head-seq 3 --expected-head-digest cad92cf534a28ec0d202391651eb4dc7a25b23e7c5b5fe19d12be045defe1aa8","replay_note":"Set CUSTODIAN_KEY to the independently retained 64-character hexadecimal public key. Check the anchor and any expected head against your separate records. Run offline from the evidence directory with the original pins. Compare the complete native JSON with the original result. The native commitment is SHA-256 of compact, recursively key-sorted UTF-8 JSON [\"ailee-service/2\",\"native-report\",RESULT] followed by one LF. To check the saved result with this candidate, run ailee-verify render-report --driver custody --native-report result.json --evaluation-policy standard --expected-report-commitment ee48aeea0f7a6945a8860c3a829b91c164121a2d4cbaa9bcc9126ce79f0c945d. This checks the result digest only.","required_offline_artifacts":["chain","custodian_key (retained separately)","enrollment_digest & retained anchor pins","expected_head_seq & expected_head_digest (if checking terminal head)"]},"verified_finding":{"checks":[{"detail":"Sequence 1 anchored to retained digest.","id":"retained_anchor","label":"Retained anchor receipt matched","status":"pass"},{"detail":"3 receipt(s) verified (2 extension step(s)).","id":"chain_linkage","label":"Signed consecutive chain linkage","status":"pass"},{"detail":"Sequence 3 matched expected_head_digest.","id":"expected_head","label":"Expected terminal head pin","status":"pass"},{"detail":"Chain check verifies signed linkage only; underlying state bytes were not replayed.","id":"transition_semantics","label":"State-byte transition semantics replay","status":"not_checked"},{"detail":"Offline check cannot confirm newer receipts do not exist.","id":"latest_head_live","label":"Live custodian latest head","status":"not_checked"}],"status":"pass","summary":"3 signed receipts link the retained record to the supplied end of the chain."},"what_this_cannot_establish":{"epistemic_flags":{"bitcoin_anchor_verified":false,"bitcoin_finality_verified":false,"earnings_verified":false,"exact_execution_time_verified":false,"execution_verified":false,"funding_verified":false,"global_non_equivocation":false,"historical_capture_authenticated":false,"historical_execution_verified":false,"historical_time_verified":false,"history_complete":false,"independence_proven":false,"independent_administration_verified":false,"latest_head_proven":false,"live_freshness_verified":false,"local_execution_authorized":false,"operational_authority":false,"ownership_verified":false,"payment_verified":false,"pin_source_independence_verified":false,"publisher_claims_verified":false,"publisher_identity_verified":false,"rollback_against_joint_compromise":false,"settlement_verified":false,"transition_semantics_verified":false},"limits":[{"id":"limit.custody.physical_live","text":"Cannot prove which device holds the signing key today or whether head_seq is still the latest receipt.","topic":"Physical custody & live head"},{"id":"limit.custody.semantics","text":"Checks signed chain linkage only; underlying state bytes were not replayed by verify-custody-chain.","topic":"Transition semantics"},{"id":"limit.custody.rollback","text":"Cannot detect rollback or conflicting forks if signing roles collude or are jointly compromised.","topic":"Joint compromise & equivocation"},{"id":"limit.custody.execution_bitcoin","text":"Does not verify execution, exact timing, complete history, independent administration, or Bitcoin finality.","topic":"Execution, timing & Bitcoin finality"}]},"what_this_means":{"summary":"You can trace the signed records from your saved starting point to the expected endpoint without a break in the chain.","summary_id":"custody.pass.anchored_to_head"},"what_was_checked":{"items":[{"label":"Driver","value":"Custody chain (custody)"},{"label":"Sequence span","value":"seq 1 to seq 3 (3 receipts)"},{"label":"Evaluation policy","value":"standard"},{"label":"Expected head pin supplied","value":"Yes"},{"label":"Declared input size","value":"9,412 bytes"}],"summary":"The verifier checked signatures, sequence numbers and links between receipts starting at the retained record.","summary_id":"custody.scope.chain"}},"verdict":{"boundary":"Signed links cannot establish ownership, the latest global state or the accuracy of the records.","evidence_basis":"Example from saved native output. The example carries no independent proof of origin.","headline":"The signed chain links record 1 to the expected record 3.","headline_id":"custody.pass.anchored_to_head","outcome":"Verified","policy_notice":null,"result_issued":true,"retry_permitted":false,"status":"pass"},"version":"ailee-evidence-report/1"},"sizes":{"chain":9412},"manifest":{"driver":"custody","files":{"chain":"dd331d1b7393987354c312770cb29470426e33dfc377732d625d3a0fee9b7b00"},"pins":{"custodian_id":"cust-fixture","custodian_key":"2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12","enrollment_digest":"2791bd4394efbf10623f3cd301dc57f37ff18ff2a806b2c013403e85bc62c530","expected_head_digest":"cad92cf534a28ec0d202391651eb4dc7a25b23e7c5b5fe19d12be045defe1aa8","expected_head_seq":"3","peer_id":"a","retained_digest":"c96c8094f776b9d3fca4b03df64dd03fe7698f2f2324f997e45fd486da40dd2c","retained_seq":"1","run_id":"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be"}}},"history":{"report":{"authoritative":false,"derived_only":true,"generator":{"locale":"en-US-fixed","template_id":"ailee-report-templates/1","template_sha256":"6920c9b56e50462b1f01d6860865ae1408e15bb81a75a920b295a93b3f4740a7","tool":"ailee-verify","tool_version":"2.6.0"},"provenance":{"driver":"history","evaluation_policy":"standard","execution_mode":"archived_specimen","lifecycle_stage":null,"manifest_sha256":"8267c3dc6e2a9004b22db6c305fcf42ccf59981c7452cbb76091517b5fe08075","native_error_code":null,"native_exit_code":0,"native_predicate":"replay_verified","native_predicate_value":true,"native_report_commitment":"cb3985f1dade7c7b6d1fad6a59e5845dd6a4c571ed24f45fb98196b33dd9b00b","receipt_envelope_version":null,"reduced_policy":false,"replayed_this_action":false,"request_pin":null,"source_profile":"ailee-history-interchange/1"},"redaction":{"contains_unverified_external_notes":false,"include_io_values":false,"include_url_paths":false,"omitted_fields":["raw_evidence_bytes","local_paths","session_tokens","tip_destination","history_io_values","history_nonces"],"profile":"shareable-redacted"},"report_sha256":"3b506b56a50533ba9b8ac0d1b6259a27dae198965096f6c4c4ba638e85df9ed2","sections":{"how_to_replay":{"commitments":[{"kind":"sha256","label":"Native report commitment","value":"cb3985f1dade7c7b6d1fad6a59e5845dd6a4c571ed24f45fb98196b33dd9b00b"},{"kind":"sha256","label":"Package SHA-256","value":"470aa002c5ef36b01feeabc92a2329121fb0ede39c22fd6b7fe64914087a8970"},{"kind":"sha256","label":"Trust file SHA-256","value":"52a5a3744d69f4837263884622e62e52e0400db5fea9ecea7d54d44385909f94"},{"kind":"sha256","label":"Policy digest","value":"193d836739972aa7604a10482b47b6b576a8624ffd5c689ad25c5b0bcbe02258"},{"kind":"sha256","label":"Manifest digest","value":"4fc290ae0fe02bffcd9dc9a4cbdb530dafc786e1b14599abe5e04f2b8fc00c8e"},{"kind":"sha256","label":"Head event digest","value":"01f62c92b2606192b3bb433ddb38e8f4926824c5f6d4189cae1dc41301862a16"},{"kind":"sha256","label":"Checkpoint digest","value":"b408e7732566071de781bae351057d2aef2ce49e8c0a66983e662cc665fed233"},{"kind":"sha256","label":"Role key ID (root_kid)","value":"633b33df10b65c9fdf63e09b4ba7dbd4b44928987845ccd4a6f3ae9f2b2a4685"},{"kind":"sha256","label":"Role key ID (issuer_kid)","value":"fa0a476a584370f54e0486c9a4c37afccf7dc092c5329b16434da2757cf4d2a8"},{"kind":"sha256","label":"Role key ID (executor_kid)","value":"ca57e5a047cf266e5deae7c0bd54839c9174bf7803f342add12c9391e5a14d43"},{"kind":"ed25519_pub","label":"Pinned witness public key","value":"64b3007f462bd72363961d75151428ddcab9ad04eced009cebd2396f2d59d198"},{"kind":"sha256","label":"Manifest SHA-256","value":"8267c3dc6e2a9004b22db6c305fcf42ccf59981c7452cbb76091517b5fe08075"},{"kind":"sha256","label":"Event 1 module SHA-256","value":"f61fd62f57c41269c3c23f360eeaf1090b1db9c38651106674d48bc65dba88ba"},{"kind":"sha256","label":"Event 2 module SHA-256","value":"887740eb3ee4bdebda9e3c13e06046464ae634f6e66cb537acb5fd2131ed2cf0"}],"reference_values":[{"label":"History ID","literal_text":true,"value":"a1b2c3d4e5f60718293a4b5c6d7e8f90"},{"label":"Profile","literal_text":true,"value":"ailee-runtime-execution/operator-v1"},{"label":"Network label","literal_text":true,"value":"synthetic-offline"},{"label":"Epoch","literal_text":true,"value":"1"},{"label":"Event 1 operation","literal_text":true,"value":"add (declared node 24.3.0)"},{"label":"Event 2 operation","literal_text":true,"value":"mul (declared node 24.3.0)"}],"replay_command":"ailee-verify verify-history-interchange --package ./history --history-id a1b2c3d4e5f60718293a4b5c6d7e8f90 --trust ./trust --trust-sha256 52a5a3744d69f4837263884622e62e52e0400db5fea9ecea7d54d44385909f94 --witness-key 64b3007f462bd72363961d75151428ddcab9ad04eced009cebd2396f2d59d198","replay_note":"Confirm the trust digest and any witness, prior checkpoint or tip pins separately. Changing pins changes the scope. Run offline from the evidence directory with the original pins. Compare the complete native JSON with the original result. The native commitment is SHA-256 of compact, recursively key-sorted UTF-8 JSON [\"ailee-service/2\",\"native-report\",RESULT] followed by one LF. To check the saved result with this candidate, run ailee-verify render-report --driver history --native-report result.json --evaluation-policy standard --expected-report-commitment cb3985f1dade7c7b6d1fad6a59e5845dd6a4c571ed24f45fb98196b33dd9b00b. This checks the result digest only.","required_offline_artifacts":["history","trust","history_id (retained separately)","trust_sha256 (retained separately)","witness key, prior checkpoint and Bitcoin tip only if shown in the command"]},"verified_finding":{"checks":[{"detail":"2 event(s) linked sequentially under pinned policy.","id":"prefix_linked","label":"Signed hash chain linkage","status":"pass"},{"detail":"2 of 2 assertion output(s) matched local replay.","id":"deterministic_replay","label":"Deterministic event replay","status":"pass"},{"detail":"Embedded witness signature matched caller-supplied witness key.","id":"witness_signature","label":"Witness checkpoint signature","status":"pass"},{"detail":"Native retained_relation: unpinned.","id":"retained_head_relation","label":"Continuity with retained prior checkpoint","status":"not_checked"},{"detail":"No Bitcoin anchor proof was supplied.","id":"bitcoin_anchor","label":"Bitcoin checkpoint anchor","status":"not_checked"},{"detail":"omitted_suffix=unknown; time_evidence=missing.","id":"completeness","label":"Complete history / omitted suffix","status":"not_checked"}],"status":"pass","summary":"All 2 supplied events linked and reproduced their reported outputs."},"what_this_cannot_establish":{"epistemic_flags":{"bitcoin_anchor_verified":false,"bitcoin_finality_verified":false,"complete_through_retained_head":false,"earnings_verified":false,"execution_verified":false,"funding_verified":false,"global_non_equivocation":false,"historical_capture_authenticated":false,"historical_execution_verified":false,"historical_time_verified":false,"history_complete":false,"independence_proven":false,"independent_administration_verified":false,"live_freshness_verified":false,"local_execution_authorized":false,"operational_authority":false,"ownership_verified":false,"payment_verified":false,"pin_source_independence_verified":false,"publisher_claims_verified":false,"publisher_identity_verified":false,"settlement_verified":false},"limits":[{"id":"limit.history.completeness","text":"Does not prove this package contains every event; later or omitted events remain unknown.","topic":"Completeness & omission"},{"id":"limit.history.equivocation","text":"A valid witness signature here cannot rule out a conflicting checkpoint signed for another recipient.","topic":"Global non-equivocation"},{"id":"limit.history.execution","text":"Local deterministic replay confirms byte math only, not where, when, or on what runtime the event originally ran.","topic":"Historical & physical execution"},{"id":"limit.history.anchor_authority","text":"Does not authorize local execution, prove independent administration, or verify a Bitcoin anchor unless separately pinned.","topic":"Bitcoin anchor, authority & independence"}]},"what_this_means":{"summary":"You can reproduce the listed results and tie the checkpoint to the supplied witness key. Later events may exist.","summary_id":"history.pass.replayed_with_witness"},"what_was_checked":{"items":[{"label":"Driver","value":"History replay (history)"},{"label":"Events checked","value":"2"},{"label":"Profile / network label","value":"ailee-runtime-execution/operator-v1 / synthetic-offline"},{"label":"Evaluation policy","value":"standard"},{"label":"Witness pin supplied","value":"Yes (pinned key)"},{"label":"Raw input/output hex","value":"Omitted (shareable-redacted)"},{"label":"Declared input size","value":"4,443 bytes"}],"summary":"The verifier checked the signed event sequence against the supplied trust file and replayed the recorded calculations.","summary_id":"history.scope.interchange"}},"verdict":{"boundary":"The record alone cannot establish whether events are missing or when the work ran.","evidence_basis":"Example from saved native output. The example carries no independent proof of origin.","headline":"Replay matched all 2 supplied events. The witness signature matched the supplied key.","headline_id":"history.pass.replayed_with_witness","outcome":"Verified","policy_notice":null,"result_issued":true,"retry_permitted":false,"status":"pass"},"version":"ailee-evidence-report/1"},"sizes":{"history":4103,"trust":340},"manifest":{"driver":"history","files":{"history":"470aa002c5ef36b01feeabc92a2329121fb0ede39c22fd6b7fe64914087a8970","trust":"52a5a3744d69f4837263884622e62e52e0400db5fea9ecea7d54d44385909f94"},"pins":{"history_id":"a1b2c3d4e5f60718293a4b5c6d7e8f90","trust_sha256":"52a5a3744d69f4837263884622e62e52e0400db5fea9ecea7d54d44385909f94","witness_key":"64b3007f462bd72363961d75151428ddcab9ad04eced009cebd2396f2d59d198"}}},"reuse":{"report":{"authoritative":false,"derived_only":true,"generator":{"locale":"en-US-fixed","template_id":"ailee-report-templates/1","template_sha256":"6920c9b56e50462b1f01d6860865ae1408e15bb81a75a920b295a93b3f4740a7","tool":"ailee-verify","tool_version":"2.6.0"},"provenance":{"driver":"reuse","evaluation_policy":"standard","execution_mode":"archived_specimen","lifecycle_stage":null,"manifest_sha256":"7cbc86bcff6463825a3e4a1180681a900f16e47a832a3ccc05f6f068d9074793","native_error_code":null,"native_exit_code":0,"native_predicate":"local_deterministic_output_matched","native_predicate_value":true,"native_report_commitment":"de9a03d75d2e569c8d3fae36cd16ef5ba8acfe9ed6678d6b9946db3738ba9050","receipt_envelope_version":null,"reduced_policy":false,"replayed_this_action":false,"request_pin":null,"source_profile":"ailee-web-computation-assessment/1"},"redaction":{"contains_unverified_external_notes":false,"include_io_values":false,"include_url_paths":false,"omitted_fields":["raw_evidence_bytes","local_paths","session_tokens","tip_destination","url_paths_and_query_strings","byte_histogram","remote_ip","tls_leaf_certificate_sha256"],"profile":"shareable-redacted"},"report_sha256":"5251dab04b987106a8d87d1cf0b59e326a74478e4cc8d82322e8c2c6c40e4827","sections":{"how_to_replay":{"commitments":[{"kind":"sha256","label":"Native report commitment","value":"de9a03d75d2e569c8d3fae36cd16ef5ba8acfe9ed6678d6b9946db3738ba9050"},{"kind":"sha256","label":"Expected body SHA-256","value":"9a350283a06d9e921275fcb4cd35281698b248521cce9f6a686e419ca55275cd"},{"kind":"sha256","label":"Observation SHA-256","value":"3ef8ef218a9b7720760e08df453176162d03b780c4678729c1237e6694cde88f"},{"kind":"sha256","label":"Policy SHA-256","value":"8592a3b15cee7e9b737d66ccbf3bb3672712b26f0331bd838dfb7737e57799a8"},{"kind":"sha256","label":"Request SHA-256","value":"44ffd73ca83bf7aa1fd9b238deec81f5f761bea5712fe7cda55bac3394a105d5"},{"kind":"sha256","label":"Result SHA-256","value":"bcb143a587739750da7b51446f49a9f73603b2c1f75507bc75b439ffcba355f4"},{"kind":"sha256","label":"Receipt SHA-256","value":"684f9e7e9a035f274d5b7829e904bb3aaa7a8e2aa7a01ab137e2b5f383c2f174"},{"kind":"sha256","label":"Chunk root SHA-256","value":"86ee22b35c76e9f808abff0812237ae53556877c9b44190bdae701971dc3f23e"},{"kind":"sha256","label":"Manifest SHA-256","value":"7cbc86bcff6463825a3e4a1180681a900f16e47a832a3ccc05f6f068d9074793"}],"reference_values":[{"label":"Recorded hostname (path/query omitted)","literal_text":true,"value":"calintio.com"},{"label":"Claimed snapshot time (unverified UTC)","literal_text":true,"value":"2026-12-29T03:22:34Z"},{"label":"Workload","literal_text":true,"value":"ailee-web-byte-profile/1"},{"label":"Body bytes","literal_text":true,"value":"68,584"},{"label":"Chunk bytes / count","literal_text":true,"value":"4,096 B / 17 chunks"},{"label":"Valid UTF-8","literal_text":true,"value":"true"}],"replay_command":"ailee-verify verify-web-computation --snapshot ./snapshot --receipt ./receipt --expected-sha256 9a350283a06d9e921275fcb4cd35281698b248521cce9f6a686e419ca55275cd --chunk-bytes 4096","replay_note":"The 256-entry byte histogram is never expanded into shareable text; verify result_sha256 by replaying locally. Run offline from the evidence directory with the original pins. Compare the complete native JSON with the original result. The native commitment is SHA-256 of compact, recursively key-sorted UTF-8 JSON [\"ailee-service/2\",\"native-report\",RESULT] followed by one LF. To check the saved result with this candidate, run ailee-verify render-report --driver reuse --native-report result.json --evaluation-policy standard --expected-report-commitment de9a03d75d2e569c8d3fae36cd16ef5ba8acfe9ed6678d6b9946db3738ba9050. This checks the result digest only.","required_offline_artifacts":["snapshot","receipt","expected-sha256 (retained separately)","chunk-bytes"]},"verified_finding":{"checks":[{"detail":"68,584 bytes rehashed internally.","id":"snapshot_body_digest","label":"Snapshot body digest consistency","status":"pass"},{"detail":"Snapshot body matched caller-supplied expected-sha256.","id":"independent_body_pin","label":"Independent expected body SHA-256 pin","status":"pass"},{"detail":"17 chunks of up to 4,096 bytes. Valid UTF-8 = true. Distinct byte values = 108.","id":"deterministic_replay","label":"Deterministic byte-profile reproduction","status":"pass"},{"detail":"Local replay never verifies who originally computed the receipt.","id":"remote_executor","label":"Original remote executor identity","status":"not_checked"},{"detail":"No power measurement was performed.","id":"energy_effect","label":"Energy or hardware cost savings","status":"not_checked"}],"status":"pass","summary":"The byte profile for 68,584 bytes matched the saved receipt."},"what_this_cannot_establish":{"epistemic_flags":{"bitcoin_anchor_verified":false,"bitcoin_finality_verified":false,"dual_clock_execution_history_verified":false,"earnings_verified":false,"energy_effect_measured":false,"funding_verified":false,"historical_capture_authenticated":false,"historical_time_verified":false,"independent_administration_verified":false,"live_freshness_verified":false,"operational_authority":false,"original_remote_execution_verified":false,"ownership_verified":false,"payment_verified":false,"pin_source_independence_verified":false,"publisher_claims_verified":false,"publisher_identity_verified":false,"settlement_verified":false},"limits":[{"id":"limit.reuse.executor","text":"Reproducing the output locally proves byte consistency only, not who originally executed the calculation.","topic":"Original remote executor"},{"id":"limit.reuse.energy","text":"Does not measure power, joules, hardware cost, or net energy savings.","topic":"Energy & compute claims"},{"id":"limit.reuse.snapshot","text":"Snapshot hostname, timestamp, TLS claim, and content accuracy are unauthenticated offline metadata.","topic":"Snapshot provenance, freshness & truth"},{"id":"limit.reuse.history","text":"No dual-clock execution history, independent administration, or Bitcoin anchor is verified here.","topic":"Execution history & Bitcoin anchor"}]},"what_this_means":{"summary":"You can reproduce the recorded result using the saved bytes that match the expected fingerprint.","summary_id":"reuse.pass.replayed"},"what_was_checked":{"items":[{"label":"Driver","value":"Computation replay (reuse)"},{"label":"Workload","value":"ailee-web-byte-profile/1"},{"label":"Input snapshot body","value":"68,584 bytes (chunk 4,096 B)"},{"label":"Evaluation policy","value":"standard"},{"label":"Replayed this action (native)","value":"true"},{"label":"Byte histogram","value":"Omitted (shareable-redacted; committed by result_sha256)"},{"label":"Declared input size","value":"95,568 bytes"}],"summary":"The verifier recalculated the byte statistics and fingerprints of a saved page and compared them with the receipt.","summary_id":"reuse.scope.byte_profile"}},"verdict":{"boundary":"A matching computation cannot establish the source of the bytes, the truth of the page or who ran it first.","evidence_basis":"Example from saved native output. The example carries no independent proof of origin.","headline":"The calculation matched the receipt for all 68,584 bytes across 17 chunks.","headline_id":"reuse.pass.replayed","outcome":"Verified","policy_notice":null,"result_issued":true,"retry_permitted":false,"status":"pass"},"version":"ailee-evidence-report/1"},"sizes":{"receipt":3466,"snapshot":92102},"manifest":{"driver":"reuse","files":{"receipt":"ea12c29305fe5a33f2052c18a7fdec5ff3348258b8fd4454f7a82daa9471db81","snapshot":"da18c1ec4d3a6151ce282499507daee23b5ca12d6313e38177a8ddf3ee1a0619"},"pins":{"body":"9a350283a06d9e921275fcb4cd35281698b248521cce9f6a686e419ca55275cd","chunk":"4096"}}},"web":{"report":{"authoritative":false,"derived_only":true,"generator":{"locale":"en-US-fixed","template_id":"ailee-report-templates/1","template_sha256":"6920c9b56e50462b1f01d6860865ae1408e15bb81a75a920b295a93b3f4740a7","tool":"ailee-verify","tool_version":"2.6.0"},"provenance":{"driver":"web","evaluation_policy":"standard","execution_mode":"archived_specimen","lifecycle_stage":null,"manifest_sha256":"f5b8348983af9b0f1904fdcacd97a1701284aeb2607c34e94eb4c7d1888eaaa3","native_error_code":null,"native_exit_code":0,"native_predicate":"graph_verified","native_predicate_value":true,"native_report_commitment":"45d0ea80b228ceb7a7d85b65fd5d141c672e233fff978546b8a1f123d96a07ec","receipt_envelope_version":null,"reduced_policy":false,"replayed_this_action":false,"request_pin":null,"source_profile":"ailee-web-graph/1"},"redaction":{"contains_unverified_external_notes":false,"include_io_values":false,"include_url_paths":false,"omitted_fields":["raw_evidence_bytes","local_paths","session_tokens","tip_destination","url_paths_and_query_strings"],"profile":"shareable-redacted"},"report_sha256":"bf8c662fd50312ff6ef63de5b8737d7982bbc93b18ca2c06ce4dd1e75933eff1","sections":{"how_to_replay":{"commitments":[{"kind":"sha256","label":"Native report commitment","value":"45d0ea80b228ceb7a7d85b65fd5d141c672e233fff978546b8a1f123d96a07ec"},{"kind":"sha256","label":"Graph commitment (expected_graph_sha256)","value":"bf53c3869aa59bf5f12f3dc823c36245f96efd6d3cf8aab3030f10d2ba114ece"},{"kind":"sha256","label":"Manifest SHA-256","value":"f5b8348983af9b0f1904fdcacd97a1701284aeb2607c34e94eb4c7d1888eaaa3"},{"kind":"sha256","label":"Expected package SHA-256 (mirror)","value":"0ce04a77cdc6a952bdee2362d0025ce0a87afbea0e0048293a7090d95444ff18"},{"kind":"sha256","label":"Body SHA-256 (mirror)","value":"92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796"},{"kind":"sha256","label":"Computation receipt SHA-256 (mirror)","value":"7b5ab914aedb58a808936c0d914cca18d1b9f3f9d1296836196efea43e9f4f3d"},{"kind":"sha256","label":"Expected package SHA-256 (origin)","value":"2c9a7f76286fd918a377d0da98e812554f1199865260f1b72ad0b8ffa66a4d78"},{"kind":"sha256","label":"Body SHA-256 (origin)","value":"92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796"},{"kind":"sha256","label":"Computation receipt SHA-256 (origin)","value":"7b5ab914aedb58a808936c0d914cca18d1b9f3f9d1296836196efea43e9f4f3d"},{"kind":"sha256","label":"Comparison link SHA-256 (mirror \u003c-> origin)","value":"98b52e002415456b5d1983335c32844c2462b71dabccc6e10a175c84d39b1661"}],"reference_values":[{"label":"Recorded hostname (mirror, path/query omitted)","literal_text":true,"value":"mirror.example.org"},{"label":"Recorded body size (mirror)","literal_text":true,"value":"64 bytes"},{"label":"Recorded hostname (origin, path/query omitted)","literal_text":true,"value":"example.org"},{"label":"Recorded body size (origin)","literal_text":true,"value":"64 bytes"}],"replay_command":"ailee-verify verify-web-graph --graph ./graph --pins ./policies --package mirror=./mirror --package origin=./origin --expected-graph-sha256 bf53c3869aa59bf5f12f3dc823c36245f96efd6d3cf8aab3030f10d2ba114ece","replay_note":"Replace placeholder paths with your retained local files. Obtain expected_graph_sha256 separately from the graph itself. Run offline from the evidence directory with the original pins. Compare the complete native JSON with the original result. The native commitment is SHA-256 of compact, recursively key-sorted UTF-8 JSON [\"ailee-service/2\",\"native-report\",RESULT] followed by one LF. To check the saved result with this candidate, run ailee-verify render-report --driver web --native-report result.json --evaluation-policy standard --expected-report-commitment 45d0ea80b228ceb7a7d85b65fd5d141c672e233fff978546b8a1f123d96a07ec. This checks the result digest only.","required_offline_artifacts":["graph","policies","mirror","origin","expected_graph_sha256 (retained separately)"]},"verified_finding":{"checks":[{"detail":"Supplied graph matched expected_graph_sha256.","id":"graph_commitment","label":"Graph commitment matched","status":"pass"},{"detail":"Verified 64 bytes; receipt replayed.","id":"node.mirror","label":"Package mirror & byte-profile receipt","status":"pass"},{"detail":"Verified 64 bytes; receipt replayed.","id":"node.origin","label":"Package origin & byte-profile receipt","status":"pass"},{"detail":"Archived bodies match byte for byte; recorded URLs differ; observation metadata differ; receipts match.","id":"link.mirror_origin","label":"Comparison link (mirror vs origin)","status":"pass"},{"detail":"No network request was made.","id":"live_freshness","label":"Live website freshness","status":"not_checked"},{"detail":"No Bitcoin anchor proof was verified for this graph.","id":"bitcoin_anchor","label":"Separate digest binding only","status":"not_checked"}],"status":"pass","summary":"Verified 2 of 2 packages and 1 of 1 links under policy standard."},"what_this_cannot_establish":{"epistemic_flags":{"bitcoin_anchor_verified":false,"bitcoin_finality_verified":false,"earnings_verified":false,"funding_verified":false,"historical_capture_authenticated":false,"historical_time_verified":false,"independent_administration_verified":false,"live_freshness_verified":false,"operational_authority":false,"original_remote_execution_verified":false,"ownership_verified":false,"payment_verified":false,"physical_execution_verified":false,"pin_source_independence_verified":false,"publisher_claims_verified":false,"publisher_identity_verified":false,"settlement_verified":false},"limits":[{"id":"limit.web.live_freshness","text":"Does not check whether any listed host serves these bytes today or remains reachable.","topic":"Live freshness"},{"id":"limit.web.publisher_truth","text":"Identical archived copies can both be wrong or originate from the same source; publisher identity and content accuracy are unverified.","topic":"Publisher identity & factual truth"},{"id":"limit.web.historical_capture","text":"Offline snapshots do not authenticate the original HTTPS/TLS session or when the capture occurred.","topic":"Historical capture & time"},{"id":"limit.web.independence","text":"Does not establish who created the snapshots, whether pins came from independent sources, or any remote/physical execution.","topic":"Provenance, execution & independent administration"},{"id":"limit.web.bitcoin","text":"No Bitcoin anchor, best-chain selection, or finality is established by this comparison graph.","topic":"Bitcoin anchoring & finality"}]},"what_this_means":{"summary":"You can use either saved copy when you need those exact response bytes. The live pages may have changed.","summary_id":"web.pass.bodies_match"},"what_was_checked":{"items":[{"label":"Driver","value":"Web comparison (web)"},{"label":"Package count","value":"Packages 2 \u00b7 Links 1"},{"label":"Evaluation policy","value":"standard"},{"label":"Network access","value":"None (offline verification)"},{"label":"Declared input size","value":"9,667 bytes"},{"label":"Archived body sizes","value":"origin 64 B; mirror 64 B"}],"summary":"The verifier checked the saved packages against the supplied fingerprints and compared the bytes of verified copies.","summary_id":"web.scope.graph"}},"verdict":{"boundary":"Archived bytes cannot establish who published them, whether they are current or whether the content is true.","evidence_basis":"Example from saved native output. The example carries no independent proof of origin.","headline":"The two archived pages contain exactly the same bytes. The recorded URLs differ.","headline_id":"web.pass.bodies_match","outcome":"Verified","policy_notice":null,"result_issued":true,"retry_permitted":false,"status":"pass"},"version":"ailee-evidence-report/1"},"sizes":{"graph":367,"mirror":4290,"origin":4283,"policies":727},"manifest":{"driver":"web","files":{"graph":"c0ee090166ace76106534dfc20855dd66a4d8901883703b9346d9b9917afdbf7","mirror":"afc056f17ddff0bb7327de58357bdfab9d850b936b10a5ac6d193eeba1524434","origin":"a9d6f8392be89ac48b0f45930bdb62dc4c69104fc488d5f4ba9c7ada1866628c","policies":"9cbbda5ba95e51e26fde692c66c3b8cdfabb3eade61b9b7c2ede614fc3d03e97"},"pins":{"graph":"bf53c3869aa59bf5f12f3dc823c36245f96efd6d3cf8aab3030f10d2ba114ece"}}}};
+
+const $ = id => document.getElementById(id);
+let step = 0;
+function el(tag,value) {
+  const n = document.createElement(tag);
+  n.textContent = value;
+  return n;
+}
+function draw(n,focus=true){
+  step=n;
+  const data=examples[$("service").value], files=data.manifest.files;
+  document.querySelectorAll("li").forEach((node,i)=>i===n?node.setAttribute("aria-current","step"):node.removeAttribute("aria-current"));
+  $("phase").textContent=["Free check","Example accepted","Archived result"][n];
+  $("title").textContent=["What would you like to check?","Share these files?","What the check found"][n];
+  $("intro").textContent=[
+    "Your paired operator reviews the request first. You decide whether to share the files after acceptance.",
+    "In a private session, the operator has reserved capacity. Sharing sends the exact files below. You cannot recall them. The operator must still approve the run.",
+    "This example uses a saved AILEE Verify 2.6 report. In the pilot, your device checks the signed receipt and repeats the verification before showing a result."
+  ][n];
+  $("question").hidden=n!==0;
+  $("scope").hidden=n===2;
+  $("bundle").replaceChildren();
+  const total=Object.values(data.sizes).reduce((a,b)=>a+b,0);
+  for(const [key,size] of [...Object.entries(data.sizes),["Total",total]]){
+    const row=el("div","");row.className="row";
+    row.append(el("dt",key),el("dd",size.toLocaleString("en-US")+" bytes"));
+    $("bundle").append(row);
+  }
+  $("pins").open=false;
+  $("fields").replaceChildren();
+  for(const [key,v] of [...Object.entries(files),...Object.entries(data.manifest.pins)]){
+    $("fields").append(el("dt",key),el("dd",v));
+  }
+  $("okay").checked=false;
+  $("consent").textContent=n===0?"Request a review of the check type, names, size, file digests and policy pins. Keep the files on my device.":"I have permission to share these files with the paired operator for this check.";
+  $("go").disabled=n!==2;
+  $("go").textContent=["Preview request","Preview file sharing","Try another check"][n];
+  $("back").hidden=n!==1;
+  $("answer").replaceChildren();
+  if(n===2) $("answer").append(renderEvidenceReport(data.report));
+  if(focus) $("title").focus();
+}
+$("okay").onchange=()=>{$("go").disabled=!$("okay").checked};
+$("service").onchange=()=>draw(0,false);
+$("go").onclick=()=>{if(step===2||$("okay").checked)draw((step+1)%3)};
+$("back").onclick=()=>draw(0);
+draw(0,false);
+</script></body></html>

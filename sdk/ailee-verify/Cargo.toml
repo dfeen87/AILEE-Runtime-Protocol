@@ -1,7 +1,7 @@
 [package]
 name = "ailee-verify"
-# Independent verifier version track; 2.6.0 adds derived reporting while Runtime 51.0.0 and spec/v1 stay unchanged.
-version = "2.6.0"
+# Independent verifier version track; 2.7.0 releases the separate private-connectivity beta while native verification, Runtime 51.0.0 and spec/v1 stay unchanged.
+version = "2.7.0"
 edition = "2021"
 license = "MIT"
 description = "Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs."

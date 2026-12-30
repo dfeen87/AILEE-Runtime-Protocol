@@ -32,6 +32,39 @@ def peer(role):
     return ROLES[1 - ROLES.index(role)]
 
 
+def initial_state(role):
+    return dict(
+        stage="off" if role == "operator" else "waiting",
+        revision=0,
+        seq=0,
+        received=0,
+        cursor=0,
+        outbox=[],
+        chain=[],
+        used={},
+        attempts=[],
+        archive={},
+        offer=None,
+    )
+
+
+def stage_choices(folder_root, custom=None):
+    catalog = parse((HERE / "catalog.json").read_bytes())
+    sources = {k: (HERE / "fixtures" / k, v["manifest"]) for k, v in catalog.items()}
+    if custom:
+        path = custom / "manifest.json"
+        require(path.stat().st_size <= 8192, "Manifest too large")
+        m = parse(path.read_bytes())
+        sources = {m["driver"]: (custom / "evidence", m)}
+    choices = {}
+    for k, (folder, m) in sources.items():
+        native_manifest(m)
+        data, size = collect(folder, m)
+        choices[k] = dict(manifest=m, bytes=size, example=not custom)
+        atomic(folder_root / (k + ".json"), encode(data))
+    return choices
+
+
 def provision(root, url, custom=None):
     """Local provisioning substitutes for two independent exchanges of public pins."""
     require(not any((root / role).exists() for role in ROLES), "Incomplete setup. Preserve this folder.")
@@ -58,33 +91,9 @@ def provision(root, url, custom=None):
             peer=other.sign_pub_hex,
             peer_enc=other.enc_pub_hex,
         )
-        state = dict(
-            stage="off" if role == "operator" else "waiting",
-            revision=0,
-            seq=0,
-            received=0,
-            cursor=0,
-            outbox=[],
-            chain=[],
-            used={},
-            attempts=[],
-            archive={},
-            offer=None,
-        )
+        state = initial_state(role)
         if role == "customer":
-            catalog = parse((HERE / "catalog.json").read_bytes())
-            sources = {k: (HERE / "fixtures" / k, v["manifest"]) for k, v in catalog.items()}
-            if custom:
-                path = custom / "manifest.json"
-                require(path.stat().st_size <= 8192, "Manifest too large")
-                m = parse(path.read_bytes())
-                sources = {m["driver"]: (custom / "evidence", m)}
-            config["choices"] = {}
-            for k, (folder, m) in sources.items():
-                native_manifest(m)
-                data, size = collect(folder, m)
-                config["choices"][k] = dict(manifest=m, bytes=size, example=not custom)
-                atomic(root / role / (k + ".json"), encode(data))
+            config["choices"] = stage_choices(root / role, custom)
         atomic(root / role / "config.json", encode(config))
         atomic(root / role / "state.json", encode(state))
     atomic(root / "paired", encode(pins))
@@ -141,7 +150,13 @@ class Endpoint:
     def save(self, s, change=True):
         if change:
             s["revision"] += 1
+        self.persist(s)
+
+    def persist(self, s):
         atomic(self.folder / "state.json", encode(s))
+
+    def execute(self, job, files):
+        return verify_native(job, files)
 
     def originals(self, job):
         dr = job["manifest"]["driver"]
@@ -337,7 +352,7 @@ class Endpoint:
                     s["stage"] = "running"
                     self.save(s)
                     try:
-                        report = verify_native(job, s["files"])
+                        report = self.execute(job, s["files"])
                         result = seal(
                             self.identity,
                             "delivery",
