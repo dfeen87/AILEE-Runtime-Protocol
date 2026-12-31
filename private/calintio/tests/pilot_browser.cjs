@@ -56,7 +56,7 @@ async function save(id,name) {
   return JSON.parse(fs.readFileSync(file(name)));
 }
 async function main(){
-  browser=await chromium.launch({channel:"chrome",headless:true});
+  browser=await chromium.launch((process.env.AILEE_TEST_CHROME ? {executablePath:process.env.AILEE_TEST_CHROME,headless:true} : {channel:"chrome",headless:true}));
   Object.assign(report,{chrome:browser.version(),playwright:require("playwright/package.json").version,axe:require("axe-core/package.json").version});
   op = await context("operator");
   cu = await context("customer");
@@ -87,6 +87,9 @@ async function main(){
   await cu.getByText(/Waiting for your paired operator/).waitFor();
   assert(!new URL(cu.url()).hash && !new URL(op.url()).hash);
   await audit(cu,"waiting",true);
+  await op.getByRole("heading",{name:"Operator readiness"}).waitFor();
+  await op.getByText(/customer presence unknown/).waitFor();
+  assert((await op.locator("body").innerText()).includes("Launcher manifest matched"));
   await audit(op,"off",true);
   assert(await action("settings").first().isVisible());
   await op.locator("#profile").click();
@@ -97,13 +100,13 @@ async function main(){
   await action("settings").click();
   setup.push("open services");
   const names=["history","web","custody","reuse","collective"];
-  for (const name of names) {
-    await op.locator("#"+name).check();
-    setup.push("offer "+name);
-  }
+  assert.equal(await op.locator('[name="driver"]:checked').count(),0);
+  await op.locator("#allChecks").press("Enter");
+  setup.push("select all and set five checks");
+  for (const name of names) assert(await op.locator("#"+name).isChecked());
   assert.equal(await op.locator("#destination").count(),0);
-  await op.locator("#jobs").fill("5");
-  setup.push("set checks to five");
+  assert.equal(await op.locator("#jobs").inputValue(),"5");
+  assert.equal(report.requests.length,0);
   assert.equal(await op.locator("#budget").inputValue(),"262144");
   assert.equal(await op.locator("#limit").inputValue(),"262144");
   await audit(op,"offer",true);
@@ -111,8 +114,10 @@ async function main(){
   setup.push("review offer");
   await commit();
   setup.push("confirm offer");
+  await op.getByText(/0\/5 reserved/).waitFor();
+  await audit(op,"readiness",true);
   report.offerSetup=setup;
-  assert.equal(setup.length,9);
+  assert.equal(setup.length,4);
   await action("inbox").click();
   await cu.locator("#request").waitFor();
   await action("pause").click();
@@ -130,7 +135,7 @@ async function main(){
   await cu.locator("#request").waitFor();
   assert.equal(await cu.locator("#consent").isChecked(),false);
   assert.equal(report.requests.filter(([role])=>role==="customer").length,0);
-  console.log("PASS waiting, separate roles, scrubbed address bars, 9 offer controls, pause, resume, disconnect, reconnect without consent");
+  console.log("PASS waiting, separate roles, scrubbed address bars, 4 offer controls, pause, resume, disconnect, reconnect without consent");
   for (const [i,name] of names.entries()) {
     const steps=[];
     if (i) await cu.locator("#again").click();

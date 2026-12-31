@@ -24,7 +24,11 @@ def journey(out, cancel=False):
         p = Pilot(root, SimpleNamespace(remote=port, server_address=("127.0.0.1", port)))
         stack.callback(p.close)
         env = dict(os.environ, HOME=str(root), AILEE_HOME=str(root / "unused"))
-        cmd = [CLI, "serve", "--case", root/OP, "--port", str(port)]
+        installed = os.getenv("AILEE_TEST_CARGO_BIN")
+        if installed:
+            (root/"Downloads").mkdir()
+            (root/"Downloads/Ready").symlink_to(HERE.parent, target_is_directory=True)
+        cmd = [installed or CLI, "serve", "--case", root/OP, "--port", str(port)]
 
         def launch():
             proc = subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -36,6 +40,9 @@ def journey(out, cancel=False):
                 proc.stdout.close()
                 proc.stdin.close()
             stack.callback(close)
+            if installed:
+                read(proc,"4  Use once")
+                proc.stdin.write(b"4\n")
             return proc
 
         op = launch()
@@ -74,6 +81,13 @@ def journey(out, cancel=False):
         else:
             step("1", "A", "ENABLE")
         offer = p.until(CU, "available")["offer"]
+        human = subprocess.check_output([installed or CLI,"operator-status","--human","--case",root/OP,
+                                         "--companion", HERE],env=env).decode()
+        assert "0/5 reserved" in human and "customer presence unknown" in human and "1 slot max" in human, human
+        assert not (root/".ailee-terminal").exists()
+        print("PASS live operator-status --human, explicit case, limits, customer presence unknown, no saved configuration")
+        if installed:
+            print("PASS standalone Cargo install, visible kit choice, private case, offer and manual confirmations")
         assert set(offer["drivers"]) == set(CAT) and offer["jobs"] == 5
         assert offer["limit"] == offer["budget"] == 262144 and offer["capacity"] == 1
         assert offer["fee_sat"] == 0 and offer["destination_hash"] is None
@@ -203,7 +217,7 @@ def tty():
                 read(op, "Start ")
                 os.write(master, b"1\n")
                 read(op, "Waiting for the customer")
-                root = home/"Library/Application Support/AILEE Private Pilot"
+                root = home/("AILEE Cases" if sys.platform=="linux" else "Library/Application Support")/"AILEE Private Pilot"
                 assert len(list((root/OP).glob("case-*"))) == 1
                 p = Pilot(home, SimpleNamespace(server_address=("127.0.0.1",port)))
                 stack.callback(p.close)

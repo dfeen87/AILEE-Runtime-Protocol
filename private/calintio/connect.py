@@ -3,6 +3,9 @@ import argparse
 import fcntl
 import http.client
 import os
+import json
+import listing_link
+from platform_support import case_parent
 from pathlib import Path
 import secrets
 import signal
@@ -18,7 +21,7 @@ from connected_service import Customer, PrivateCenter, Provider
 from control_center import ACTIONS, Dashboard, DrainingServer, check_engine, check_private
 from free import FreeHandler, serve
 from pilot_worker import run as start_worker
-from free_protocol import number
+from free_protocol import number, fingerprint
 from pairing import bootstrap, compare_prompt
 from premium import atomic, digest, encode, parse, require
 from reporting import FORMATS
@@ -27,7 +30,7 @@ LIVE = ".pilot-session"
 
 
 @contextmanager
-def session(root, role, port, custom=None, stop=None, confirm=compare_prompt):
+def session(root, role, port, custom=None, stop=None, confirm=compare_prompt, *, link=None, regtest_tips=False):
     version = check_engine()
     stop = stop or threading.Event()
     require(role in ("customer", "operator") and (not custom or role == "customer"), "Check role or input.")
@@ -40,7 +43,7 @@ def session(root, role, port, custom=None, stop=None, confirm=compare_prompt):
         lock = stack.enter_context((root / "lock").open("a"))
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         wake = threading.Event()
-        folder, url, restored = bootstrap(root, role, port, custom, stack, stop, confirm, wake)
+        folder, url, restored = bootstrap(root, role, port, custom, stack, stop, confirm, wake, link)
         operator = role == "operator"
         actor = (Provider if operator else Customer)(folder, url)
         actor.wake = wake
@@ -49,7 +52,7 @@ def session(root, role, port, custom=None, stop=None, confirm=compare_prompt):
         stack.callback(server.server_close)
         server.actor = actor
         if operator:
-            server.center = PrivateCenter(root, actor, version, stop)
+            server.center = PrivateCenter(root, actor, version, stop, regtest_tips=regtest_tips)
             server.center.restored = restored
             server.center.snapshot()
         else:
@@ -80,6 +83,28 @@ def terminal(args):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
     try:
         action = args.action
+        if action == "compare":
+            # Only authenticated local reads. Customer receipt() replays the original files.
+            def read(route):
+                conn.request("GET", route, headers=headers)
+                response = conn.getresponse()
+                data = response.read()
+                require(response.status == 200, "Comparison unavailable. Review the local case.")
+                return parse(data)
+            state = read("/state")
+            operator = live["role"] == "operator"
+            pins = sorted(state["receipts"] if operator else state["saved"])
+            require(pins, "No completed deliveries here. Check both roles.")
+            rows = []
+            for pin in pins:
+                chain = read("/receipt/" + digest(pin))
+                require(fingerprint(chain[1]) == pin, "Receipt does not match this request.")
+                rows.append(dict(driver=chain[1]["body"]["manifest"]["driver"], sha256=fingerprint(chain)))
+            require(read("/state")["revision"] == state["revision"], "Case changed. Compare again.")
+            summary = dict(role=live["role"], checked="signed delivery" if operator else "local replay",
+                           set_sha256=fingerprint(rows), receipts=rows)
+            print(json.dumps(summary, indent=2))
+            return
         if action == "status":
             conn.request("GET", "/state", headers=headers)
         elif action in ("report", "receipt"):
@@ -108,7 +133,7 @@ def terminal(args):
 
 
 def guided_case(role, choose=None):
-    base = Path.home() / "Library/Application Support/AILEE Private Pilot"
+    base = case_parent("AILEE Private Pilot")
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     check_private(base)
     parent = base / role
@@ -140,15 +165,24 @@ def main():
         cmd.add_argument("--case", type=Path, help="Private role folder. Omit for guided setup and recovery.")
         cmd.add_argument("--port", type=int, default=8787, help="Local relay or local tunnel port")
         cmd.add_argument("--no-open", action="store_true")
+        if role == "operator":
+            cmd.add_argument("--listing", type=Path, help="Link your exported free listing to this private case.")
+            cmd.add_argument("--identity", type=Path, help="Original signing folder. Requires explicit LINK.")
+            cmd.add_argument("--regtest-tips", action="store_true", help="Allow optional test-only details, no wallet.")
         if role == "customer":
+            cmd.add_argument("--provider", help="Independent listing public key for an approved private route")
+            cmd.add_argument("--published", action="store_true", help="Also check this issuer on GitHub Pages over HTTPS")
+            cmd.add_argument("--feed", type=Path, help="Also require an exact match in a saved issuer feed")
+            cmd.add_argument("--calintio", action="store_true", help="Select the private route in Calintio on this computer")
             cmd.add_argument("--input", type=Path, help="New case only. Folder with manifest.json and evidence/")
-    guide = commands.add_parser("serve", help="Guided operator terminal for this Mac")
+    guide = commands.add_parser("serve", help="Guided operator terminal for this computer")
     guide.add_argument("--case", type=Path)
     guide.add_argument("--port", type=int, default=8787)
+    guide.add_argument("--regtest-tips", action="store_true")
     ctl = commands.add_parser("control")
     ctl.add_argument("--case", type=Path, required=True)
     ctl.add_argument("action", help="stop is operator-only. Use Control-C to end the customer.", choices=("status", "enable", *ACTIONS, "request", "release", "again",
-                                        "receipt", "report", "stop"))
+                                        "receipt", "report", "compare", "stop"))
     ctl.add_argument("--revision", type=int)
     ctl.add_argument("--request", help="Current full pin from status, when present")
     ctl.add_argument("--consent", action="store_true")
@@ -162,9 +196,21 @@ def main():
         return start(args, guided_case, session)
     if args.role == "control":
         return terminal(args)
+    link = None
+    if args.role == "operator":
+        require(bool(args.listing) == bool(args.identity), "Provide both --listing and --identity.")
+        if args.listing:
+            link = listing_link.select_operator(args.listing, args.identity,
+                lambda: input("Type LINK to sign this introduction or Enter to cancel.\n").strip() == "LINK")
+    else:
+        if args.calintio:
+            from customer_start import select
+            require(not (args.provider or args.published or args.feed), "Choose one source in Calintio.")
+            args.port, args.provider, args.published = select(args.port)
+        link = listing_link.select_customer(args.provider, args.published, args.feed)
     print("1 of 4   Private pilot  /  " + args.role.title())
     print("Only this role runs here. Keep this terminal open. Control-C stops it.")
-    print("Loopback only on port", args.port, "· use separate terminals for this rehearsal.")
+    print("Loopback only on port", args.port, "· use only an approved private route.")
     choose, confirm = None, compare_prompt
     if sys.stdin.isatty():
         # Share the step controls without changing the pairing protocol.
@@ -193,7 +239,7 @@ def main():
             raise KeyboardInterrupt
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, shutdown)
-    with session(args.case, args.role, args.port, getattr(args, "input", None), stop, confirm=confirm) as server:
+    with session(args.case, args.role, args.port, getattr(args, "input", None), stop, confirm=confirm, link=link, regtest_tips=getattr(args, "regtest_tips", False)) as server:
         waiting = False
         view = server.actor.view()
         print("4 of 4   Local controls ready. Pairing alone never approves a job.")

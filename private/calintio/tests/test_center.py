@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_free import ADDR
 
 import control_center as cc
+import platform_support
 import free_service
 from free import lab
 from premium import BIN, HERE, atomic, call, encode, parse
@@ -251,7 +252,7 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.op.view()["reserved"], 1)
 
     def test_bad_engine_and_altered_saved_request_fail_closed(self):
-        with patch.object(cc, "ENGINE", "0" * 64), self.assertRaisesRegex(ValueError, "verifier"):
+        with patch.dict(platform_support.PINS, {}, clear=True), self.assertRaisesRegex(ValueError, "verifier"):
             self.offer()
         self.offer()
         self.customer("request", driver="web")

@@ -110,11 +110,16 @@ fn setup_identity(
         let network = validated(
             input,
             out,
-            "Network (regtest for practice, or mainnet): ",
+            "Identity network · 1 regtest for practice, 2 mainnet for the public directory.\nFree listing setup does not access Bitcoin or a wallet.\nNetwork (regtest for practice, or mainnet): ",
             16,
-            |v| net(v).is_ok(),
+            |v| matches!(v,"1"|"2") || net(v).is_ok(),
             "Choose regtest or mainnet. No identity created",
         )?;
+        let network = match network.as_str() {
+            "1" => "regtest",
+            "2" => "mainnet",
+            v => v,
+        };
         writeln!(
             out,
             "New operator {principal} ({network})\n  {}",
@@ -137,7 +142,7 @@ fn setup_identity(
             book::home()? == path,
             "AILEE_HOME changed. Check the path and start again",
         )?;
-        let identity = Book::init(principal, network).map_err(|_| "Could not initialize AILEE_HOME. Check available space, parent permissions and whether the directory already exists. Preserve any existing files.")?;
+        let identity = Book::init(principal, network.to_owned()).map_err(|_| "Could not initialize AILEE_HOME. Check available space, parent permissions and whether the directory already exists. Preserve any existing files.")?;
         writeln!(out, "Private operator identity created. Keep the folder safe.\nUse ailee-verify onboard to resume.")?;
         current = status()?;
         check(
@@ -216,12 +221,12 @@ fn setup_identity(
 const DIRECTORY: &str = "https://dfeen87.github.io/AILEE-Service-Directory/feed.json";
 const MENU: &str = "
 AILEE VERIFY  /  Operator dashboard                         Local beta
-On this Mac
- 1. View status and last directory check
+On this computer
+ 1. View status and last directory check        Readiness checklist
  2. Resume or set up a local identity
  4. Review local reward records                 Payment research only
 
-Private pairing  /  one customer on this Mac
+Private pairing  /  one customer via a private route
 12. Serve free checks in this terminal     S    ailee-verify serve
  9. Open AILEE Operator Control Center          Find or launch the companion
 
@@ -230,11 +235,11 @@ Offline evidence and signed files
 10. Customer services                      C    Prepare or replay a comparison
 11. Service Inbox                          I    Inspect orders and receipts
 
-Public listings  /  separate from private pairing
+Public listings  /  link a free offer with S then 4
  3. Check the public directory                  HTTPS with confirmation
  5. Check a saved directory                     Offline
  6. Learn how listings work
- 7. Sign a listing and save it locally
+ 7. Sign a listing and save it locally        Free or priced
 
 H Help    0 / X Exit";
 
@@ -272,6 +277,74 @@ Request replacement before expiry. Duplicate keys invalidate the feed."
         "To stop listing, request removal and skip renewal. Copies may persist.
 Existing agreements remain separate."
     )?;
+    Ok(())
+}
+
+fn checklist(
+    out: &mut impl Write,
+    s: Option<&Value>,
+    kit: Option<&Path>,
+    case: Option<&Path>,
+) -> Result<()> {
+    use crate::{control_window as cw, explorer::terminal_text};
+    writeln!(out, "\nOperator readiness  /  Private checks")?;
+    match s {
+        Some(s) if s["identity_initialized"]==true => writeln!(out,"[OK] Signing identity · {} ({})",terminal_text(s["operator"].as_str().unwrap_or("")),s["network"].as_str().unwrap_or(""))?,
+        Some(_) => writeln!(out,"[Optional] No signing identity selected. Dashboard 2 → 1 resumes one. Unlisted pairs use case keys.")?,
+        None => writeln!(out,"[Check] Signing identity unavailable. Preserve the original folder and journal. Dashboard 2 → 1 rechecks them.")?,
+    }
+    let root = cw::current(kit);
+    match &root {
+        Ok(path) => writeln!(
+            out,
+            "[OK] Companion manifest and paired verifier matched · {}",
+            display_path(path)
+        )?,
+        Err(e) => writeln!(
+            out,
+            "[Setup] {} Choose S in dashboard or run ailee-verify serve to locate Ready.",
+            terminal_text(e)
+        )?,
+    }
+    let py = cw::python();
+    match &py {
+        Ok((_, version)) => writeln!(out, "[OK] {version}")?,
+        Err(e) => writeln!(out, "[Setup] {} Choose S for setup.", terminal_text(e))?,
+    }
+    writeln!(out,"[Local] Terminal serving needs no browser. Use a local browser for graphical controls.\n[Optional] Directory · 5 checks a saved feed, 3 requests HTTPS confirmation, 7 signs a local file. A published listing cannot establish customer presence.")?;
+    let mut observed = false;
+    if let Some(case) = case {
+        if let (Ok(path), Ok((py, _))) = (&root, &py) {
+            match cw::case_lines(path, py, case) {
+                Ok(rows) => {
+                    for (label, text) in rows {
+                        writeln!(
+                            out,
+                            "  {} · {}",
+                            terminal_text(&label),
+                            terminal_text(&text)
+                        )?;
+                    }
+                    observed = true;
+                }
+                Err(e) => writeln!(out, "[Check] {e}")?,
+            }
+        }
+    }
+    if !observed {
+        writeln!(out,"[Private] No open case inspected. S → 1 opens or resumes a pair. Compare all four groups and confirm on both sides.\n[Services] Live offers unknown. After pairing choose 1 for web, history, custody, reuse or collective.\n[Limits] One active job, up to 5 reservations, 262,144 bytes each and 1,048,576 total per case. Review before ENABLE.")?;
+    }
+    writeln!(out,"Every request needs approval. No public dispatch, wallet access or payment verification.\n")?;
+    Ok(())
+}
+
+pub fn human(kit: Option<&Path>, case: Option<&Path>, out: &mut impl Write) -> Result<()> {
+    let identity = terminal_status();
+    checklist(out, identity.as_ref().ok(), kit, case)?;
+    DirectoryState::NotChecked.display(out, None)?;
+    if let Ok(s) = identity {
+        summary(out, &s)?;
+    }
     Ok(())
 }
 
@@ -419,11 +492,19 @@ fn dashboard_loop(
                 "12" | "s" | "serve" => {
                     writeln!(out, "Opening the private operator. X returns here. Each role consents separately.")?;
                     out.flush()?;
+                    if interactive {
+                        let Some((found, _)) =
+                            crate::control_window::guide(companion.as_deref(), input, out)?
+                        else {
+                            return Err(Back.into());
+                        };
+                        companion = Some(found);
+                    }
                     match crate::control_window::from_dashboard(companion.as_deref(), port, "serve")
                     {
                         Err(err) => writeln!(
                             out,
-                            "{}\nUse 9 to select the verified Guided kit.",
+                            "{}\nUse 9 to select the matching Ready kit.",
                             crate::explorer::terminal_text(&err)
                         )?,
                         Ok(()) => writeln!(out, "Back at the operator dashboard.")?,
@@ -431,7 +512,9 @@ fn dashboard_loop(
                 }
                 "1" => {
                     writeln!(out,"\nOperator status  /  Local records\nPrivate pairing has separate cases. Use S to check a case.")?;
-                    match status() {
+                    let record = status();
+                    checklist(out, record.as_ref().ok(), companion.as_deref(), None)?;
+                    match record {
                         Ok(s) => {
                             summary(out, &s)?;
                             if s["identity_initialized"] == true {
@@ -521,7 +604,7 @@ Check expiration now or at a time you specify."
                             )?;
                             return Ok(());
                         }
-                        discovery::plan_url(DIRECTORY, &local_path, unix_now()?)
+                        discovery::dashboard_plan(None, DIRECTORY, &local_path, unix_now()?)
                     } else {
                         let Some(path) =
                             prompt(input, out, "Saved signed feed file (JSON): ", 4096)?
@@ -556,7 +639,12 @@ Check expiration now or at a time you specify."
                             writeln!(out, "Invalid reference time. Use whole Unix seconds. Previous observation cleared.")?;
                             return Ok(());
                         };
-                        discovery::plan_signed(Path::new(&path), &local_path, at)
+                        discovery::dashboard_plan(
+                            Some(Path::new(&path)),
+                            DIRECTORY,
+                            &local_path,
+                            at,
+                        )
                     };
                     let checked_at = unix_now()?;
                     match result {
@@ -733,48 +821,81 @@ pub(super) fn input_file(
 }
 
 fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
-    let current = status().unwrap_or(Value::Null);
+    let mut current = status().unwrap_or(Value::Null);
     if current["identity_initialized"] != true {
-        writeln!(out, "Listing export  /  Local file only\nChoose 2 to resume or create the identity that will sign the listing.\nFor private free checks, use S directly.")?;
-        return Ok(());
+        writeln!(out, "Listing export  /  Local file only\nA service identity signs the listing. Choose 2 on the dashboard to set one up, or use 1 below.\nFor unlisted private free checks, use S directly.")?;
+        if menu_choice(input,out,"1  Select a signing identity now and return to this listing\nIdentity (0 Back): ",1,"Directory signatures need a local identity. Unlisted pairs use separate case keys. No wallet or account is required.")?.is_none() {return Ok(())}
+        select_identity(input, out)?;
+        current = status().unwrap_or(Value::Null);
+        if current["identity_initialized"] != true {
+            return Ok(());
+        }
     }
     writeln!(
         out,
-        "Listing export  /  Local file only\nYou will review prices, capacity and expiry before signing. No upload."
+        "Listing export  /  Local file only\n1  Free verification for all selected drivers  (no required compensation)\n2  Historical indicative quotes in sats\n0  Back    H Help    X Exit\nReview capacity and expiry before signing. No upload."
     )?;
     writeln!(
         out,
         "Drivers: history, custody, web, reuse, collective. Example: history,web.\n{CONTROLS}"
     )?;
-    let selected = validated(
+    // A driver list at the first prompt keeps the pre-existing priced script syntax.
+    let first = prompt(
         input,
         out,
-        "Comma-separated drivers: ",
+        "Choose 1 or 2 (legacy driver list for quotes): ",
         64,
-        |v| {
-            let mut chosen = Vec::new();
-            for d in v.split(',').map(str::trim) {
-                if !matches!(d, "history" | "custody" | "web" | "reuse" | "collective")
-                    || chosen.contains(&d)
-                {
-                    return false;
-                }
-                chosen.push(d);
+    )?
+    .ok_or(Exit)?;
+    let free = first == "1" || first.eq_ignore_ascii_case("free");
+    let valid_drivers = |v: &str| {
+        let mut chosen = Vec::new();
+        for d in v.split(',').map(str::trim) {
+            if !matches!(d, "history" | "custody" | "web" | "reuse" | "collective")
+                || chosen.contains(&d)
+            {
+                return false;
             }
-            true
-        },
-        "invalid or duplicate driver. List each driver once, for example history,web",
-    )?;
+            chosen.push(d);
+        }
+        true
+    };
+    let reason = "invalid or duplicate driver. List each driver once, for example history,web";
+    let selected = if free || first == "2" {
+        validated(
+            input,
+            out,
+            "Comma-separated drivers: ",
+            64,
+            valid_drivers,
+            reason,
+        )?
+    } else if valid_drivers(&first) {
+        first
+    } else {
+        if std::io::stdin().is_terminal() {
+            writeln!(
+                out,
+                "Choose 1 for free or 2 for quotes. Reopen 7 to try again."
+            )?;
+            return Ok(());
+        }
+        return Err(reason.into());
+    };
     let chosen = selected.split(',').map(str::trim);
     let mut offers = Vec::new();
     for driver in chosen {
-        let quote = whole(
-            input,
-            out,
-            &format!("Indicative satoshis per {driver} job (positive whole number): "),
-            16,
-            MONEY,
-        )?;
+        let quote = if free {
+            0
+        } else {
+            whole(
+                input,
+                out,
+                &format!("Indicative satoshis per {driver} job (positive whole number): "),
+                16,
+                MONEY,
+            )?
+        };
         offers.push((driver.to_owned(), quote));
     }
     let capacity = whole(input, out, "Combined available job slots (1-128): ", 3, 128)? as u16;
@@ -825,6 +946,9 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
         "Review: {capacity} combined slots, {hours} hours, network {}.",
         crate::explorer::terminal_text(current["network"].as_str().ok_or("network")?)
     )?;
+    if free {
+        writeln!(out,"FREE · Required fee 0 sat. Optional tips are separate, never required and excluded from this listing.\nA listing does not put you online. Use S then 4 with this file and signing folder to pair.")?;
+    }
     for (driver, quote) in &offers {
         writeln!(out, "  {driver}: {quote} sat per job")?;
     }
@@ -886,6 +1010,7 @@ enum DirectoryState {
         reference_time: u64,
         network: String,
         listings: u64,
+        providers: Value,
         proposed_providers: Vec<String>,
         proposals: Value,
         unmatched: usize,
@@ -916,6 +1041,7 @@ impl DirectoryState {
             listings: plan["authenticated_listing_count"]
                 .as_u64()
                 .ok_or("listing count")?,
+            providers: plan["dashboard_providers"].clone(),
             proposed_providers,
             proposals: json!({"matches":plan["matches"]}),
             unmatched: plan["unmatched"].as_array().ok_or("unmatched")?.len(),
@@ -933,6 +1059,7 @@ impl DirectoryState {
                 reference_time,
                 network,
                 listings,
+                providers,
                 proposed_providers,
                 unmatched,
                 ..
@@ -969,6 +1096,16 @@ impl DirectoryState {
                         .as_str()
                         .filter(|_| s["network"].as_str() == Some(network.as_str()));
                     if let Some(key) = key {
+                        match providers.as_array().and_then(|rows|rows.iter().find(|r|r["provider_id"]==key)){
+                            Some(row)=>{
+                                let expiry=row["expires_at"].as_u64().ok_or("invalid expiry")?;
+                                let state=if row["opt_in"]!=true {"opted out"} else if expiry<=*reference_time {"expired"} else if row["capacity"]==0 {"no capacity"} else {"listed"};
+                                let services:Vec<_>=row["offers"].as_array().ok_or("offers")?.iter().filter_map(|o|o["driver"].as_str()).collect();
+                                writeln!(out,"Selected identity · {state} in {source} at reference time · {} · capacity {} · expiry {expiry}",services.join(", "),row["capacity"])?;
+                                if expiry<=unix_now()? {writeln!(out,"Expiry has passed. Use 7 to prepare a fresh listing.")?;}
+                            }
+                            None=>writeln!(out,"Selected identity absent from this snapshot. Use 7 to sign a local listing.")?,
+                        }
                         let count = proposed_providers
                             .iter()
                             .filter(|p| p.as_str() == key)
@@ -1358,7 +1495,7 @@ pub fn terminal_status() -> Result<Value> {
 fn select_identity(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
     writeln!(
         out,
-        "\nLocal identity  /  Free checks need no setup\nChoose the private folder with operator and book.sqlite. Never paste keys."
+        "\nLocal identity  /  Free checks need no setup\nUnlisted private checks use case keys. A directory listing needs a signing identity.\nChoose the private folder with operator and book.sqlite. Never paste keys.\nIf you have used AILEE before, try 1 first. Use 2 only for a genuinely new identity."
     )?;
     writeln!(
         out,
@@ -1499,7 +1636,7 @@ fn companion_menu(
     out: &mut impl Write,
 ) -> Result<()> {
     use crate::control_window;
-    writeln!(out, "\nControl Center  /  Local beta on this Mac")?;
+    writeln!(out, "\nControl Center  /  Local private review")?;
     writeln!(out,"The companion runs a private case. For 1 or 2 the customer must consent\nin a separate terminal using the kit wrapper and pilot customer.")?;
     writeln!(
         out,
@@ -1511,7 +1648,7 @@ fn companion_menu(
         if locate {
             writeln!(
                 out,
-                "Choose the extracted Guided folder or its pilot subfolder.\n{CONTROLS}"
+                "Choose the extracted Ready folder or its pilot subfolder.\n{CONTROLS}"
             )?;
             let Some(line) = prompt(
                 input,
@@ -1525,7 +1662,7 @@ fn companion_menu(
             if matches!(line.as_str(), "" | "0" | "cancel" | "back") {
                 return Ok(());
             }
-            let candidate = PathBuf::from(line);
+            let candidate = control_window::folder(&line)?;
             match control_window::verified(Some(&candidate)) {
                 Ok(root) => *selected = Some(root),
                 Err(e) => {
@@ -1549,6 +1686,15 @@ fn companion_menu(
         };
         if show {
             writeln!(out, "Verified pilot files\n  {}", display_path(&root))?;
+            if !root.join("platform_support.py").is_file() {
+                writeln!(
+                    out,
+                    "Earlier companion. Choose 4 for the Ready kit before using 1 or 2."
+                )?;
+            }
+            if let Err(e) = control_window::python() {
+                writeln!(out, "{e} Return to S for guided setup.")?;
+            }
             writeln!(out,"1  Paired graphical operator (pilot operator)\n2  Guided terminal (serve)\n3  Older same-host graphical view (window)\n4  Locate a different kit\n5  Remember this verified folder for future terminals")?;
             show = false;
         }

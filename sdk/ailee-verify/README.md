@@ -1,10 +1,50 @@
-# `ailee-verify` (`v2.8.0`)
+# `ailee-verify` (`v2.9.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
 
-## 2.8.0 · Guided Operator Terminal
+## 2.9.0 · Connected free verification and cross-platform operator readiness
+
+AILEE Verify connects voluntary free service listings with a consent-based private request workflow. The private companion is now qualified on Apple Silicon macOS and Ubuntu 24.04 ARM64 (local virtual machine). The native Rust verifier and 2.6.0 paired engine remain separate. No account, wallet, deposit or required payment is needed for free verification.
+
+### Install and check readiness
+
+```sh
+cargo install ailee-verify --version 2.9.0 --locked
+ailee-verify --version
+ailee-verify operator-status --human
+ailee-verify dashboard
+```
+
+`operator-status` without `--human` retains machine-readable JSON. Option **1** gives the readiness checklist and next actions, **2** resumes an existing signing identity, **8 → 1** runs the offline tutorial, **9** opens the optional graphical Control Center and **12 / S** guides free checks. Existing commands and shortcuts remain supported.
+
+### Matching private beta kits
+
+Download the matching `Ready-macOS-arm64.zip` or `Ready-Linux-aarch64.zip` from [release assets](https://github.com/dfeen87/AILEE-Runtime-Protocol/releases/tag/ailee-verify-v2.9.0). Linux qualification is specifically Ubuntu 24.04 ARM64 with glibc 2.39. Other architectures and OS distributions are not qualified for paired operation. For private local rehearsal, verify the outer ZIP digest, extract the complete `Ready` folder and follow START-HERE.md:
+
+```sh
+# On macOS
+shasum -a 256 -c SHA256SUMS
+# On Ubuntu
+sha256sum -c SHA256SUMS
+./ailee-verify operator-status --human
+./ailee-verify dashboard
+```
+
+Python 3.11+ with SQLite, SSL and cryptography is required for the companion. A browser is optional for terminal serving but needed for graphical/customer controls. A fresh Cargo-installed CLI can run `ailee-verify serve` to locate the matching extracted companion. A detected Ready folder can be verified and used once; enter another folder if needed. No automatic download/install, wallet interaction or public exposure. Keep macOS protections enabled.
+
+### Guided operator and customer
+
+1. Choose **S → 1** to open or resume a private operator case. Choose **7 → 1** to export a zero-price signed listing if you have a signing identity; choosing free does not post it or accept work. The older indicative quoted listing path remains separate. Unlisted pairs need no identity setup.
+2. The customer opens `Start Connected Customer.command` on Mac or `./"Start Connected Customer.sh"` in Terminal on Ubuntu, chooses a private pair, and connects over the agreed loopback/private route. Both participants compare all four code groups and explicitly type **MATCH**.
+3. Operator chooses 1 for the offered service and limits, then **ENABLE**. Customer authorizes the metadata request. Operator inspects it and explicitly chooses **ACCEPT** (or declines). Acceptance reserves capacity even after cancellation.
+4. Customer separately authorizes evidence release. Operator re-reviews the scope and explicitly chooses **RUN** for a single bounded attempt. Keep both roles open until a signed receipt arrives and the customer replays it against the original inputs. No manual ZIP exchange.
+5. Preserve the signed receipt, original evidence and independent pins. Read the saved report or use the Control Center. To recover, reopen the original case folders with the original port. Never repeat uncertain work.
+
+A published listing describes offered capabilities and is not proof of a live customer connection, authorization, earnings or payment. **Only supervised local operation on macOS and Ubuntu ARM64 VM is qualified.** Separate physical machines, independent human administration, WAN/public remote dispatch, real tips and production relays remain unqualified. No change to Runtime 51, Wire Spec v1, native verification or Bitcoin anchoring semantics. See [2.9.0 release notes](RELEASE_NOTES_2.9.0.md).
+
+## 2.8.0 · Guided Operator Terminal (historical release)
 
 Start with a built-in sample, resume your existing operator identity, or
 offer free private checks from a single guided terminal. All twelve dashboard

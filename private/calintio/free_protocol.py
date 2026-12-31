@@ -303,6 +303,7 @@ def replay(chain, pins, files, request_hash):
 
 if __name__ == "__main__":
     import argparse
+    from platform_support import check_engine
 
     ap = argparse.ArgumentParser(
         description="Replay a saved verification against the original files and separately retained pins."
@@ -314,6 +315,7 @@ if __name__ == "__main__":
     ap.add_argument("--report-format",choices=("json","html","markdown","text"),
                     help="After signed replay, print a redacted derived report instead of the replay summary")
     a = ap.parse_args()
+    check_engine()
     pins = {k: digest(getattr(a, k)) for k in ("operator", "customer", "session")}
     require(a.receipt.stat().st_size <= 32768, "Receipt too large")
     records = parse(a.receipt.read_bytes())

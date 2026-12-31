@@ -259,8 +259,8 @@ pub(super) fn sign_provider(
         })
         .collect::<Result<Vec<_>>>()?;
     check(
-        capacity > 0 && !offers.is_empty() && offers.iter().all(|o| o.quote_sat > 0),
-        "positive capacity and quotes required for interactive opt-in",
+        capacity > 0 && !offers.is_empty(),
+        "positive capacity and at least one offer required",
     )?;
     let listing = Listing::Provider(Provider {
         provider_id: book.me.key.clone(),
@@ -286,7 +286,7 @@ fn sign_body(book: &Book, listing: Listing, issued_at: u64) -> Result<Value> {
 }
 
 pub fn plan_signed(feed: &Path, trusted: &Path, at: u64) -> Result<Value> {
-    plan_signed_listings(load(feed)?, recipient_trust(trusted)?, at)
+    plan_signed_listings(load(feed)?, recipient_trust(trusted)?, at, false)
 }
 
 /// One explicitly selected HTTPS feed; the existing web observation profile
@@ -296,19 +296,37 @@ pub fn plan_url(url: &str, trusted: &Path, at: u64) -> Result<Value> {
     // role pins from disk (or from the response) after the observation.
     let keys = recipient_trust(trusted)?;
     let capture = crate::web_observation::capture_url(url)?;
-    plan_capture(&capture, keys, at)
+    plan_capture(&capture, keys, at, false)
 }
 
 pub fn plan_snapshot(snapshot: &Path, pin: &str, trusted: &Path, at: u64) -> Result<Value> {
     check(digest(pin), "invalid expected content digest")?;
     let capture = crate::web_observation::load_snapshot(snapshot, Some(pin))?;
-    plan_capture(&capture, recipient_trust(trusted)?, at)
+    plan_capture(&capture, recipient_trust(trusted)?, at, false)
+}
+
+// Retain authenticated provider metadata for the local dashboard only.
+// Neither the discovery CLI nor the signed format gains any fields.
+pub(super) fn dashboard_plan(
+    feed: Option<&Path>,
+    url: &str,
+    trusted: &Path,
+    at: u64,
+) -> Result<Value> {
+    let keys = recipient_trust(trusted)?;
+    if let Some(path) = feed {
+        plan_signed_listings(load(path)?, keys, at, true)
+    } else {
+        let capture = crate::web_observation::capture_url(url)?;
+        plan_capture(&capture, keys, at, true)
+    }
 }
 
 fn plan_capture(
     capture: &crate::web_observation::WebCapture,
     keys: RecipientTrust,
     at: u64,
+    dashboard: bool,
 ) -> Result<Value> {
     let observation = &capture.report()["observation"];
     check(
@@ -322,7 +340,7 @@ fn plan_capture(
     )?;
     let (bytes, digest) = capture.content();
     let listings: Vec<SignedListing> = serde_json::from_slice(bytes)?;
-    let mut report = plan_signed_listings(listings, keys, at)?;
+    let mut report = plan_signed_listings(listings, keys, at, dashboard)?;
     report["feed_source"] = json!(capture.source());
     report["feed_body_sha256"] = json!(digest);
     report["feed_observation"] = capture.report().clone();
@@ -449,6 +467,7 @@ fn plan_signed_listings(
     listings: Vec<SignedListing>,
     keys: RecipientTrust,
     at: u64,
+    dashboard: bool,
 ) -> Result<Value> {
     let n = listings.len();
     let Authenticated {
@@ -457,6 +476,7 @@ fn plan_signed_listings(
         providers,
         request_sources,
     } = authenticate(listings, keys, at)?;
+    let snapshot = dashboard.then(|| json!(&providers));
     let mut report = match_catalogs(
         Requests {
             version: "ailee-request-catalog/1".into(),
@@ -469,6 +489,9 @@ fn plan_signed_listings(
         at,
     )?;
     report["catalog_authenticity_verified"] = json!(true);
+    if let Some(snapshot) = snapshot {
+        report["dashboard_providers"] = snapshot;
+    }
     report["authenticated_listing_count"] = json!(n);
     report["network"] = json!(network);
     report["pin_source_independence_verified"] = json!(false);
@@ -579,4 +602,139 @@ pub(super) fn publication_ad(
         offer.quote_sat,
         provider.expires_at,
     ))
+}
+
+// Countersign only the existing private introduction and the exact approved ad.
+// This never signs payloads, orders, evidence, offers or work authorizations.
+#[derive(clap::Args)]
+pub struct PairListing {
+    #[arg(long)]
+    introduction: std::path::PathBuf,
+    /// Independently checked service key, never sourced from the responding peer.
+    #[arg(long)]
+    provider: String,
+    #[arg(long, conflicts_with_all=["signature","published","feed"])]
+    sign: bool,
+    #[arg(long, required_unless_present = "sign")]
+    signature: Option<String>,
+    /// Compare to this issuer's current GitHub Pages feed over HTTPS.
+    #[arg(long, conflicts_with = "feed")]
+    published: bool,
+    /// Compare to a saved issuer feed. This cannot establish live publication.
+    #[arg(long)]
+    feed: Option<std::path::PathBuf>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Card {
+    service: String,
+    transport: String,
+    enc: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Introduction {
+    profile: String,
+    session: String,
+    operator: Card,
+    until: u64,
+    listing: SignedListing,
+}
+
+impl PairListing {
+    pub(super) fn evaluate(self) -> Result<Value> {
+        let intro: Introduction =
+            serde_json::from_slice(&super::read_bounded(&self.introduction, 32768, false)?)?;
+        let b = &intro.listing.body;
+        let now = super::onboarding::unix_now()?;
+        validate_body(b)?;
+        let Listing::Provider(p) = &b.listing else {
+            return Err("provider listing required".into());
+        };
+        check(
+            b.issuer_key == self.provider
+                && b.issued_at <= now
+                && p.opt_in
+                && p.capacity > 0
+                && !p.offers.is_empty()
+                && p.offers.iter().all(|o| o.quote_sat == 0),
+            "expected pinned, opted-in, free provider",
+        )?;
+        verify(&self.provider, LISTING_LABEL, b, &intro.listing.signature)?;
+        let card = &intro.operator;
+        let mut keys = BTreeSet::new();
+        check(
+            intro.profile == "calintio/private-free-pair/1"
+                && digest(&intro.session)
+                && [&card.service, &card.transport, &card.enc, &self.provider]
+                    .into_iter()
+                    .all(|k| digest(k) && keys.insert(k))
+                && now < intro.until
+                && intro.until <= p.expires_at
+                && intro.until <= now + 7320,
+            "invalid pairing keys, profile or lifetime",
+        )?;
+        const LABEL: &str = "private-free-pair/1/listing";
+        if self.sign {
+            return Book::inspect(|book| {
+                check(
+                    book.me.key == self.provider && book.me.network == b.network,
+                    "wrong listing identity",
+                )?;
+                Ok(json!({"signature":book.sign(LABEL,&intro)?}))
+            });
+        }
+        verify(
+            &self.provider,
+            LABEL,
+            &intro,
+            self.signature.as_deref().ok_or("missing signature")?,
+        )?;
+        let compare = |bytes: &[u8]| -> Result<()> {
+            let [record]: [SignedListing; 1] = serde_json::from_slice(bytes)?;
+            check(
+                value(&record)? == value(&intro.listing)?,
+                "issuer feed differs from pairing",
+            )
+        };
+        let source = if self.published {
+            check(
+                b.network == "mainnet",
+                "public directory namespace required",
+            )?;
+            let url = format!(
+                "https://dfeen87.github.io/AILEE-Service-Directory/issuers/{}.json",
+                self.provider
+            );
+            let capture = crate::web_observation::capture_url(&url)?;
+            let report = capture.report();
+            let obs = &report["observation"];
+            check(
+                obs["status_code"] == 200
+                    && obs["media_type"].as_str().is_some_and(|s| {
+                        s.split(';')
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .eq_ignore_ascii_case("application/json")
+                    }),
+                "issuer feed unavailable",
+            )?;
+            compare(capture.content().0)?;
+            "published issuer feed"
+        } else if let Some(path) = self.feed {
+            compare(&super::read_bounded(&path, 32768, false)?)?;
+            "saved issuer feed"
+        } else {
+            "private listing"
+        };
+        check(super::onboarding::unix_now()? < intro.until, "pair expired")?;
+        Ok(
+            json!({"provider":self.provider,"source":source,"network":b.network,"expires_at":p.expires_at,
+                  "drivers":p.offers.iter().map(|o|o.driver).collect::<Vec<_>>(),
+                  "fee_sat":0,"work_authorized":false}),
+        )
+    }
 }

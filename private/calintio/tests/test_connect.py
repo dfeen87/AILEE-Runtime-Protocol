@@ -128,6 +128,54 @@ class PilotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.go(self.op, "run")
 
+    def test_optional_thank_you_replays_first_and_stays_local(self):
+        from test_free import ADDR, OTHER
+        self.center = PrivateCenter(self.root, self.op, check_engine(), threading.Event(), regtest_tips=True)
+        offer = dict(drivers=["web"], jobs=1, limit=10000, budget=10000)
+        for invalid in ("bc1q" + ADDR[6:], ADDR[:-1]+"q", ""):
+            with self.assertRaises(ValueError):
+                self.go(self.op, "enable", **offer, destination=invalid)
+        self.go(self.op, "enable", **offer, destination=ADDR)
+        self.assertNotIn(ADDR, str(self.cu.view()))
+        self.go(self.cu, "request", driver="web")
+        self.go(self.op, "accept")
+        self.go(self.cu, "release")
+        with self.assertRaises(ValueError):
+            self.go(self.cu, "tip", amount=2500)
+        self.center.decide(self.decision(self.op,"run"))
+        chain=self.op.load()["sent"][self.cu.view()["request"]]["chain"]
+        wrong = seal(self.op.identity, "delivery", {**chain[-1]["body"], "destination": OTHER})
+        with self.assertRaisesRegex(ValueError, "Receiving address"):
+            self.cu.receive(self.cu.load(), "delivery", wrong)
+        self.assertFalse(self.cu.view()["saved"])
+        self.sync()
+        before = self.cu.load()
+        choice = self.decision(self.cu, "tip", amount=2500)
+        for change in [dict(request="0"*64),dict(consent=False),dict(revision=-1),
+                       dict(params=dict(destination=OTHER,amount=2500))]:
+            with self.assertRaises(ValueError):
+                self.cu.decide({**choice,**change})
+        with patch.object(self.cu,"sync",side_effect=AssertionError("relay used for tip")):
+            self.cu.decide(choice)
+        self.restart()
+        self.assertEqual(self.cu.view()["tip"]["destination"], ADDR)
+        for key in ("archive","chain","seq","result","outbox"):
+            self.assertEqual(before[key],self.cu.load()[key])
+        self.assertFalse(self.center.snapshot()["payment_verified"])
+
+    def test_local_operator_wait_never_delays_outbox_deadline_or_customer(self):
+        from pilot_worker import Schedule
+        for stage in ("review","accepted","ready"):
+            state=dict(revision=1, received=2, seq=2, stage=stage, outbox=[],
+                       chain=[{},dict(body=dict(until=110))])
+            plan=Schedule()
+            self.assertEqual(plan.delay(state,False,200,100,local_relay=True),4)
+            self.assertEqual(plan.delay(state,False,200,100),.4)
+            self.assertAlmostEqual(plan.delay(state,False,200,109.9,local_relay=True),.1)
+            state["outbox"]=[1]
+            self.assertEqual(plan.delay(state,False,200,100,local_relay=True),.4)
+            self.assertEqual(plan.delay(state,True,200,100,local_relay=True),.5)
+
     def test_exit_inside_native_attempt_consumes_reservation(self):
         self.ready()
         with patch("connected_service.verify_native_full", side_effect=SystemExit):

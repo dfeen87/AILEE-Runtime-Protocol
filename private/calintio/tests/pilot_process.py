@@ -106,7 +106,7 @@ class Pilot:
         p.stdin.close()
         p.stdout.close()
         self.stats.append(dict(role=role, exit=p.returncode, user_s=round(ru.ru_utime, 4),
-                               system_s=round(ru.ru_stime, 4), max_rss_bytes=ru.ru_maxrss))
+                               system_s=round(ru.ru_stime, 4), max_rss_bytes=ru.ru_maxrss * (1024 if sys.platform=="linux" else 1)))
         assert p.returncode == (-9 if hard else 0)
 
     def ctl(self, role, *args, json_output=True, refuse=False):
@@ -159,7 +159,7 @@ class Pilot:
                 assert h.encode() not in raw
         def size(folder):
             return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
-        return dict(scope="one Mac, loopback TCP forwarding, automatic test code comparison",
+        return dict(scope="one host, loopback TCP forwarding, automatic test code comparison",
                     elapsed_s=round(time.monotonic()-self.start, 3), processes=self.stats,
                     messages=len(rows), encrypted_envelope_bytes=sum(n for _, n in rows),
                     http_bytes_customer_to_relay=self.forward.transfer[0],
@@ -289,6 +289,11 @@ def browser(dest, mobile):
             assert chain == p.ctl("operator", "receipt", "--request", pin)
             assert chain[-1]["body"]["destination"] is None
             assert chain[0]["body"]["fee_sat"] == 0 and len(chain) == 5
+        a,b = [p.ctl(role,"compare") for role in ("operator","customer")]
+        assert a["checked"]=="signed delivery" and b["checked"]=="local replay"
+        assert a["receipts"]==b["receipts"] and a["set_sha256"]==b["set_sha256"]
+        assert len(a["receipts"])==5 and {r["driver"] for r in a["receipts"]}==set(cu["choices"])
+        dump(out/"comparison.json", [a,b])
         dump(out/"pins.json", cu["pins"])
         p.close()
         dump(out/"resources.json", p.measure())

@@ -1,6 +1,8 @@
 """Interactive presentation of the private pilot. No independent case or transport."""
 from datetime import datetime
 import errno
+import listing_link
+from platform_support import customer_launcher
 import select
 import shlex
 import shutil
@@ -44,7 +46,8 @@ Enter refreshes the overview. B or 0 leaves a step. X closes this role.
 Keep both cases and reopen the same folder and port after interruption.
 Never repeat uncertain work. A relay reply cannot confirm the customer's presence."""
 TIPS = """Optional tips
-Checks cost nothing. This paired beta has tips switched off.
+Checks cost nothing. Tips are disabled by default. Only an explicitly enabled
+regtest note can follow successful replay. Test sats have no monetary value.
 No wallet or payment. Tipping never affects a check or its delivery."""
 
 
@@ -112,7 +115,7 @@ def compare(code):
 
 
 def catalog():
-    print("\nServices | free private checks on this Mac")
+    print("\nServices | free private checks on this computer")
     for i, (driver, explanation) in enumerate(SERVICES.items(), 1):
         print(f"{i}  {driver:<10} {explanation}")
     print(f"One at a time, up to {MAX_JOBS} checks per pair.\nLimits of {MAX_BYTES:,} bytes per check and {MAX_TOTAL:,} bytes in total.")
@@ -191,18 +194,22 @@ def services(center, v):
         print("This pair expired. Preserve both cases for review.")
         return
     catalog()
-    print("\nA  Review an offer for all five samples with standard limits")
-    print("6  All services with custom limits. Or choose numbers such as 1,3.")
+    allowed = v["directory"]["drivers"] if v.get("directory") else list(SERVICES)
+    print("A  Review all eligible services with standard limits:", ", ".join(allowed))
+    print("6  All eligible services with custom limits. Or choose numbers such as 1,3.")
     while True:
         raw = ask("Services by number, A or 6  |  Enter / B Back  H Help  X Exit",
                   "A sets five slots and both byte limits to 262144. Review before enabling.")
         ids = [s.strip() for s in raw.split(",")]
         if raw.upper() in ("A", "6"):
-            drivers = list(SERVICES)
+            drivers = allowed
             break
         if all(i in ("1", "2", "3", "4", "5") for i in ids) and len(ids) == len(set(ids)):
             drivers = [list(SERVICES)[int(i)-1] for i in ids]
-            break
+            if set(drivers) <= set(allowed):
+                break
+            print("Select only listed services:", ", ".join(allowed))
+            continue
         print("Choose distinct numbers 1 through 5, A or 6 alone.")
     if raw.upper() == "A":
         jobs, limit, budget = MAX_JOBS, MAX_BYTES, MAX_BYTES
@@ -210,11 +217,16 @@ def services(center, v):
         jobs = amount("Checks", MAX_JOBS, 1)
         limit = amount("Bytes per check", MAX_BYTES, MAX_BYTES)
         budget = amount("Total bytes", MAX_TOTAL, MAX_BYTES)
+    address = None
+    if v.get("regtest_tips"):
+        address = ask("Optional regtest tip address · Enter disables · B Back  H Help  X Exit",
+                      "Only a disposable public regtest P2WPKH address. Never enter a key.", default=True) or None
+    print("Required fee 0 sat · Optional test tip", address or "disabled")
     print("\nReview free offer |", ", ".join(drivers))
     print(f"Slots {jobs}  /  {limit:,} bytes per check  /  {budget:,} bytes total")
     print("Ends", stamp(v["until"]))
     confirm(center, v, "enable", "Sign these fixed limits for the paired customer only.\nEach request still needs separate approval.",
-            drivers=drivers, jobs=jobs, limit=limit, budget=budget, destination=None)
+            drivers=drivers, jobs=jobs, limit=limit, budget=budget, destination=address)
 
 
 def inbox(center, v):
@@ -323,10 +335,19 @@ def completed(center, v):
 
 def overview(v):
     print(f"\nPrivate operator  /  {v['stage']}    Local link {v['connection']}    Queued {v['queued']}")
+    print("Operator readiness")
+    for title, detail in v["readiness"]:
+        print(" ", title, "·", safe(detail))
+    if v.get("directory"):
+        ad = v["directory"]
+        print("Signed listing ·", ", ".join(ad["drivers"]), "· publication not checked here")
+        print("Service key", ad["provider"])
+    else:
+        print("Private pair · no directory link")
+    print("Relay status alone cannot confirm customer presence. Fee 0 sat · tips",
+          "optional regtest only" if v.get("tip_enabled") else "off")
     if v["queued"]:
         print("Keep this case open for delivery. The customer confirms replay separately.")
-    if v["offer"]:
-        limits(v)
     if v["stage"] in ("review", "accepted", "ready"):
         job = v["job"]
         print(f"{job['manifest']['driver']} · {job['bytes']:,} bytes · due {stamp(job['until'])} · {v['request'][:12]}")
@@ -373,6 +394,10 @@ def operate(server):
                 completed(center, center.snapshot())
             elif key == "4":
                 print(TIPS)
+                if v.get("tip_enabled"):
+                    print("This offer includes an optional regtest note after replay.")
+                else:
+                    print("This offer has tips switched off.")
             elif key == "5":
                 if ask("Type OPEN for this case in your browser  |  Enter / B Back  H Help  X Exit") == "OPEN":
                     if not webbrowser.open_new_tab(server.url):
@@ -403,15 +428,19 @@ def start(args, guided_case, session):
     root = None
     try:
         number(args.port, 65535, 1024)
-        print("AILEE  /  Guided operator  /  Private beta on one Mac")
+        print("AILEE  /  Guided operator  /  Connected private review")
         print("0 or B backs out of a step. X exits. At the overview 0 exits.")
         print("Free checks only. No public dispatch, automatic acceptance or payments.")
         print("Pinned verifier for paired checks:", check_engine())
-        menu = "\n1  Open or resume operator\n2  Explore services and limits\n3  Recover a private case"
+        print("Private pairing · no case selected yet. Local browser optional for the operator.")
+        print("To begin choose 1. After both confirmations, choose 1 for services and limits.")
+        print("Unlisted pairs need no registration. For a listed pair, first export a free listing with dashboard 7.")
+        menu = "\n1  Open or resume operator\n2  Explore services and limits\n3  Recover a private case\n4  Link a signed free listing to a new operator case"
+        link = None
         print(menu)
         while True:
             try:
-                choice = ask("Start  |  1-3  Enter Menu  H Help  0 / X Exit", top=True)
+                choice = ask("Start  |  1-4  Enter Menu  H Help  0 / X Exit", top=True)
                 if not choice:
                     print(menu)
                     continue
@@ -421,26 +450,42 @@ def start(args, guided_case, session):
                     print("\nRecovery  /  Choose 1 and select your original case and port.")
                     print("Ask the customer to reopen their own case. Keep both folders intact.")
                     print("Check saved status and receipts. Never repeat uncertain work.")
-                elif choice == "1":
+                elif choice in ("1", "4"):
+                    link = None
+                    if choice == "4":
+                        try:
+                            path = ask("Signed listing file from dashboard 7  |  B Back  H Help  X Exit",
+                                       "Use the signed JSON file from 7 then 1. Do not select your key file.")
+                            identity = ask("Absolute signing folder from option 2  |  B Back  H Help  X Exit",
+                                           "Select the folder containing operator and book.sqlite. Never paste a key.")
+                            link = listing_link.select_operator(path, identity, lambda:
+                                ask("Type LINK to sign for this pair  |  B Back  H Help  X Exit",
+                                    "This links the case keys to the listing for this pair only.") == "LINK")
+                        except (ValueError, KeyError, TypeError, OSError):
+                            print("Check your free listing, identity path and LINK confirmation. No case opened.")
+                            print(menu)
+                            continue
                     print("1 of 4   Select the private operator case")
                     root = args.case or guided_case("operator", choose_case)
                     break
                 elif choice == "0":
                     return
                 else:
-                    print("Choose 1, 2, 3 or X.")
+                    print("Choose 1, 2, 3, 4 or X.")
             except Back:
                 print(menu)
         print("Keep this private case\n ", safe(root.absolute()))
-        print("2 of 4   Connect on this Mac")
+        print("2 of 4   Connect through loopback or an approved private forward")
         print("If needed, ask the customer to run this in a separate terminal")
         wrapper = Path(__file__).resolve().with_name("ailee-verify")
-        if all(c.isprintable() for c in str(wrapper)):
+        if link:
+            print("Open", customer_launcher(), "on the customer device. Verify the key separately.")
+        elif all(c.isprintable() for c in str(wrapper)):
             print(f"  {shlex.quote(str(wrapper))} pilot customer --port {args.port}")
         else:
             print(f"  From the verified pilot folder run ./ailee-verify pilot customer --port {args.port}")
         print("Control-C stops setup. Keep both folders. Never repeat an uncertain job.", flush=True)
-        with session(root, "operator", args.port, confirm=compare) as server:
+        with session(root, "operator", args.port, confirm=compare, link=link, regtest_tips=args.regtest_tips) as server:
             operate(server)
     except (Back, Exit, KeyboardInterrupt):
         if root is None:
