@@ -948,8 +948,22 @@ fn serve_retries_and_cancels_discovery_without_creating_state() {
     let home = d.path().join("absent");
     let o = cli(Some(&home), &["serve"], "H\n1\n/absent/kit\nB\n2\nX\n");
     let screen = String::from_utf8(o.stdout).unwrap();
-    assert!(o.status.success() && screen.contains("Files are verified"));
-    assert!(screen.matches("Locate extracted kit").count() >= 3);
+    // The private companion is qualified only for these two targets. The
+    // standalone verifier also runs on other Unix targets (including CI x86-64),
+    // where serving must fail closed before presenting the companion guide.
+    if cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")
+    )) {
+        assert!(o.status.success() && screen.contains("Files are verified"));
+        assert!(screen.matches("Locate extracted kit").count() >= 3);
+    } else {
+        let error = String::from_utf8(o.stderr).unwrap();
+        assert!(!o.status.success());
+        assert!(error.contains("Private pairing requires Apple Silicon macOS or Ubuntu 24.04 ARM64"));
+        assert!(error.contains("Use dashboard 8 for offline examples"));
+        assert!(!screen.contains("Locate extracted kit"));
+    }
     assert!(!home.exists());
 }
 
