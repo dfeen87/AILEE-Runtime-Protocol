@@ -321,7 +321,9 @@ function overview() {
           "Requests and completed checks will appear here as this session progresses.",
         ),
     btn("activity", "View all", "link", "arrow"),
-  )}${health()}</div>`;
+  )}${health()}</div>` + (s.pilot ? card("Operator readiness",
+      rows(s.readiness) + '<p class="caption">Only the paired customer can request work. Every acceptance and run needs your approval. No wallet or payment check.</p>',
+      btn("settings", "Services & limits", "link", "settings"), "spaced") : "");
 }
 function steps() {
   const complete = !!s.receipts[s.request],
@@ -424,21 +426,23 @@ function settings() {
           ["Reserved", s.reserved + " of " + o.jobs],
           ["Per check", bytes(o.limit)],
           ["Total used", bytes(s.volume) + " of " + bytes(o.budget)],
-          ...(s.pilot ? [] : [["Tip address", s.tip_enabled ? "Committed · regtest" : "Disabled"]]),
+          ...(s.pilot && !s.tip_enabled ? [] : [["Tip address", s.tip_enabled ? "Committed · regtest" : "Disabled"]]),
           ["Ends", stamp(s.until)],
         ],
       )}${toggle()}`
     : `<form id="offer"><fieldset><legend>Choose your services</legend><div class="services">${Object.entries(
         drivers,
       )
+        .filter(([k]) => !s.directory || s.directory.drivers.includes(k))
         .map(
           ([k, [t, p]]) =>
             `<label><input type="checkbox" name="driver" value="${k}" id="${k}"><span>${t}<small>${p}</small></span></label>`,
         )
-        .join("")}</div></fieldset>
+        .join("")}</div>
+ ${s.pilot ? '<button type="button" id="allChecks" class="link">Select all eligible services and set 5 checks</button>' : ""}</fieldset>
  <div class="fields"><label>Checks<input type="number" required min="1" max="5" value="1" id="jobs"></label><label>Bytes per check<input type="number" required min="1" max="262144" value="262144" id="limit"></label><label>Total bytes<input type="number" required min="1" max="1048576" value="262144" id="budget"></label></div>
  <p class="sub">One at a time. Up to five checks, 256 KiB each and 1 MiB total. Reservations survive cancellation and restart.</p>
- ${s.pilot ? "" : `<details id="tipOption"><summary>Optional tip address for this offer</summary><label>Public regtest P2WPKH address<input type="text" maxlength="44" id="destination" autocomplete="off" spellcheck="false" placeholder="bcrt1q…"></label><p class="caption">Shared with the customer on successful delivery. Independent of native registration. Leave blank to disable tips. Never enter a key or recovery phrase.</p></details>`}
+ ${s.pilot && !s.regtest_tips ? "" : `<details id="tipOption"><summary>Optional tip address for this offer</summary><label>Public regtest P2WPKH address<input type="text" maxlength="44" id="destination" autocomplete="off" spellcheck="false" placeholder="bcrt1q…"></label><p class="caption">Use only a disposable address you control. The offer commits its fingerprint. Signed deliveries include the address. No wallet connection. Leave blank to disable tips. Never enter a key or recovery phrase.</p></details>`}
  <p id="relaySetupStatus" class="caption" role="status"></p><p id="formError" role="alert" hidden></p><button type="submit" class="primary spaced" id="enable" disabled>Review offer ${icon("arrow", 16)}</button></form>`;
   if (expired() && !o)
     setup = "<p>Session ended. Start a new case to offer work.</p>";
@@ -513,6 +517,11 @@ function paint(focus = false) {
   document.title = title + " · AILEE Control Center";
   $("screen").innerHTML =
     `<div class="title"><div><h1 tabindex="-1" id="title">${esc(title)}</h1><p>${esc(sub)}</p></div>${page === "overview" || page === "inbox" ? toggle() : ""}</div>` +
+    (s.directory ? more("Signed provider listing · 0 sat required · publication unchecked", {
+      provider: s.directory.provider, services: s.directory.drivers,
+      expires: stamp(s.directory.expires_at), connection: "Relay replies do not confirm customer presence.",
+      tips: s.tip_enabled ? "Optional regtest only" : "Disabled"
+    }) : "") +
     (s.problem || s.warning || s.queued
       ? `<p class="hint">${esc(s.problem || s.warning || "Encrypted message queued. Keep this session open.")}</p>`
       : "") +
@@ -522,6 +531,11 @@ function paint(focus = false) {
     { overview, inbox, activity, settings }[page]();
   if (keep && $("offer")) $("offer").replaceWith(offer);
   if ($("offer")) $("offer").onsubmit = offerReview;
+  if ($("allChecks")) $("allChecks").onclick = () => {
+    for (const box of $("offer").querySelectorAll('[name="driver"]')) box.checked = true;
+    $("jobs").value = "5";
+    $("live").textContent = "All eligible services selected. Five checks. Review your byte limits before confirming.";
+  };
   if (typeof renderEvidenceReport === "function") {
     for (const slot of document.querySelectorAll("[data-report-pin]")) {
       const rep = s.derived_reports?.[slot.dataset.reportPin];
@@ -658,7 +672,7 @@ function offerReview(e) {
   if (!driversSelected.length) {
     $("formError").hidden = false;
     $("formError").textContent = "Select at least one service.";
-    $("web").focus();
+    document.querySelector('[name="driver"]')?.focus();
     return;
   }
   const params = {
@@ -675,7 +689,7 @@ function offerReview(e) {
       ["Checks", params.jobs],
       ["Per check", bytes(params.limit)],
       ["Total budget", bytes(params.budget)],
-      ...(s.pilot ? [] : [["Tip address", addr || "Disabled"]]),
+      ...(s.pilot && !s.regtest_tips ? [] : [["Optional tip · regtest", addr || "Disabled"]]),
       ["Expires", stamp(s.until)],
     ]) +
       "<p>These terms are fixed for this session. Only the paired customer can request a check. Each acceptance and run still needs your approval.</p>",
@@ -820,7 +834,7 @@ async function click(action) {
     const pin = action.slice(7);
     modal(
       "Replay the receipt?",
-      `<p>Repeat the offline check with the paired customer’s original files on this Mac. This does not dispatch more work.</p>${rows([["Request", pin]])}`,
+      `<p>Repeat the offline check with the paired customer’s original files on this computer. This does not dispatch more work.</p>${rows([["Request", pin]])}`,
       "replay",
       "Replay now",
       () => ({ pin }),

@@ -309,3 +309,12 @@ body.pilot { background: #f7f7fc; --muted:#55576b; --green:#553d8c; color:#1e223
 .pilot #panel details { margin-top:14px }
 .pilot #panel summary { font-size:.95rem }
 .pilot #status.responded { color:#125a49; background:#e4f4ee }
+
+/* Customer setup uses the same local palette as evidence review. */
+#guide > * + * { margin-top: 14px }
+#guide a { color: var(--green); text-underline-offset: 3px }
+#setup[hidden], #key[hidden] { display: none }
+#result:empty { display: none }
+#result:not(:empty) { color: var(--green); font-weight: 600 }
+#fullKey { display:block; margin-top:8px; overflow-wrap:anywhere; font: .9rem/1.6 ui-monospace,monospace }
+html[data-mode] footer { padding-top: 20px }

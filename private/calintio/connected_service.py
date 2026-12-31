@@ -1,5 +1,8 @@
 """One endpoint per machine. Keep free-check/1 and the native verdict authoritative."""
+import os
+import sys
 import threading
+import cryptography
 
 from control_center import ACTIONS, Center, Operator, check_engine
 from free_protocol import (
@@ -48,7 +51,7 @@ class PairedState:
     def view(self):
         with self.mu:
             v = super().view()
-            v.update(pilot=True, reachable=bool(not self.problem and self.last_poll
+            v.update(pilot=True, directory=self.cfg.get("directory"), reachable=bool(not self.problem and self.last_poll
                                                 and 0 <= now() - self.last_poll <= 5
                                                 and now() < self.cfg["until"]))
             v["connection"] = ("expired" if now() >= self.cfg["until"] else
@@ -64,8 +67,11 @@ class Customer(PairedState, Endpoint):
     def receive(self, s, kind, obj):
         if kind == "offer":
             body = offer_body(obj, self.pins, now())
-            require(body["destination_hash"] is None and body["until"] == self.cfg["until"],
+            require(body["until"] == self.cfg["until"],
                     "Only the paired free offer is supported.")
+            if self.cfg.get("directory"):
+                require(set(body["drivers"]) <= set(self.cfg["directory"]["drivers"]),
+                        "Offer exceeds the signed listing.")
             prior = s.setdefault("offer_pin", fingerprint(obj))
             require(prior == fingerprint(obj), "Offer changed. Use a new case.")
         elif kind == "delivery":
@@ -75,7 +81,10 @@ class Customer(PairedState, Endpoint):
     def decide(self, data):
         with self.mu:
             action = data["action"]
-            require(action in ("request", "release", "cancel", "again"), "Unavailable customer decision.")
+            require(action in ("request", "release", "cancel", "again", "skip", "tip"), "Unavailable customer decision.")
+            if action in ("skip", "tip"):
+                # Local decisions only. Endpoint checks the signed destination and repeats replay.
+                check_engine()
             if action in ("request", "release", "again"):
                 self.require_connection()
             state = self.load()
@@ -132,17 +141,61 @@ class Provider(PairedState, Operator):
             self.native_result = None
 
 
+def readiness(v):
+    """Read-only projection of the existing operator snapshot, never a decision."""
+    linked, offer = v.get("directory"), v["offer"]
+    expired = v["connection"] == "expired"
+    if expired:
+        pair = "Ended / keep both cases and start a separate pair for new work"
+    elif not v["reachable"]:
+        pair = "Confirmed pair / check the private route and wait for the relay"
+    else:
+        pair = "Confirmed pair / relay responded / customer presence unknown"
+    identity = "Case keys only / signing identity optional"
+    directory = "Unlisted pair / publication unknown"
+    if linked:
+        identity = "Linked signing key " + linked["provider"][:12] + "..."
+        directory = "Signed listing / publication unknown"
+    if offer:
+        services = ", ".join(offer["drivers"]) + " / " + ("ended" if expired else v["stage"])
+        limits = (f"1 slot max / {v['reserved']}/{offer['jobs']} reserved / "
+                  f"{v['volume']:,}/{offer['budget']:,} bytes / {offer['limit']:,} per job")
+    else:
+        services = "None enabled" + ("" if expired else " / choose Services & limits")
+        limits = "1 slot max / up to 5 jobs / 262,144 bytes each / 1,048,576 total"
+    manifest = ("Launcher manifest matched" if os.getenv("AILEE_READY_MANIFEST") == "checked"
+                else "Manifest unconfirmed / launch via the Ready kit")
+    return [
+        ("Case identity", identity),
+        ("Companion", manifest + " / engine pin matched"),
+        ("Dependencies", f"Python {sys.version.split()[0]} / cryptography {cryptography.__version__}"),
+        ("Directory", directory + " / dashboard 5 checks a saved feed"),
+        ("Private pair", pair),
+        ("Services", services),
+        ("Limits", limits),
+    ]
+
+
 class PrivateCenter(Center):
     """Use only operator-local records. A signature does not imply recipient replay."""
-    def __init__(self, root, op, version, stop):
+    def __init__(self, root, op, version, stop, *, regtest_tips=False):
+        self.regtest_tips = regtest_tips
         super().__init__(root, {"operator": op, "customer": None}, None, version, stop)
+
+    def snapshot(self, force=False):
+        view = dict(super().snapshot(force), regtest_tips=self.regtest_tips)
+        view["readiness"] = readiness(view)
+        return view
 
     def decide(self, data):
         with self.op.mu:
             action = data["action"]
             require(action in ACTIONS + ("enable", "stop"), "Unavailable pilot action.")
-            if action == "enable":
-                require(data["params"]["destination"] is None, "Use the free profile.")
+            if action == "enable" and self.op.cfg.get("directory"):
+                require(set(data["params"]["drivers"]) <= set(self.op.cfg["directory"]["drivers"]),
+                        "Choose only services in this free listing.")
+            if action == "enable" and not self.regtest_tips:
+                require(data["params"]["destination"] is None, "Test tips are disabled.")
             if action in ("accept", "run", "enable", "resume"):
                 self.op.require_connection()
             return super().decide(data)

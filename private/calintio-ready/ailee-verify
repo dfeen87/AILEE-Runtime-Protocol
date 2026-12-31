@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+kit=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+if [ "$(uname -s)-$(uname -m)" != "$(cat "$kit/pilot/TARGET")" ]; then
+    echo "Wrong platform. Extract the matching Apple Silicon Mac or Ubuntu ARM64 Ready kit. No case opened." >&2
+    exit 1
+fi
+if [ "$(uname -s)" = Linux ]; then
+    case "$(getconf GNU_LIBC_VERSION 2>/dev/null || :)" in
+        "glibc 2.39"|"glibc 2."[4-9][0-9]) ;;
+        *) echo "Use the Ubuntu 24.04 ARM64 kit on glibc 2.39. This system is unqualified." >&2; exit 1 ;;
+    esac
+fi
+exec "$kit/bin/ailee-verify" "$@"

@@ -682,6 +682,12 @@ function display(s, focus = false) {
         $("steps").append(el);
       }
     });
+    if (s.directory) {
+      panel.append(more("Verified listing · " + s.directory.source,
+        rows([["Provider", s.directory.provider], ["Required fee", "0 sat"],
+              ["Optional tip", s.offer?.destination_hash ? "Regtest only, after replay" : "Disabled"],
+              ["Checked at pairing", s.directory.drivers.map(d => profiles[d][0]).join(", ")]])));
+    }
     customer(s);
     if (s.saved.length)
       $("records").append(

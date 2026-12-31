@@ -36,15 +36,11 @@ try:
 except ModuleNotFoundError as exc:
     sys.exit(f"Missing {exc.name}. See CONTROL_CENTER.md for optional setup.")
 
-ENGINE = "1508259ebf757bda9a749b73780e608001855b3576f19b86200cd4d3bf6bd6a7"
+from platform_support import case_parent, check_engine
+
 LIVE = ".control-session"
 ACTIVE = ("review", "accepted", "ready")
 ACTIONS = ("pause", "resume", "accept", "decline", "cancel", "run")
-
-
-def check_engine():
-    require(sha(BIN.read_bytes()) == ENGINE, "Restore the reviewed Rust verifier before continuing.")
-    return subprocess.check_output([BIN, "--version"], env={}, timeout=5).decode().strip()
 
 
 class Native:
@@ -581,7 +577,7 @@ def main():
         return control(args)
     root = args.case
     if not root:
-        parent = Path.home() / "Library/Application Support/AILEE Control Center"
+        parent = case_parent("AILEE Control Center")
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         root = parent / (time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3))
     stop = threading.Event()

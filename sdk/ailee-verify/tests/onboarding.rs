@@ -908,3 +908,67 @@ fn inbox_cancel_and_invalid_file_do_not_advance_to_trust_or_time() {
         assert_eq!(text.contains("Unverified message"), name == "missing.json");
     }
 }
+
+#[test]
+fn free_listing_requires_export_and_preserves_identity_and_paid_syntax() {
+    let base = tempfile::tempdir().unwrap();
+    let h = base.path().join("identity");
+    initialized(&h);
+    let key = fs::read(h.join("operator")).unwrap();
+    let file = base.path().join("ad.json");
+    let prefix = format!("7\n1\nweb,reuse\n1\n2\n{}\n", file.display());
+    let cancelled = cli(Some(&h), &["dashboard"], &format!("{prefix}:back\n0\n"));
+    assert!(cancelled.status.success() && !file.exists());
+    let ok = cli(Some(&h), &["dashboard"], &format!("{prefix}export\n0\n"));
+    assert!(ok.status.success());
+    let output = String::from_utf8(ok.stdout).unwrap();
+    assert!(output.contains("Required fee 0 sat") && !output.contains("positive whole number"));
+    let raw = fs::read(&file).unwrap();
+    let ad: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(ad["body"]["version"], "ailee-service-listing/1");
+    assert_eq!(
+        ad["body"]["listing"]["entry"]["offers"],
+        serde_json::json!([
+            {"driver":"web","quote_sat":0},{"driver":"reuse","quote_sat":0}
+        ])
+    );
+    let collision = cli(
+        Some(&h),
+        &["dashboard"],
+        &format!("7\n2\nweb\n100\n1\n2\n{}\n0\n", file.display()),
+    );
+    assert!(collision.status.success());
+    assert_eq!(raw, fs::read(file).unwrap());
+    assert_eq!(key, fs::read(h.join("operator")).unwrap());
+}
+
+#[test]
+fn serve_retries_and_cancels_discovery_without_creating_state() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("absent");
+    let o = cli(Some(&home), &["serve"], "H\n1\n/absent/kit\nB\n2\nX\n");
+    let screen = String::from_utf8(o.stdout).unwrap();
+    assert!(o.status.success() && screen.contains("Files are verified"));
+    assert!(screen.matches("Locate extracted kit").count() >= 3);
+    assert!(!home.exists());
+}
+
+#[test]
+fn human_is_opt_in_and_an_unavailable_companion_leaves_the_journal_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("absent");
+    let before = cli(Some(&home), &["operator-status"], "");
+    let raw: Value = serde_json::from_slice(&before.stdout).unwrap();
+    assert_eq!(raw["version"],"ailee-operator-status/1");
+    assert!(raw.get("readiness").is_none());
+    let args = ["operator-status","--human","--companion",home.to_str().unwrap()];
+    let check = cli(Some(&home), &args, "");
+    assert!(check.status.success());
+    let text = String::from_utf8(check.stdout).unwrap();
+    for field in ["Operator readiness", "Signing", "Directory", "No open case", "Live offers unknown",
+                  "1,048,576", "ailee-verify serve", "wallet access"] {
+        assert!(text.to_lowercase().contains(&field.to_lowercase()),"{field}");
+    }
+    assert_eq!(cli(Some(&home), &["operator-status"], "").stdout, before.stdout);
+    assert!(!home.exists());
+}

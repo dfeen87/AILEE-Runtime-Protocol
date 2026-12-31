@@ -398,6 +398,8 @@ pub enum Service {
         #[arg(long)]
         issued_at: u64,
     },
+    /// Bind a reviewed v1 listing to one private pairing or check the binding against a provider pin.
+    PairListing(discovery::PairListing),
     /// Match portable signed listings against independently supplied trusted public keys.
     DiscoverSigned {
         #[arg(long)]
@@ -492,6 +494,7 @@ pub fn run(cmd: Service) -> Result<Value> {
             providers,
             at,
         } => discovery::plan(&requests, &providers, at),
+        Service::PairListing(args) => args.evaluate(),
         Service::DiscoverSigned { feed, trust, at } => discovery::plan_signed(&feed, &trust, at),
         Service::SelectLocal(args) => args.evaluate(),
         Service::SignListing { listing, issued_at } => {

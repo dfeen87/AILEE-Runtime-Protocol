@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-mode="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Connect to an operator · Calintio</title>
+  <link rel="stylesheet" href="free.css">
+  <script defer src="connected.js"></script>
+</head>
+<body>
+<header><div class="bar"><span class="brand">Calintio</span><span>Free verification</span></div></header>
+<main>
+  <p class="over">Private review · Customer</p>
+  <nav aria-label="Request progress"><span aria-current="step">1 &nbsp; Connect</span><span>2 &nbsp; Request</span><span>3 &nbsp; Replay</span></nav>
+  <section aria-labelledby="title">
+    <span class="tag">0 sat required</span>
+    <h1 id="title">Connect to an operator</h1>
+    <p>Agree on a private connection with the operator first. A signed listing describes their services. Only a live, paired offer lets you request a check.</p>
+    <div id="guide">
+      <h2>Open the private kit on your computer</h2>
+      <p>In the reviewed Ready folder, open <strong>Start Connected Customer.command</strong> on Mac. On Ubuntu run <code>./"Start Connected Customer.sh"</code> in Terminal. Choose your route in the local Calintio tab. This static guide cannot open a connection.</p>
+      <h2>Check the provider</h2>
+      <p>For a listed operator, confirm the full service key over a known channel. Compare all four pairing groups with the operator. Stop if any group differs.</p>
+      <p><a href="index.html#services">Back to services</a> · <a href="https://dfeen87.github.io/AILEE-Service-Directory/" rel="noreferrer">Browse public listings</a></p>
+    </div>
+    <form id="setup" hidden autocomplete="off">
+      <label>Operator selection
+        <select id="mode">
+          <option value="private">Private signed listing</option>
+          <option value="published">Check public listing too</option>
+          <option value="unlisted">Unlisted private pair</option>
+        </select>
+      </label>
+      <p id="note">The operator sends their signed listing during pairing. Publication stays unchecked.</p>
+      <label id="key">Service key confirmed independently
+        <input id="provider" required maxlength="64" pattern="[a-f0-9]{64}" spellcheck="false" placeholder="64 lowercase hex characters">
+        <small>Confirm the full public key with the operator. Never paste a private key.</small><output id="fullKey" for="provider"></output>
+      </label>
+      <label>Local relay or approved forward port
+        <input id="port" type="number" required min="1024" max="65535" step="1" value="8787">
+        <small>Only 127.0.0.1 on this computer. No port is opened to the public.</small>
+      </label>
+      <label class="line"><input type="checkbox" id="consent" required><span>I approve this route and the selected lookup.</span></label>
+      <button type="submit">Connect privately</button>
+    </form>
+    <p role="status" id="result" tabindex="-1"></p>
+    <details><summary>When do my files leave this computer?</summary>
+      <p>You first approve a request containing filenames, hashes, policy details and sizes. The operator must accept. Only then can you release those files. The operator separately approves one run. Calintio replays the signed delivery against your originals.</p>
+    </details>
+  </section>
+</main>
+<footer>No account, wallet, deposit or payment. Optional test tips never affect verification.</footer>
+</body>
+</html>

@@ -1,24 +1,8 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
-if [ "${1-}" = serve ]; then
-    shift
-    set -- pilot serve "$@"
-fi
 case "${1-}" in
-    pilot)
-        shift
-        if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
-            echo "This private kit needs an Apple Silicon Mac running natively. No case opened." >&2
-            exit 1
-        fi
-        for py in python3 /usr/local/bin/python3 /opt/homebrew/bin/python3; do
-            if "$py" -EB -c 'import sys; assert sys.version_info >= (3,11); from cryptography.hazmat.primitives.asymmetric import ed25519,x25519; from cryptography.hazmat.primitives.ciphers.aead import AESGCM' 2>/dev/null; then
-                exec "$py" -EB "$root/connect.py" "$@"
-            fi
-        done
-        echo "Setup needs Python 3.11+ with cryptography. See README.md for installation. No case opened." >&2
-        exit 1 ;;
-    control) exec python3 -EB "$root/control_center.py" "$@" ;;
+    pilot|control|window) exec "$root/../ailee-verify" "$@" ;;
+    serve) shift; exec "$root/../ailee-verify" serve --companion "$root" "$@" ;;
     *) exec "$root/bin/ailee-verify" "$@" ;;
 esac

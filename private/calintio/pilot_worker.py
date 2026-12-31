@@ -12,7 +12,7 @@ class Schedule:
         self.marker = None
         self.quiet = self.failures = 0
 
-    def delay(self, state, offline, end, current):
+    def delay(self, state, offline, end, current, *, local_relay=False):
         if current >= end:
             return None
         stage = state["stage"]
@@ -32,7 +32,11 @@ class Schedule:
             self.failures += 1
         else:
             self.failures = 0
-            if state["outbox"] or (stage in BUSY and (stage != "released" or due > current)):
+            # PrivateStore wakes its co-located operator on every new incoming envelope.
+            # Keep the four-second fallback and the earlier job deadline. No remote hints.
+            if local_relay and stage in ("review", "accepted", "ready") and not state["outbox"]:
+                delay = IDLE_S[-1]
+            elif state["outbox"] or (stage in BUSY and (stage != "released" or due > current)):
                 self.quiet = 0
                 delay = ACTIVE_S
             else:
@@ -59,7 +63,7 @@ def run(actor, stop):
                 if current >= end and not actor.problem:
                     # The deadline may have passed while reading the relay.
                     actor.sync()
-                delay = schedule.delay(state, bool(actor.problem), end, current)
+                delay = schedule.delay(state, bool(actor.problem), end, current, local_relay=actor.role == "operator")
                 if end <= current:
                     status = "Session expired. Saved receipts remain available. Start a new pair for new work."
                 elif actor.problem:

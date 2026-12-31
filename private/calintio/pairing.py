@@ -1,5 +1,7 @@
 """Private pilot bootstrap. Each side owns its keys. The relay sees no service offer."""
 import secrets
+import listing_link
+from platform_support import customer_launcher
 from datetime import datetime
 from contextlib import closing
 from http.server import ThreadingHTTPServer
@@ -85,7 +87,7 @@ def wait(stop, until, attempt):
     return attempt + 1
 
 
-def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, incoming=None):
+def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, incoming=None, link=None):
     folder = root / "endpoint"
     new = not folder.exists()
     if new:
@@ -94,6 +96,9 @@ def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, inc
         keys = TransportKeys.load_or_create(folder)
         identity = TransportKeys.load_or_create(folder / "identity")
         setup = dict(role=role, port=port, local=card(identity, keys), started=now())
+        if link:
+            # Never persist the identity path or any signing secret in case settings.
+            setup["selection"] = {"listing": link["listing"]} if role == "operator" else link
         if role == "operator":
             setup.update(session=secrets.token_hex(32), nonce=secrets.token_hex(32))
         else:
@@ -110,6 +115,12 @@ def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, inc
         require(setup["role"] == role and setup["port"] == port and
                 setup["local"] == card(identity, keys), "Wrong role, relay port or local keys.")
     operator = role == "operator"
+    if not new and link:
+        require(setup.get("selection") == ({"listing": link["listing"]} if operator else link),
+                "Cannot change the selected listing or trust of an existing case.")
+    selection = setup.get("selection")
+    if not operator and selection and selection["source"] == "published" and "peer" not in setup:
+        require(link == selection, "Confirm the published lookup again before resuming this introduction.")
     url = f"http://127.0.0.1:{port}"
     client = RelayHTTPClient(url, keys, timeout=4)
     if operator:
@@ -155,12 +166,25 @@ def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, inc
     if operator:
         sid = setup["session"]
         if "until" not in setup:
-            result = accepted(client.create_session(sid, setup["nonce"], TTL, discoverable=True))
+            ttl = TTL
+            if selection:
+                ttl = min(TTL, selection["listing"]["body"]["listing"]["entry"]["expires_at"] - now() - 2)
+                require(ttl >= 60, "Listing expires too soon. Use a fresh case and listing.")
+            result = accepted(client.create_session(sid, setup["nonce"], ttl, discoverable=True))
             require(result["status"] == "open" and result["session_id"] == sid, "Wrong relay session.")
             save(until=result["expires_at"])
         if "peer" not in setup:
-            store.introduction = dict(profile=PROFILE, session=sid, operator=setup["local"], until=setup["until"])
-            print("Waiting for the customer on private relay port", port, "· open Start Private Customer.command now.", flush=True)
+            intro = dict(profile=PROFILE, session=sid, operator=setup["local"], until=setup["until"])
+            if selection:
+                if "introduction" not in setup:
+                    require(link is not None, "Use the original listing and identity to complete setup.")
+                    signed = listing_link.bind(intro, link)
+                    selected = listing_link.select_customer(selection["listing"]["body"]["issuer_key"])
+                    save(introduction=signed, directory=listing_link.verify(signed, selected))
+                intro = setup["introduction"]
+            store.introduction = intro
+            launcher = customer_launcher()
+            print("Waiting for the customer on private relay port", port, "· open", launcher, "now.", flush=True)
             attempt = 0
             while True:
                 pending = accepted(client.list_pending_joins(sid))["pending_joins"]
@@ -198,7 +222,12 @@ def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, inc
                 attempt = wait(stop, setup["started"] + TTL, attempt)
             require(len(listing) == 1, "Start the operator first and check the private route.")
             entry = listing[0]
-            exact(entry, "profile session operator until")
+            if selection:
+                require("endorsement" in entry, "Expected your selected provider. No unlisted fallback.")
+                checked = listing_link.verify(entry, selection)
+            else:
+                require("endorsement" not in entry, "This operator uses a listing. Check their key independently and start a new listed customer case.")
+                exact(entry, "profile session operator until")
             require(entry["profile"] == PROFILE, "Expected the private free service.")
             validate_card(entry["operator"])
             until = number(entry["until"], now() + TTL + 120, now() + 1)
@@ -208,6 +237,8 @@ def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, inc
                                   recipient_ek=other["enc"], seq=1, kind="hello", expires_at=until,
                                   payload=encode(dict(profile=PROFILE, customer=setup["local"],
                                                       operator=other, until=until)))[1]
+            if selection:
+                setup.update(directory=checked, introduction=entry)
             save(peer=other, session=sid, until=until, hello=hello)
         sid = setup["session"]
         accepted(client.request_join(sid, setup["hello"]))
@@ -252,6 +283,8 @@ def bootstrap(root, role, port, custom, stack, stop, confirm=compare_prompt, inc
     cfg = dict(role=role, pins=dict(session=sid, operator=op["service"], customer=cu["service"]),
                until=until, transport=keys.sign_pub_hex, enc=keys.enc_pub_hex,
                peer=other["transport"], peer_enc=other["enc"])
+    if "directory" in setup:
+        cfg["directory"] = setup["directory"]
     if not operator:
         cfg["choices"] = setup["choices"]
     state = initial_state(role)

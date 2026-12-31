@@ -13,8 +13,6 @@ import unittest
 from unittest.mock import patch
 
 from pilot_process import HERE, trial, unused
-# Packaged pilot launchers live one level up; repository launchers live with the source.
-LAUNCH_ROOT = HERE.parent if HERE.name == "pilot" else HERE
 sys.path.insert(0, str(HERE))
 from connected_service import Customer
 from pairing import PrivateStore
@@ -136,13 +134,13 @@ class Timing(unittest.TestCase):
 
 class Guided(unittest.TestCase):
     def test_unsupported_platform_guard_fixture(self):
-        # Simulate the identification step only. This does not run the kit on Linux.
+        # Simulate an unsupported OS and architecture.
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)
             probe = home/"uname"
-            probe.write_text("#!/bin/sh\necho Linux\n")
+            probe.write_text("#!/bin/sh\necho Unsupported\n")
             probe.chmod(0o700)
-            result = subprocess.run([LAUNCH_ROOT/"Start Private Operator.command","--no-open"],
+            result = subprocess.run([HERE.parent/"Start Private Operator.command","--no-open"],
                        env=dict(HOME=d, PATH=d+":/usr/bin:/bin"),capture_output=True,timeout=5)
             self.assertEqual(result.returncode,1)
             self.assertIn(b"Apple Silicon Mac",result.stderr)
@@ -152,10 +150,10 @@ class Guided(unittest.TestCase):
     def test_customer_first_minimal_path_explicit_confirmation_and_reopen(self):
         with ExitStack() as stack:
             home = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="Pilot test ")))
-            env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin",HOME=str(home),LANG="en_US.UTF-8")
+            env = dict(PATH=(str(Path(sys.executable).parent)+":" if sys.platform=="linux" else "")+"/usr/bin:/bin:/usr/sbin:/sbin",HOME=str(home),LANG="en_US.UTF-8")
             port = unused()
             def launch(role):
-                cmd = LAUNCH_ROOT/("Start Private "+role.title()+".command")
+                cmd = HERE.parent/("Start Private "+role.title()+(".sh" if sys.platform=="linux" else ".command"))
                 p = subprocess.Popen([cmd,"--no-open","--port",str(port)],cwd=home,env=env,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,bufsize=0)
                 def close():
@@ -189,7 +187,7 @@ class Guided(unittest.TestCase):
             self.assertTrue(wait(op,"Pairing code ") == wait(cu,"Pairing code "))
             cu.stdin.write(b"MATCH\n")
             wait(cu,"Waiting for both")
-            parent = home/"Library/Application Support/AILEE Private Pilot"
+            parent = home/("AILEE Cases" if sys.platform=="linux" else "Library/Application Support")/"AILEE Private Pilot"
             self.assertEqual(list(parent.rglob(".pilot-session")),[])
             op.stdin.write(b"MATCH\n")
             for role,p in [("customer",cu),("operator",op)]:

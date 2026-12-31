@@ -48,9 +48,10 @@ fn read_cli_file(path: &Path) -> ailee_verify::error::Result<Vec<u8>> {
 #[derive(Parser)]
 #[command(name = "ailee-verify", version, about = "Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.")]
 #[cfg_attr(unix, command(before_help = "START HERE  ·  ailee-verify serve
-  Review free checks for one paired customer on this Mac. Private beta only.
+  Review free checks for one paired customer over an approved private route.
 
 OPERATOR SETUP
+  operator-status --human    Check readiness and see what to do next.
   dashboard     Choose an existing identity, see status or locate the companion.
   onboard       Create or resume a local identity. Pairing works without one.
 
@@ -78,7 +79,29 @@ enum Commands {
     Onboard,
     #[cfg(unix)]
     /// Inspect local operator readiness and last-observed rewards, without networking.
-    OperatorStatus,
+    OperatorStatus {
+        /// Print an actionable local checklist. Default output remains JSON.
+        #[arg(long)]
+        human: bool,
+        /// Reviewed kit folder for this check only.
+        #[arg(long,requires="human")]
+        companion: Option<PathBuf>,
+        /// Read an already-open private operator case on this computer.
+        #[arg(long,requires="human")]
+        case: Option<PathBuf>,
+    },
+    #[cfg(unix)]
+    #[command(hide=true,disable_help_flag=true)]
+    Pilot {
+        #[arg(trailing_var_arg=true,allow_hyphen_values=true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    #[cfg(unix)]
+    #[command(hide=true,disable_help_flag=true)]
+    Control {
+        #[arg(trailing_var_arg=true,allow_hyphen_values=true)]
+        args: Vec<std::ffi::OsString>,
+    },
     #[cfg(unix)]
     /// Interactive operator dashboard: private setup, rewards and explicit service discovery.
     Dashboard {
@@ -96,9 +119,10 @@ enum Commands {
     /// Open the older same-host AILEE Operator Control Center. For the paired pilot choose 9 in dashboard.
     Window(control_window::WindowArgs),
     #[cfg(unix)]
-    /// Guide free checks with a paired customer on this Mac (private beta kit).
+    /// Guide free checks with a paired customer via the reviewed private kit.
     ///
-    /// Start ./ailee-verify pilot customer in a second terminal when prompted.
+    /// Choose 1 for private pairing or 4 for a signed listing in the Connected kit.
+    /// Use the matching Ready kit for macOS arm64 or Ubuntu ARM64. Open Start Connected Customer on the customer computer.
     /// Each acceptance and run needs separate consent. No payments.
     Serve(control_window::ServeArgs),
     #[cfg(unix)]
@@ -695,9 +719,9 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         #[cfg(unix)]
         Commands::Wallet(cmd) => economy::wallet(cmd).map_err(economy::error),
         #[cfg(unix)]
-        Commands::OperatorStatus => economy::onboarding::terminal_status().map_err(economy::error),
+        Commands::OperatorStatus { human:false,.. } => economy::onboarding::terminal_status().map_err(economy::error),
         #[cfg(unix)]
-        Commands::Onboard | Commands::Dashboard { .. } | Commands::Window(_) | Commands::Serve(_) => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
+        Commands::OperatorStatus {..} | Commands::Pilot {..} | Commands::Control {..} | Commands::Onboard | Commands::Dashboard { .. } | Commands::Window(_) | Commands::Serve(_) => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
         #[cfg(unix)]
         Commands::Rewards(cmd) => economy::rewards(cmd).map_err(economy::error),
         #[cfg(unix)]
@@ -877,6 +901,18 @@ fn main() {
         e.exit()
     });
     let res = match cli.cmd {
+        #[cfg(unix)]
+        Commands::OperatorStatus { human:true, companion, case } => {
+            if let Err(e) = economy::onboarding::human(companion.as_deref(),case.as_deref(),&mut std::io::stdout().lock()){
+                eprintln!("{}", explorer::terminal_text(&e.to_string()));
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(unix)]
+        Commands::Pilot { args } => control_window::dispatch(args,false),
+        #[cfg(unix)]
+        Commands::Control { args } => control_window::dispatch(args,true),
         #[cfg(unix)]
         Commands::Dashboard { trust, companion, port } => {
             if let Err(err) = economy::onboarding::dashboard(
