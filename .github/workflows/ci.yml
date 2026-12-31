@@ -607,7 +607,11 @@ jobs:
           [[ "$old_digest" =~ ^[0-9a-f]{64}$ ]]
           cd "$RUNNER_TEMP/ailee-promotion"
           cli="$RUNNER_TEMP/firebase-cli/node_modules/.bin/firebase"
-          "$cli" hosting:clone "$FIREBASE_PROJECT:live" "$FIREBASE_PROJECT:rollback" --project "$FIREBASE_PROJECT" --non-interactive
+          # Preview channels expire. Back up into a fresh channel for each run/attempt.
+          rollback_channel="rb-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "$rollback_channel" =~ ^rb-[0-9]+-[0-9]+$ && ${#rollback_channel} -le 30 ]] || { echo "::error::Invalid rollback channel identifier"; exit 1; }
+          echo "Using rollback channel $rollback_channel"
+          "$cli" hosting:clone "$FIREBASE_PROJECT:live" "$FIREBASE_PROJECT:$rollback_channel" --project "$FIREBASE_PROJECT" --non-interactive
           [[ "$(python3 "$script" live-digest)" == "$old_digest" ]]
           # Deploy only this dedicated target. Never deploy the original Calintio project.
           if "$cli" deploy --only hosting:ailee-observatory --project "$FIREBASE_PROJECT" --non-interactive; then
@@ -620,7 +624,7 @@ jobs:
             done
           fi
           echo "::error::Promotion or live-byte verification failed; restoring previous qualified release"
-          "$cli" hosting:clone "$FIREBASE_PROJECT:rollback" "$FIREBASE_PROJECT:live" --project "$FIREBASE_PROJECT" --non-interactive
+          "$cli" hosting:clone "$FIREBASE_PROJECT:$rollback_channel" "$FIREBASE_PROJECT:live" --project "$FIREBASE_PROJECT" --non-interactive
           for attempt in 1 2 3 4 5; do
             if [[ "$(python3 "$script" live-digest || true)" == "$old_digest" ]]; then
               echo "Previous qualified release restored: $old_digest"
