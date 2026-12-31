@@ -107,7 +107,7 @@ def terminal(args):
         conn.close()
 
 
-def guided_case(role):
+def guided_case(role, choose=None):
     base = Path.home() / "Library/Application Support/AILEE Private Pilot"
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     check_private(base)
@@ -118,9 +118,9 @@ def guided_case(role):
     if cases:
         print("Resume the original case after an interruption. Never repeat an uncertain job.")
         for i, path in enumerate(cases, 1):
-            print(i, " Resume", path.name)
+            print(i, " Resume", ascii(path.name))
         print("N  Start a separate pair. Keep old cases for replay.")
-        choice = input("Enter a case number or N. Control-C stops setup.\n").strip()
+        choice = choose(len(cases)) if choose else input("Enter a case number or N. Control-C stops setup.\n").strip()
         if choice.upper() != "N":
             require(choice.isdecimal() and 1 <= int(choice) <= len(cases), "No case selected.")
             path = cases[int(choice)-1]
@@ -142,6 +142,9 @@ def main():
         cmd.add_argument("--no-open", action="store_true")
         if role == "customer":
             cmd.add_argument("--input", type=Path, help="New case only. Folder with manifest.json and evidence/")
+    guide = commands.add_parser("serve", help="Guided operator terminal for this Mac")
+    guide.add_argument("--case", type=Path)
+    guide.add_argument("--port", type=int, default=8787)
     ctl = commands.add_parser("control")
     ctl.add_argument("--case", type=Path, required=True)
     ctl.add_argument("action", help="stop is operator-only. Use Control-C to end the customer.", choices=("status", "enable", *ACTIONS, "request", "release", "again",
@@ -154,16 +157,32 @@ def main():
         ctl.add_argument("--" + field, type=int)
     ctl.add_argument("--format", choices=FORMATS, default="json")
     args = parser.parse_args()
+    if args.role == "serve":
+        from guided import start
+        return start(args, guided_case, session)
     if args.role == "control":
         return terminal(args)
     print("1 of 4   Private pilot  /  " + args.role.title())
     print("Only this role runs here. Keep this terminal open. Control-C stops it.")
     print("Loopback only on port", args.port, "· use separate terminals for this rehearsal.")
+    choose, confirm = None, compare_prompt
+    if sys.stdin.isatty():
+        # Share the step controls without changing the pairing protocol.
+        from guided import Back, Exit, choose_case, compare
+        def interactive(fn):
+            def step(value):
+                try:
+                    return fn(value)
+                except (Back, Exit):
+                    print("Setup stopped. Preserve existing cases for recovery.")
+                    raise SystemExit(0)
+            return step
+        choose, confirm = interactive(choose_case), interactive(compare)
     if not args.case:
         require(not getattr(args, "input", None), "Specify a new --case for your own files.")
         check_engine()
-        args.case = guided_case(args.role)
-    print("Private case folder", args.case, flush=True)
+        args.case = guided_case(args.role, choose)
+    print("Private case folder", ascii(str(args.case))[1:-1], flush=True)
     print("2 of 4   Connect. Reopen the same folder and port after an interruption.", flush=True)
     stop = threading.Event()
     waiting = True
@@ -174,7 +193,7 @@ def main():
             raise KeyboardInterrupt
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, shutdown)
-    with session(args.case, args.role, args.port, getattr(args, "input", None), stop) as server:
+    with session(args.case, args.role, args.port, getattr(args, "input", None), stop, confirm=confirm) as server:
         waiting = False
         view = server.actor.view()
         print("4 of 4   Local controls ready. Pairing alone never approves a job.")
@@ -189,7 +208,10 @@ def main():
         print("To reopen a lost tab, stop this role and resume the same folder. Keep the entire case private.")
         print(args.role, "ready", flush=True)
         if args.no_open or not webbrowser.open_new_tab(server.url):
-            print("Terminal mode. Use ./pilot/ailee-verify pilot control status --case with your folder in a second terminal.", flush=True)
+            print("Browser closed or unavailable. Keep this role open.\nFrom the kit, check status in another terminal with", flush=True)
+            import shlex
+            if all(c.isprintable() for c in str(args.case.resolve())):
+                print("  ./ailee-verify pilot control status --case", shlex.quote(str(args.case.resolve())), flush=True)
         stop.wait()
 
 

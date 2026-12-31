@@ -1,7 +1,8 @@
 //! Guided setup over the existing local identity and receiving registration.
 //! Only a confirmed directory check uses HTTPS. No publication, work or payments.
 use super::*;
-use std::io::{BufRead, Write};
+use crate::terminal_config::{self, Selection};
+use std::io::{BufRead, IsTerminal, Write};
 
 fn location() -> Result<Option<PathBuf>> {
     if env::var_os("AILEE_HOME").is_none() {
@@ -75,63 +76,48 @@ fn same_operator(book: &Book, report: &Value) -> Result<()> {
     )
 }
 
-pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
-    use crate::explorer::prompt;
-    writeln!(out, "AILEE VERIFY | Guided operator setup")?;
+fn setup_identity(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    legacy_registration: bool,
+) -> Result<()> {
+    if legacy_registration {
+        writeln!(out, "Guided operator setup\n{CONTROLS}")?;
+    }
     writeln!(
         out,
         "Local AILEE identity only. No wallet keys, deposits, payments or publication."
     )?;
-    let Some(path) = location()? else {
-        writeln!(
-            out,
-            "Choose your private operator directory before continuing."
-        )?;
-        writeln!(
-            out,
-            "For a NEW identity only: export AILEE_HOME=\"$HOME/.ailee\""
-        )?;
-        writeln!(
-            out,
-            "For an existing identity, keep its original AILEE_HOME."
-        )?;
-        writeln!(out, "Then run ailee-verify onboard again.")?;
-        return Ok(());
-    };
+    let path = location()?.ok_or("Choose a local identity folder first.")?;
     let mut current = status()?;
     if current["identity_initialized"] == false {
-        let Some(principal) = prompt(
-            input,
-            out,
-            "Operator name (1-64 lowercase letters, digits or hyphens, Enter to cancel): ",
-            64,
-        )?
-        else {
-            return Ok(());
-        };
-        if principal.is_empty() {
+        if terminal_config::load(IDENTITY_PREF)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.path == path)
+        {
+            writeln!(out,"The remembered identity is missing. Restore its original folder. No replacement created.")?;
             return Ok(());
         }
-        check(
-            valid_name(&principal),
+        let principal = validated(
+            input,
+            out,
+            "Operator name (1-64 lowercase letters, digits or hyphens): ",
+            64,
+            valid_name,
             "invalid operator name. Use lowercase letters, digits or hyphens",
         )?;
-        let Some(network) = prompt(
+        let network = validated(
             input,
             out,
-            "Network (regtest for practice or mainnet, Enter to cancel): ",
+            "Network (regtest for practice, or mainnet): ",
             16,
-        )?
-        else {
-            return Ok(());
-        };
-        if network.is_empty() {
-            return Ok(());
-        }
-        net(&network).map_err(|_| "Choose regtest or mainnet. No identity created.")?;
+            |v| net(v).is_ok(),
+            "Choose regtest or mainnet. No identity created",
+        )?;
         writeln!(
             out,
-            "New operator {principal} ({network}) in {}",
+            "New operator {principal} ({network})\n  {}",
             crate::explorer::terminal_text(&path.to_string_lossy()).replace('\n', "\\n")
         )?;
         let Some(confirm) = prompt(
@@ -152,7 +138,7 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
             "AILEE_HOME changed. Check the path and start again",
         )?;
         let identity = Book::init(principal, network).map_err(|_| "Could not initialize AILEE_HOME. Check available space, parent permissions and whether the directory already exists. Preserve any existing files.")?;
-        writeln!(out, "Private operator identity created. You can resume with ailee-verify onboard using this same AILEE_HOME.")?;
+        writeln!(out, "Private operator identity created. Keep the folder safe.\nUse ailee-verify onboard to resume.")?;
         current = status()?;
         check(
             identity["key"] == current["operator_public_key"],
@@ -164,10 +150,13 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
             "Existing operator verified. Identity will not be replaced."
         )?;
     }
+    if !legacy_registration {
+        return Ok(());
+    }
     if current["registration_authenticated"] == false {
         writeln!(
             out,
-            "Operator {} ({}) | Public service key {}",
+            "Operator {} ({}) | Public service key\n  {}",
             current["operator"].as_str().ok_or("operator")?,
             current["network"].as_str().ok_or("network")?,
             current["operator_public_key"].as_str().ok_or("key")?
@@ -225,28 +214,64 @@ pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
 }
 
 const DIRECTORY: &str = "https://dfeen87.github.io/AILEE-Service-Directory/feed.json";
-const MENU: &str = "\nAILEE VERIFY | Operator dashboard\n\
-1. Operator status, rewards and last directory check\n\
-2. Set up or resume a local identity\n\
-3. Check the public directory (HTTPS, confirmation required)\n\
-4. View local reward records\n\
-5. Check a saved signed catalog (offline)\n\
-6. How to participate, publish or renew\n\
-7. Sign and export a provider listing (local file only)\n\
-8. Verify evidence offline (start here for the tutorial)\n\
-9. Open AILEE Operator Control Center (optional graphical dashboard)\n\
-10. Customer services (C) — prepare a Web comparison or read a delivery\n\
-11. Service inbox (I) — offline orders, deliveries and settlement records\n\
-0. Exit";
+const MENU: &str = "
+AILEE VERIFY  /  Operator dashboard                         Local beta
+On this Mac
+ 1. View status and last directory check
+ 2. Resume or set up a local identity
+ 4. Review local reward records                 Payment research only
+
+Private pairing  /  one customer on this Mac
+12. Serve free checks in this terminal     S    ailee-verify serve
+ 9. Open AILEE Operator Control Center          Find or launch the companion
+
+Offline evidence and signed files
+ 8. Verify web evidence                         Start with the sample
+10. Customer services                      C    Prepare or replay a comparison
+11. Service Inbox                          I    Inspect orders and receipts
+
+Public listings  /  separate from private pairing
+ 3. Check the public directory                  HTTPS with confirmation
+ 5. Check a saved directory                     Offline
+ 6. Learn how listings work
+ 7. Sign a listing and save it locally
+
+H Help    0 / X Exit";
+
+const CONTROLS: &str = "Enter / 0 / B Back    H Help    X Exit";
+const HELP: &str = "
+Where to start
+  Try 8 then 1 to check a sample without files or setup.
+  Use 12 or S for free checks. The customer opens a separate pilot.
+  Use 9 for the graphical operator or to find the companion folder.
+  Use 2 for local orders, reward records and signed listings.
+  Use C and I for exchanged files. Use 3 or 5 to check a directory.
+  A listing never opens a connection or accepts a job.
+
+Enter shows the dashboard after a result. Or type the next choice directly.
+At a step, Enter cancels unless a default is shown. B, 0 and Cancel go back.
+H explains the step. X exits. The :back, :help and :exit forms also work.";
 
 fn listing_guide(out: &mut impl Write) -> Result<()> {
     writeln!(
         out,
-        "Optional submission instructions: https://github.com/dfeen87/AILEE-Service-Directory"
+        "Optional submission instructions\nhttps://github.com/dfeen87/AILEE-Service-Directory"
     )?;
-    writeln!(out, "Review the network, public key, prices, capacity and expiry. Share only the signed JSON file. Keep AILEE_HOME private.")?;
-    writeln!(out, "To renew, use 7 with the same identity and a new filename. Request replacement of the old listing before expiry. Duplicate provider keys invalidate a feed.")?;
-    writeln!(out, "To stop advertising, withhold renewal and request removal. Copies may persist. Existing agreements remain separate.")?;
+    writeln!(
+        out,
+        "Check the public key, network, prices, capacity and expiry.
+Share only the signed JSON. Keep your identity folder private."
+    )?;
+    writeln!(
+        out,
+        "To renew, use 7 with the same identity and a new filename.
+Request replacement before expiry. Duplicate keys invalidate the feed."
+    )?;
+    writeln!(
+        out,
+        "To stop listing, request removal and skip renewal. Copies may persist.
+Existing agreements remain separate."
+    )?;
     Ok(())
 }
 
@@ -254,10 +279,13 @@ fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
     if s["identity_initialized"] == false {
         writeln!(
             out,
-            "Operator identity: not initialized. Choose 2 for setup or 8 for offline verification."
+            "No verified identity selected. Use 2 to resume or set up a folder."
         )?;
         if s["home_configured"] == false {
-            writeln!(out, "AILEE_HOME: not configured")?;
+            writeln!(
+                out,
+                "An existing identity may still be on disk. No folder is configured."
+            )?;
         }
     } else {
         let principal = s["operator"].as_str().ok_or("operator name unavailable")?;
@@ -289,7 +317,7 @@ fn summary(out: &mut impl Write, s: &Value) -> Result<()> {
     }
     writeln!(
         out,
-        "Mainnet broadcast: disabled; setup does not authorize work."
+        "Mainnet broadcast: disabled. Setup grants no work permission."
     )?;
     Ok(())
 }
@@ -298,7 +326,10 @@ fn rewards_summary(out: &mut impl Write, s: &Value) -> Result<()> {
     writeln!(out, "Bitcoin wallet balance: unknown (no wallet access)")?;
     let b = &s["rewards"];
     if b.is_null() {
-        writeln!(out, "Rewards unavailable: no initialized local identity.")?;
+        writeln!(
+            out,
+            "Rewards unavailable. Use 2 to select a verified identity."
+        )?;
         return Ok(());
     }
     let network = s["network"].as_str().ok_or("network unavailable")?;
@@ -327,182 +358,276 @@ fn rewards_summary(out: &mut impl Write, s: &Value) -> Result<()> {
     }
     writeln!(
         out,
-        "Last observation only. Confirmed is the last recorded settlement state. Pending includes claimable amounts. Quarantined amounts are excluded from net rewards."
+        "Last observation only. Pending includes claimable amounts.\nQuarantined amounts are excluded from net rewards."
     )?;
     Ok(())
 }
 
 // The directory is a single opt-in public discovery endpoint, not a
 // trust root, payment endpoint, peer connection, or execution scheduler.
-pub fn dashboard(
+fn dashboard_loop(
     trust: Option<&Path>,
+    mut companion: Option<PathBuf>,
+    port: Option<u16>,
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<()> {
-    use crate::explorer::prompt;
-    writeln!(
-        out,
-        "Offline by default. Only option 3 can connect, after confirmation. No automatic work or payments."
-    )?;
+    let interactive = std::io::stdin().is_terminal();
+    let explicit_home = env::var_os("AILEE_HOME").is_some();
+    if !explicit_home {
+        match restore() {
+            Ok(true) => writeln!(out, "Resumed the saved identity. Choose 1 to review it.")?,
+            Ok(false) => writeln!(
+                out,
+                "No identity selected. Try 8 for a sample or S for free checks."
+            )?,
+            Err(_) => writeln!(
+                out,
+                "Saved identity unavailable or changed. Use 2 to locate the original."
+            )?,
+        }
+    }
     let mut directory = DirectoryState::NotChecked;
+    let mut show = true;
+    let mut result = false;
     for _ in 0..128 {
-        writeln!(out, "{MENU}")?;
-        let Some(action) = prompt(input, out, "Select: ", 16)? else {
+        if show {
+            writeln!(out, "{MENU}")?;
+            show = false;
+        }
+        let label = if result {
+            "\nEnter to return to dashboard  |  Next 1-12 / C I S  |  H Help  X Exit: "
+        } else {
+            "Select: "
+        };
+        let Some(action) = crate::explorer::prompt(input, out, label, 16)? else {
             return Ok(());
         };
+        let action = action.trim().to_ascii_lowercase();
         match action.as_str() {
-            "0" => return Ok(()),
-            "1" => {
-                match status() {
-                    Ok(s) => {
-                        summary(out, &s)?;
-                        rewards_summary(out, &s)?;
-                        directory.display(out, Some(&s))?;
-                    }
-                    Err(_) => {
-                        writeln!(out, "Local operator status unavailable; inspect AILEE_HOME and permissions.")?;
-                        directory.display(out, Some(&Value::Null))?;
+            "0" | "x" | "exit" | ":exit" | "q" | "quit" => return Ok(()),
+            "" | "b" | ":back" | "back" | "cancel" | ":cancel" => {
+                show = result;
+                result = false;
+                continue;
+            }
+            _ => (),
+        }
+        let step = (|| -> Result<()> {
+            match action.as_str() {
+                "h" | "help" | ":help" | "?" => writeln!(out, "{HELP}")?,
+                "12" | "s" | "serve" => {
+                    writeln!(out, "Opening the private operator. X returns here. Each role consents separately.")?;
+                    out.flush()?;
+                    match crate::control_window::from_dashboard(companion.as_deref(), port, "serve")
+                    {
+                        Err(err) => writeln!(
+                            out,
+                            "{}\nUse 9 to select the verified Guided kit.",
+                            crate::explorer::terminal_text(&err)
+                        )?,
+                        Ok(()) => writeln!(out, "Back at the operator dashboard.")?,
                     }
                 }
-            }
-            "2" => {
-                // Keep a failed setup from becoming a new identity or a
-                // directory observation. End on errors or invalid inputs.
-                run(input, out)?;
-            }
-            "3" | "5" => {
-                let local_path = if let Some(path) = trust {
-                    path.to_path_buf()
-                } else {
-                    let Some(path) = prompt(
-                        input,
+                "1" => {
+                    writeln!(out,"\nOperator status  /  Local records\nPrivate pairing has separate cases. Use S to check a case.")?;
+                    match status() {
+                        Ok(s) => {
+                            summary(out, &s)?;
+                            if s["identity_initialized"] == true {
+                                rewards_summary(out, &s)?;
+                            }
+                            directory.display(out, Some(&s))?;
+                        }
+                        Err(_) => {
+                            writeln!(
+                                out,
+                                "Status unavailable. Check folder permissions and reselect with 2."
+                            )?;
+                            directory.display(out, Some(&Value::Null))?;
+                        }
+                    }
+                }
+                "2" => {
+                    // Keep a failed setup from becoming a new identity or a
+                    // directory observation. End on errors or invalid inputs.
+                    if interactive || !explicit_home {
+                        select_identity(input, out)?;
+                        directory = DirectoryState::NotChecked;
+                    } else {
+                        setup_identity(input, out, true)?;
+                    }
+                }
+                "3" | "5" => {
+                    if action == "3" {
+                        writeln!(
+                            out,
+                            "
+Public directory  /  One read-only HTTPS request
+{DIRECTORY}
+You will confirm before connecting. No work is accepted."
+                        )?;
+                    } else {
+                        writeln!(
+                            out,
+                            "
+Saved directory  /  Offline
+Have the signed feed and a separate file of trusted keys ready.
+Check expiration now or at a time you specify."
+                        )?;
+                    }
+                    writeln!(
                         out,
-                        "Path to independently authenticated trusted-keys.json (Enter to cancel): ",
-                        4096,
-                    )?
-                    else {
-                        return Ok(());
+                        "Use issuer keys you verified independently. Never take them from the feed.
+{CONTROLS}"
+                    )?;
+                    let source = if action == "3" {
+                        "public HTTPS directory"
+                    } else {
+                        "offline catalog"
                     };
-                    if path.is_empty() {
-                        continue;
-                    }
-                    PathBuf::from(path)
-                };
-                let source = if action == "3" {
-                    "public HTTPS directory"
-                } else {
-                    "offline catalog"
-                };
-                let result = if action == "3" {
-                    writeln!(out, "One read-only request to {DIRECTORY}")?;
-                    let Some(choice) =
-                        prompt(input, out, "Fetch directory now? Type connect: ", 16)?
-                    else {
-                        return Ok(());
+                    let local_path = if let Some(path) = trust {
+                        path.to_path_buf()
+                    } else {
+                        let Some(path) = prompt(
+                            input,
+                            out,
+                            "Trusted keys file (for example trusted-keys.json): ",
+                            4096,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        PathBuf::from(path)
                     };
-                    if choice != "connect" {
-                        continue;
-                    }
-                    discovery::plan_url(DIRECTORY, &local_path, unix_now()?)
-                } else {
-                    let Some(path) = prompt(
-                        input,
-                        out,
-                        "Local signed feed JSON path (Enter to cancel): ",
-                        4096,
-                    )?
-                    else {
-                        return Ok(());
-                    };
-                    if path.is_empty() {
-                        continue;
-                    }
-                    let Some(at) = prompt(
-                        input,
-                        out,
-                        "Reference Unix seconds for expiry (Enter to cancel): ",
-                        20,
-                    )?
-                    else {
-                        return Ok(());
-                    };
-                    if at.is_empty() {
-                        continue;
-                    }
-                    let Ok(at) = at.parse::<u64>() else {
+                    if interactive && !discovery::valid_trust_file(&local_path) {
                         directory = DirectoryState::Failed {
                             source,
                             checked_at: unix_now()?,
                         };
-                        writeln!(out, "Invalid reference time. Use whole Unix seconds. Previous observation cleared.")?;
-                        continue;
-                    };
-                    discovery::plan_signed(Path::new(&path), &local_path, at)
-                };
-                let checked_at = unix_now()?;
-                match result {
-                    Ok(plan) => {
-                        directory = DirectoryState::checked(source, checked_at, &plan)?;
-                        directory.display(out, None)?;
-                        preview_proposals(out, &plan)?;
-                        writeln!(out, "No work authorized, funding unverified. Discovery credits no earnings and moves no funds.")?;
+                        writeln!(out, "Cannot read trusted role keys. Check the JSON file and try {action} again.")?;
+                        return Ok(());
                     }
-                    Err(_) => {
-                        directory = DirectoryState::Failed { source, checked_at };
-                        writeln!(out, "Catalog not verified. Check readable JSON files, network, issue time and independently trusted role keys. No plan retained.")?;
-                        if action == "3" {
+                    let result = if action == "3" {
+                        let Some(choice) =
+                            prompt(input, out, "Fetch directory now? Type connect: ", 16)?
+                        else {
+                            return Ok(());
+                        };
+                        if choice != "connect" {
                             writeln!(
                                 out,
-                                "Check connectivity or use 5 to replay a saved feed offline."
+                                "No connection made. Only the word connect starts the check."
                             )?;
-                        } else {
-                            writeln!(out, "Use a JSON array with one listing per provider. Unknown issuers fail the entire check.")?;
+                            return Ok(());
+                        }
+                        discovery::plan_url(DIRECTORY, &local_path, unix_now()?)
+                    } else {
+                        let Some(path) =
+                            prompt(input, out, "Saved signed feed file (JSON): ", 4096)?
+                        else {
+                            return Ok(());
+                        };
+                        if interactive && !Path::new(&path).is_file() {
+                            directory = DirectoryState::Failed {
+                                source,
+                                checked_at: unix_now()?,
+                            };
+                            writeln!(
+                                out,
+                                "File unavailable. Check the feed location and retry 5."
+                            )?;
+                            return Ok(());
+                        }
+                        let Some(at) = prompt(
+                            input,
+                            out,
+                            "Check expiry at (type now or whole Unix seconds): ",
+                            20,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        let Some(at) = reference_time(&at)? else {
+                            directory = DirectoryState::Failed {
+                                source,
+                                checked_at: unix_now()?,
+                            };
+                            writeln!(out, "Invalid reference time. Use whole Unix seconds. Previous observation cleared.")?;
+                            return Ok(());
+                        };
+                        discovery::plan_signed(Path::new(&path), &local_path, at)
+                    };
+                    let checked_at = unix_now()?;
+                    match result {
+                        Ok(plan) => {
+                            directory = DirectoryState::checked(source, checked_at, &plan)?;
+                            directory.display(out, None)?;
+                            preview_proposals(out, &plan)?;
+                            writeln!(
+                                out,
+                                "No work authorized, funding unverified. No funds moved."
+                            )?;
+                        }
+                        Err(_) => {
+                            directory = DirectoryState::Failed { source, checked_at };
+                            writeln!(out, "Catalog not verified. No plan retained.\nCheck the JSON files, network, issue time and trusted role keys.")?;
+                            if action == "3" {
+                                writeln!(
+                                    out,
+                                    "Check connectivity or use 5 to replay a saved feed offline."
+                                )?;
+                            } else {
+                                writeln!(out, "Use a JSON array with one listing per provider. Unknown issuers fail the entire check.")?;
+                            }
                         }
                     }
                 }
-            }
-            "4" => match status() {
-                Ok(s) => rewards_summary(out, &s)?,
-                Err(_) => writeln!(
+                "4" => {
+                    writeln!(out,"\nPayment research  /  Saved observations only\nFree checks and optional tip notes are separate. View them with S.")?;
+                    match status() {
+                        Ok(s) => rewards_summary(out, &s)?,
+                        Err(_) => writeln!(
                     out,
-                    "Rewards unavailable; local identity or journal could not be verified."
+                    "Rewards unavailable. Check your identity with 2 and the local journal."
                 )?,
-            },
-            "10" | "C" | "c" => exchange::requester(trust, input, out)?,
-            "11" | "I" | "i" => {
-                directory.display(out, None)?;
-                if let DirectoryState::Checked { proposals, .. } = &directory {
-                    preview_proposals(out, proposals)?;
+                    }
                 }
-                exchange::dashboard(trust, input, out)?;
-            }
-            "7" => listing_wizard(input, out)?,
-            "8" => verification_wizard(input, out)?,
-            "9" => {
-                writeln!(out, "Opening the optional private graphical dashboard. No automatic work or payments.")?;
-                out.flush()?;
-                if let Err(err) = crate::control_window::launch(Default::default()) {
-                    writeln!(out, "{}", err)?;
+                "10" | "c" => exchange::requester(trust, input, out)?,
+                "11" | "i" => {
+                    if let DirectoryState::Checked { proposals, .. } = &directory {
+                        writeln!(out, "Previous directory check / proposals only")?;
+                        directory.display(out, None)?;
+                        preview_proposals(out, proposals)?;
+                    }
+                    exchange::dashboard(trust, input, out)?;
+                }
+                "7" => listing_wizard(input, out)?,
+                "8" => verification_wizard(input, out)?,
+                "9" => companion_menu(&mut companion, port, input, out)?,
+                "6" => {
+                    writeln!(out, "\nPublic listings  /  Optional discovery\nA listing advertises capability.\nPrivate availability is managed in S or the paired graphical view.\nCheck a directory with 3 online or 5 offline using independent keys.\nUse 7 to sign a local file. Nothing is uploaded by this terminal.\n")?;
+                    listing_guide(out)?;
+                    writeln!(out, "\nProposals are suggestions. No deposits, work or payments here.\nBitcoin checkpoints are separate evidence and establish no earnings.")?;
+                }
+                _ => {
+                    writeln!(out, "Choose 1-12, C, I or S. H explains where to start.")?;
+                    return Err(Retry.into());
                 }
             }
-            "6" => {
-                writeln!(
-                    out,
-                    "Directory: https://dfeen87.github.io/AILEE-Service-Directory/"
-                )?;
-                writeln!(out, "Verify issuer public keys independently before discovery. Never import trust from a feed automatically.")?;
-                listing_guide(out)?;
-                writeln!(out, "Five drivers: history, custody, web, reuse, collective. Use ailee-verify --help for advanced verification.")?;
-                writeln!(out, "Matches are proposals only. Paid service needs a separate agreement, customer funding, verified delivery, acceptance and settlement. No operator deposit.")?;
-                writeln!(
-                    out,
-                    "Bitcoin checkpoints establish separate evidence. They do not create earnings."
-                )?;
+            Ok(())
+        })();
+        match step {
+            Err(e) if e.is::<Retry>() => continue,
+            Err(e) if e.is::<Back>() => {
+                show = true;
+                result = false;
             }
-            _ => writeln!(
-                out,
-                "Choose a menu number, C for customer services or I for inbox."
-            )?,
+            Err(e) => return Err(e),
+            Ok(()) => {
+                show = !interactive;
+                result = interactive;
+            }
         }
     }
     writeln!(
@@ -551,75 +676,109 @@ pub(super) fn unix_now() -> Result<u64> {
         .as_secs())
 }
 
+// Retry only local input validation. I/O failures and partial lines still
+// terminate the session and can never turn an unread suffix into a decision.
+fn validated(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    label: &str,
+    limit: usize,
+    valid: impl Fn(&str) -> bool,
+    reason: &str,
+) -> Result<String> {
+    for _ in 0..128 {
+        let v = prompt(input, out, label, limit)?.ok_or(Exit)?;
+        if valid(&v) {
+            return Ok(v);
+        }
+        if !std::io::stdin().is_terminal() {
+            return Err(reason.to_owned().into());
+        }
+        writeln!(out, "{reason}.\nTry again or use B to go back.")?;
+    }
+    Err("Too many attempts. Reopen the menu.".into())
+}
+
+fn whole(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    label: &str,
+    limit: usize,
+    max: u64,
+) -> Result<u64> {
+    Ok(validated(
+        input,
+        out,
+        label,
+        limit,
+        |v| v.parse::<u64>().is_ok_and(|n| (1..=max).contains(&n)),
+        &format!("Use a whole number from 1 through {max}"),
+    )?
+    .parse()?)
+}
+
+pub(super) fn input_file(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    label: &str,
+) -> Result<String> {
+    validated(
+        input,
+        out,
+        label,
+        4096,
+        |v| !std::io::stdin().is_terminal() || Path::new(v).is_file(),
+        "File unavailable. Check its location and permissions",
+    )
+}
+
 fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
-    use crate::explorer::prompt;
-    let current = status()?;
+    let current = status().unwrap_or(Value::Null);
     if current["identity_initialized"] != true {
-        writeln!(out, "Initialize a local operator first (menu option 2).")?;
+        writeln!(out, "Listing export  /  Local file only\nChoose 2 to resume or create the identity that will sign the listing.\nFor private free checks, use S directly.")?;
         return Ok(());
     }
     writeln!(
         out,
-        "Prepare a nonbinding signed public capability offer. No payment or publication."
+        "Listing export  /  Local file only\nYou will review prices, capacity and expiry before signing. No upload."
     )?;
-    writeln!(out, "Drivers: history, custody, web, reuse, collective. Enter a blank line at any prompt to cancel.")?;
-    let Some(selected) = prompt(
+    writeln!(
+        out,
+        "Drivers: history, custody, web, reuse, collective. Example: history,web.\n{CONTROLS}"
+    )?;
+    let selected = validated(
         input,
         out,
-        "Comma-separated drivers (Enter to cancel): ",
+        "Comma-separated drivers: ",
         64,
-    )?
-    else {
-        return Ok(());
-    };
-    if selected.is_empty() {
-        return Ok(());
-    }
-    let mut chosen = Vec::new();
-    for driver in selected.split(',').map(str::trim) {
-        check(
-            matches!(
-                driver,
-                "history" | "custody" | "web" | "reuse" | "collective"
-            ) && !chosen.contains(&driver),
-            "invalid or duplicate driver. Reopen option 7 and list each driver once",
-        )?;
-        chosen.push(driver);
-    }
+        |v| {
+            let mut chosen = Vec::new();
+            for d in v.split(',').map(str::trim) {
+                if !matches!(d, "history" | "custody" | "web" | "reuse" | "collective")
+                    || chosen.contains(&d)
+                {
+                    return false;
+                }
+                chosen.push(d);
+            }
+            true
+        },
+        "invalid or duplicate driver. List each driver once, for example history,web",
+    )?;
+    let chosen = selected.split(',').map(str::trim);
     let mut offers = Vec::new();
     for driver in chosen {
-        let Some(quote) = prompt(
+        let quote = whole(
             input,
             out,
             &format!("Indicative satoshis per {driver} job (positive whole number): "),
             16,
-        )?
-        else {
-            return Ok(());
-        };
-        if quote.is_empty() {
-            return Ok(());
-        }
-        let quote: u64 = quote.parse().map_err(|_| "invalid quote")?;
-        check((1..=MONEY).contains(&quote), "quote out of range")?;
+            MONEY,
+        )?;
         offers.push((driver.to_owned(), quote));
     }
-    let Some(capacity) = prompt(input, out, "Combined available job slots (1-128): ", 3)? else {
-        return Ok(());
-    };
-    if capacity.is_empty() {
-        return Ok(());
-    }
-    let capacity: u16 = capacity.parse().map_err(|_| "invalid capacity")?;
-    check((1..=128).contains(&capacity), "capacity out of range")?;
-    let Some(hours) = prompt(input, out, "Offer lifetime in hours (1-168): ", 3)? else {
-        return Ok(());
-    };
-    if hours.is_empty() {
-        return Ok(());
-    }
-    let hours: u64 = hours.parse().map_err(|_| "invalid lifetime")?;
-    check((1..=168).contains(&hours), "lifetime out of range")?;
+    let capacity = whole(input, out, "Combined available job slots (1-128): ", 3, 128)? as u16;
+    let hours = whole(input, out, "Offer lifetime in hours (1-168): ", 3, 168)?;
     let Some(path) = prompt(
         input,
         out,
@@ -658,7 +817,7 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
     )?;
     writeln!(
         out,
-        "Public service key: {}",
+        "Public service key\n  {}",
         current["operator_public_key"].as_str().ok_or("key")?
     )?;
     writeln!(
@@ -669,7 +828,7 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
     for (driver, quote) in &offers {
         writeln!(out, "  {driver}: {quote} sat per job")?;
     }
-    writeln!(out, "The listing includes the public service identity key, network and terms, never the receiving address or signer secret.")?;
+    writeln!(out, "Only your public key, network and terms appear in the listing.\nKeep your private folder and receiving details separate.")?;
     let Some(confirm) = prompt(
         input,
         out,
@@ -699,9 +858,13 @@ fn listing_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> 
         .map_err(|_| "cannot create new output file")?;
     writeln!(
         out,
-        "Signed listing exported locally. Issued {now}, expires {expiry} (Unix seconds)."
+        "Signed listing exported locally.\nIssued {now}, expires {expiry} (Unix seconds)."
     )?;
-    listing_guide(out)?;
+    if std::io::stdin().is_terminal() {
+        writeln!(out, "Choose 6 for sharing and renewal guidance.")?;
+    } else {
+        listing_guide(out)?;
+    }
     writeln!(
         out,
         "No listing published, work accepted, or Bitcoin spent."
@@ -760,11 +923,9 @@ impl DirectoryState {
     }
     fn display(&self, out: &mut impl Write, operator: Option<&Value>) -> Result<()> {
         match self {
-            Self::NotChecked => {
-                writeln!(out, "Connectivity: directory not checked in this session.")?
-            }
+            Self::NotChecked => writeln!(out, "Public directory not checked in this session.")?,
             Self::Failed { source, checked_at } => {
-                writeln!(out, "Connectivity: last {source} check failed at Unix time {checked_at}. No verified observation retained.")?;
+                writeln!(out, "Directory: last {source} check failed at Unix time {checked_at}.\nNo verified observation retained.")?;
             }
             Self::Checked {
                 source,
@@ -820,9 +981,9 @@ impl DirectoryState {
                         writeln!(out, "Operator-specific proposals: unavailable (no matching local identity).")?;
                     }
                 } else {
-                    writeln!(out, "Choose 1 for your operator's proposals. Use service discover-signed for the full offline plan.")?;
+                    writeln!(out, "Choose 1 for your operator's proposals.\nUse service discover-signed for the full offline plan.")?;
                 }
-                writeln!(out, "Independent freshness and administration: unverified. No active peer connection or authorized work.")?;
+                writeln!(out, "Independent freshness and administration: unverified.\nDirectory checks open no peer connection.")?;
             }
         }
         Ok(())
@@ -830,21 +991,16 @@ impl DirectoryState {
 }
 
 fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
-    use crate::explorer::prompt;
     writeln!(
         out,
-        "GUIDED FIRST VERIFICATION | Native offline web evidence replay"
+        "Offline web evidence  /  Verify saved bytes and repeat a computation"
     )?;
     writeln!(
         out,
-        "1. Built-in synthetic tutorial (no files, network or identity required)"
+        "1  Try the built-in sample. No files, network or identity needed."
     )?;
-    writeln!(
-        out,
-        "2. Replay your own saved snapshot and byte-profile receipt"
-    )?;
-    writeln!(out, "0. Return to dashboard")?;
-    let Some(choice) = prompt(input, out, "Select: ", 8)? else {
+    writeln!(out, "2  Replay a saved snapshot and byte-profile receipt")?;
+    let Some(choice) = menu_choice(input, out, "Evidence choice: ", 2, "Choose 1 for a sample or 2 with your snapshot, receipt, independent body digest and chunk size.")? else {
         return Ok(());
     };
     let result = match choice.as_str() {
@@ -857,41 +1013,22 @@ fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result
                 "../../tests/fixtures/web-observation-v1/byte-profile-256-receipt.json"
             );
             const PIN: &str = "92eeec3de829c1ea4c18edb811928707781d4a3cc85941ac2d39186cd673b796";
-            writeln!(out, "Synthetic fixture: expected body digest is bundled for demonstration, not independently sourced.")?;
+            writeln!(
+                out,
+                "Synthetic fixture: expected body digest is bundled with this sample."
+            )?;
             crate::web_observation::snapshot_bytes(SNAPSHOT, Some(PIN)).and_then(|capture| {
                 crate::web_compute::replay_bytes(&capture, RECEIPT, 256)
                     .and_then(|receipt| receipt.assessment(&capture, "independently_replayed_here"))
             })
         }
         "2" => {
-            let Some(path) = prompt(
-                input,
-                out,
-                "Saved web snapshot JSON (Enter to cancel): ",
-                4096,
-            )?
-            else {
-                return Ok(());
-            };
-            if path.is_empty() {
-                return Ok(());
-            }
-            let Some(receipt) = prompt(
-                input,
-                out,
-                "Saved deterministic computation receipt JSON (Enter to cancel): ",
-                4096,
-            )?
-            else {
-                return Ok(());
-            };
-            if receipt.is_empty() {
-                return Ok(());
-            }
+            let path = input_file(input, out, "Saved web snapshot JSON: ")?;
+            let receipt = input_file(input, out, "Saved byte-profile receipt JSON: ")?;
             let Some(pin) = prompt(
                 input,
                 out,
-                "Expected body SHA-256 from your independently retained source: ",
+                "Expected body SHA-256 from your independently retained source\n> ",
                 64,
             )?
             else {
@@ -939,7 +1076,10 @@ fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result
         }
         "0" => return Ok(()),
         _ => {
-            writeln!(out, "No verification selected.")?;
+            writeln!(
+                out,
+                "No verification selected. Reopen 8 and choose 1, 2 or 0."
+            )?;
             return Ok(());
         }
     };
@@ -953,28 +1093,28 @@ fn verification_wizard(input: &mut impl BufRead, out: &mut impl Write) -> Result
                         == true,
                 "verification report did not qualify",
             )?;
-            writeln!(out, "PASS: snapshot bytes match the expected digest; deterministic receipt independently replayed here.")?;
+            writeln!(out, "PASS: snapshot bytes match the expected digest.\nPASS: deterministic receipt independently replayed here.")?;
             let receipt = report["receipt"]["receipt_sha256"]
                 .as_str()
                 .ok_or("receipt digest unavailable")?;
             writeln!(
                 out,
-                "Receipt SHA-256: {}",
+                "Receipt SHA-256\n  {}",
                 crate::explorer::terminal_text(receipt)
             )?;
             writeln!(
                 out,
-                "Verified: exact bytes and the selected deterministic computation."
+                "The result covers the saved bytes and this computation only."
             )?;
-            writeln!(out, "Not established: pin-source independence, historical capture, publisher claims, physical execution or Bitcoin anchoring.")?;
-            writeln!(out, "No authority, payment, or earnings established. This is a local evidence verification.")?;
+            writeln!(out, "This check cannot establish an independent digest source, capture time,\npublisher claims, physical execution or Bitcoin anchoring.")?;
+            writeln!(out, "No authority, payment, or earnings established.")?;
             writeln!(
                 out,
-                "Next, choose 2 for local setup, 5 for a saved catalog, or 0 to exit."
+                "Next, choose 8 then 2 for your own files or S to offer private checks."
             )?;
         }
         Err(_) => {
-            writeln!(out, "Verification did not qualify. Check the snapshot (up to 2 MiB), receipt (up to 32 KiB), expected digest and chunk size. No success receipt or earnings recorded.")?;
+            writeln!(out, "Verification did not qualify. Check the snapshot (up to 2 MiB),\nreceipt (up to 32 KiB), digest and chunk size. Return with 8 then 2.")?;
         }
     }
     Ok(())
@@ -1022,4 +1162,444 @@ mod tests {
         assert_eq!(text.matches("Proposed web at 5 sat").count(), 5);
         assert!(text.contains("first 5 of 128"));
     }
+}
+
+// Navigation unwinds a wizard without acknowledging a second, empty result.
+#[derive(Debug, thiserror::Error)]
+#[error("Back")]
+struct Back;
+#[derive(Debug, thiserror::Error)]
+#[error("Retry selection")]
+struct Retry;
+#[derive(Debug, thiserror::Error)]
+#[error("Leaving operator menu")]
+pub(super) struct Exit;
+
+fn finish(result: Result<()>) -> Result<()> {
+    match result {
+        Err(e) if e.is::<Exit>() || e.is::<Back>() => Ok(()),
+        other => other,
+    }
+}
+
+pub fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
+    if env::var_os("AILEE_HOME").is_some() {
+        return finish(setup_identity(input, out, true));
+    }
+    if restore().is_err() {
+        writeln!(
+            out,
+            "Saved identity unavailable. Select the original folder. Nothing recreated."
+        )?;
+    }
+    finish(select_identity(input, out))
+}
+
+pub fn dashboard(
+    trust: Option<&Path>,
+    companion: Option<PathBuf>,
+    port: Option<u16>,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    finish(dashboard_loop(trust, companion, port, input, out))
+}
+
+pub(super) fn menu_choice(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    label: &str,
+    last: u8,
+    help: &str,
+) -> Result<Option<String>> {
+    writeln!(out, "{CONTROLS}")?;
+    for _ in 0..128 {
+        let Some(v) = crate::explorer::prompt(input, out, label, 16)? else {
+            return Err(Exit.into());
+        };
+        match v.trim().to_ascii_lowercase().as_str() {
+            "h" | "help" | ":help" | "?" => writeln!(out, "{help}")?,
+            "" | "0" | "b" | "back" | "cancel" | ":back" | ":cancel" => return Err(Back.into()),
+            "q" | "quit" | "x" | "exit" | ":exit" => return Err(Exit.into()),
+            n if n.len() == 1 && n.parse::<u8>().is_ok_and(|x| x <= last) => {
+                return Ok(Some(n.into()))
+            }
+            _ => writeln!(out, "Choose 1-{last}, H for help or 0 to go back.")?,
+        }
+    }
+    Err("Too many attempts. Reopen the menu.".into())
+}
+
+pub(super) fn reference_time(value: &str) -> Result<Option<u64>> {
+    if value.eq_ignore_ascii_case("now") {
+        Ok(Some(unix_now()?))
+    } else {
+        Ok(value.parse().ok())
+    }
+}
+
+fn expanded(path: String) -> String {
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Ok(home) = env::var("HOME") {
+            return format!("{home}/{rest}");
+        }
+    }
+    path
+}
+
+pub(super) fn prompt(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    label: &str,
+    limit: usize,
+) -> Result<Option<String>> {
+    for _ in 0..128 {
+        let Some(v) = crate::explorer::prompt(input, out, label, limit.max(16))? else {
+            return Err(Exit.into());
+        };
+        let word = v.trim().to_ascii_lowercase();
+        // Scripts can still supply names such as "b" and "help". The offline
+        // Inbox has always reserved bare controls, even for piped input.
+        let bare = std::io::stdin().is_terminal() || v == "0";
+        match word.as_str() {
+            ":help" | "h" | "help" | "?" if bare || word == ":help" => {
+                let hint = if limit == 4096 {
+                    "Use a local path, including spaces. Start with ~/ for your home.\nUse ./ before a filename like 0. Do not paste keys or passwords."
+                } else if label.contains("Type ") {
+                    "Check the details above. Only the exact confirmation word proceeds."
+                } else if label.contains("pin") || label.contains("SHA-256") {
+                    "Use the 64 lowercase hex characters from your independent copy."
+                } else if label.contains("Unix") {
+                    "Type now for this clock or enter whole seconds since 1970 UTC."
+                } else {
+                    "Use the format shown. Enter cancels unless a default is shown."
+                };
+                writeln!(
+                    out,
+                    "{hint}\nB cancels this step. X exits. Saved records remain."
+                )?;
+            }
+            "b" | "0" | "back" | "cancel" | ":back" | ":cancel"
+                if bare || word.starts_with(':') =>
+            {
+                writeln!(out, "Cancelled. No change.")?;
+                return Err(Back.into());
+            }
+            "" if !label.contains("Enter to skip") => return Err(Back.into()),
+            "x" | "exit" | "q" | "quit" | ":exit" if bare || word == ":exit" => {
+                return Err(Exit.into())
+            }
+            _ if v.len() > limit && !bare => return Err("Input too long. Reopen the menu.".into()),
+            _ if v.len() > limit => writeln!(out, "Use at most {limit} bytes. B cancels.")?,
+            _ if limit == 4096 && bare => return Ok(Some(expanded(v))),
+            _ => return Ok(Some(v)),
+        }
+    }
+    Err("Too many attempts. Reopen the menu.".into())
+}
+
+const IDENTITY_PREF: &str = "identity.json";
+
+fn display_path(path: &Path) -> String {
+    crate::explorer::terminal_text(&path.to_string_lossy()).replace('\n', "\\n")
+}
+
+// The interactive CLI is single-threaded. Scope the selection to this process.
+// A failed or cancelled choice restores the previous home, including absence.
+struct HomeGuard(Option<std::ffi::OsString>);
+impl HomeGuard {
+    fn select(path: &Path) -> Self {
+        let prior = env::var_os("AILEE_HOME");
+        env::set_var("AILEE_HOME", path);
+        Self(prior)
+    }
+    fn keep(mut self) {
+        self.0 = env::var_os("AILEE_HOME");
+    }
+}
+impl Drop for HomeGuard {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(old) => env::set_var("AILEE_HOME", old),
+            None => env::remove_var("AILEE_HOME"),
+        }
+    }
+}
+
+fn restore() -> Result<bool> {
+    if env::var_os("AILEE_HOME").is_some() {
+        return Ok(false);
+    }
+    let Some(saved) = terminal_config::load(IDENTITY_PREF)? else {
+        return Ok(false);
+    };
+    let prior = HomeGuard::select(&saved.path);
+    let current = status()?;
+    check(
+        current["identity_initialized"] == true
+            && current["operator_public_key"].as_str()
+                == Some(
+                    saved
+                        .public_key
+                        .as_deref()
+                        .ok_or("Missing saved public key")?,
+                ),
+        "Saved identity missing or changed. Use dashboard option 2 to verify the original folder.",
+    )?;
+    prior.keep();
+    Ok(true)
+}
+
+pub fn terminal_status() -> Result<Value> {
+    restore()?;
+    status()
+}
+
+fn select_identity(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
+    writeln!(
+        out,
+        "\nLocal identity  /  Free checks need no setup\nChoose the private folder with operator and book.sqlite. Never paste keys."
+    )?;
+    writeln!(
+        out,
+        "1  Resume an existing identity\n2  Create in a new folder of your choice"
+    )?;
+    let suggested = env::var_os("AILEE_HOME").map(PathBuf::from).or_else(|| {
+        let path = PathBuf::from(env::var_os("HOME")?).join(".ailee");
+        (path.is_absolute() && path.is_dir()).then_some(path)
+    });
+    if let Some(ref p) = suggested {
+        writeln!(
+            out,
+            "3  Review this folder (existing only)\n   {}",
+            display_path(p)
+        )?;
+    }
+    let default = env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".ailee"))
+        .filter(|p| {
+            p.is_absolute()
+                && !p.exists()
+                && suggested.is_none()
+                && matches!(terminal_config::load(IDENTITY_PREF), Ok(None))
+        });
+    if default.is_some() {
+        writeln!(out, "3  Create in ~/.ailee (review before saving)")?;
+    }
+    let last = if suggested.is_some() || default.is_some() {
+        3
+    } else {
+        2
+    };
+    let Some(choice) = menu_choice(input, out, "Identity choice: ",last,
+        "Existing files are never replaced. Creation requires the word create.\nSaving remembers a path and public key. No private keys are copied.")? else {return Ok(())};
+    let create = choice == "2" || (choice == "3" && default.is_some());
+    let path = match choice.as_str() {
+        "0" | "" => return Ok(()),
+        "3" => suggested.or(default).ok_or("No suggested folder")?,
+        "1" | "2" => {
+            let Some(line) = prompt(input, out, "Absolute folder path (~/ accepted): ", 4096)?
+            else {
+                return Ok(());
+            };
+            if matches!(line.as_str(), "" | "0" | "back" | "cancel") {
+                return Ok(());
+            }
+            PathBuf::from(line)
+        }
+        _ => {
+            writeln!(out, "Choose a listed number in option 2.")?;
+            return Ok(());
+        }
+    };
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        writeln!(
+            out,
+            "Use an absolute folder path without .. components. Nothing changed."
+        )?;
+        return Ok(());
+    }
+    let prior = HomeGuard::select(&path);
+    let Ok(path) = book::home() else {
+        writeln!(
+            out,
+            "Choose an absolute path with an existing parent. Nothing changed."
+        )?;
+        return Ok(());
+    };
+    if create {
+        if exists(&path)? {
+            writeln!(
+                out,
+                "Folder already exists. Nothing replaced. Use 2 then 1 to resume."
+            )?;
+            return Ok(());
+        }
+        setup_identity(input, out, false)?;
+        if !exists(&path)? {
+            return Ok(());
+        }
+    }
+    let s = match status() {
+        Ok(s) if s["identity_initialized"] == true => s,
+        _ => {
+            writeln!(out, "Cannot verify this identity. Nothing recreated.\nCheck the operator and book.sqlite files and private permissions. Retry 2.")?;
+            return Ok(());
+        }
+    };
+    writeln!(out, "Verified folder\n  {}", display_path(&path))?;
+    summary(out, &s)?;
+    writeln!(
+        out,
+        "Public service key\n  {}",
+        s["operator_public_key"]
+            .as_str()
+            .ok_or("missing public key")?
+    )?;
+    writeln!(out,"1  Use for this terminal session\n2  Remember the path and public key in ~/.ailee-terminal for future terminals")?;
+    writeln!(
+        out,
+        "An explicit AILEE_HOME takes priority on the next launch."
+    )?;
+    let Some(apply) = menu_choice(input,out,"Selection (0 Back): ",2,"2 remembers this selection for dashboard, onboard and operator-status only. No shell files change.")? else {return Ok(())};
+    match apply.as_str() {
+        "1" => (),
+        "2" => {
+            let selected = Selection {
+                path: path.clone(),
+                public_key: s["operator_public_key"].as_str().map(str::to_owned),
+            };
+            if terminal_config::save(IDENTITY_PREF, selected).is_err() {
+                writeln!(out, "Cannot save settings. Check HOME and owner-only permissions. Using this session only.")?;
+            } else {
+                writeln!(out, "Saved the verified identity selection.")?;
+            }
+        }
+        _ => {
+            writeln!(out, "Previous selection preserved.")?;
+            return Ok(());
+        }
+    }
+    prior.keep();
+    writeln!(
+        out,
+        "Identity active. No work authorized.\nChoose 1 to review status or 7 to prepare a listing."
+    )?;
+    Ok(())
+}
+
+fn companion_menu(
+    selected: &mut Option<PathBuf>,
+    port: Option<u16>,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    use crate::control_window;
+    writeln!(out, "\nControl Center  /  Local beta on this Mac")?;
+    writeln!(out,"The companion runs a private case. For 1 or 2 the customer must consent\nin a separate terminal using the kit wrapper and pilot customer.")?;
+    writeln!(
+        out,
+        "The older window is a separate rehearsal. It receives no paired requests."
+    )?;
+    let mut locate = false;
+    let mut show = true;
+    for _ in 0..32 {
+        if locate {
+            writeln!(
+                out,
+                "Choose the extracted Guided folder or its pilot subfolder.\n{CONTROLS}"
+            )?;
+            let Some(line) = prompt(
+                input,
+                out,
+                "Absolute kit or pilot folder (~/ accepted): ",
+                4096,
+            )?
+            else {
+                return Ok(());
+            };
+            if matches!(line.as_str(), "" | "0" | "cancel" | "back") {
+                return Ok(());
+            }
+            let candidate = PathBuf::from(line);
+            match control_window::verified(Some(&candidate)) {
+                Ok(root) => *selected = Some(root),
+                Err(e) => {
+                    writeln!(out, "{e}")?;
+                    continue;
+                }
+            }
+            locate = false;
+            show = true;
+        }
+        let root = match control_window::verified(selected.as_deref()) {
+            Ok(path) => path,
+            Err(e) => {
+                writeln!(out, "{e}")?;
+                if !std::io::stdin().is_terminal() && env::var_os("HOME").is_none() {
+                    return Ok(());
+                }
+                locate = true;
+                continue;
+            }
+        };
+        if show {
+            writeln!(out, "Verified pilot files\n  {}", display_path(&root))?;
+            writeln!(out,"1  Paired graphical operator (pilot operator)\n2  Guided terminal (serve)\n3  Older same-host graphical view (window)\n4  Locate a different kit\n5  Remember this verified folder for future terminals")?;
+            show = false;
+        }
+        let Some(choice) = menu_choice(input,out,"Open (0 Back): ",5,"1 launches only the operator. Start the customer separately. 2 shares the paired controller. 3 has its own cases. Exit the child to return.")? else {return Ok(())};
+        let mode = match choice.as_str() {
+            "1" => "operator",
+            "2" => "serve",
+            "3" => "window",
+            "4" => {
+                locate = true;
+                continue;
+            }
+            "5" => {
+                if terminal_config::save(
+                    "companion.json",
+                    Selection {
+                        path: root,
+                        public_key: None,
+                    },
+                )
+                .is_ok()
+                {
+                    writeln!(
+                        out,
+                        "Saved companion location. Files are rechecked at launch."
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "Cannot save companion. Check HOME and private folder permissions."
+                    )?;
+                }
+                continue;
+            }
+            "0" | "" => return Ok(()),
+            _ => {
+                writeln!(out, "Choose a listed number or 0.")?;
+                continue;
+            }
+        };
+        writeln!(
+            out,
+            "Launching {mode}. Use Control-C or Exit in the role to return here."
+        )?;
+        out.flush()?;
+        if let Err(e) = control_window::from_dashboard(Some(&root), port, mode) {
+            writeln!(out, "{}", crate::explorer::terminal_text(&e))?;
+        }
+        writeln!(out, "Back at the operator dashboard.")?;
+        return Ok(());
+    }
+    writeln!(out, "Reopen option 9 to continue.")?;
+    Ok(())
 }

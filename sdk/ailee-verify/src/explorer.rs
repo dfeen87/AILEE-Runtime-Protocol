@@ -11,7 +11,7 @@ use ailee_verify::{
 };
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, Read, Write},
+    io::{BufRead, IsTerminal, Read, Write},
     path::Path,
 };
 
@@ -36,6 +36,7 @@ const MENU: &str = "\nAILEE WEB EVIDENCE EXPLORER\n\
 12. Independently replay a computation receipt\n\
 13. Export current computation receipt\n\
 14. Query current evaluated computation with SQL\n\
+H. Help   |   B / 0 Back in a field    X Exit\n\
 0. Exit\n";
 
 fn err(message: &'static str) -> VerifyError {
@@ -408,9 +409,19 @@ fn action(
     // session state. Every successful acquisition replaces state atomically.
     macro_rules! ask {
         ($label:expr, $limit:expr) => {
-            match prompt(input, out, $label, $limit)? {
-                Some(s) => s,
-                None => return Ok(false),
+            loop {
+                let Some(s) = prompt(input, out, $label, $limit)? else {return Ok(false)};
+                let interactive = std::io::stdin().is_terminal();
+                match s.trim().to_ascii_lowercase().as_str() {
+                    ":back" | ":cancel" => return Ok(true),
+                    "b" | "0" | "back" | "cancel" if interactive => return Ok(true),
+                    ":exit" => return Ok(false),
+                    "x" | "q" | "exit" | "quit" if interactive => return Ok(false),
+                    ":help" | "h" | "help" | "?" if interactive || s==":help" => {
+                        write_line(out, "B cancels this step. X exits. Enter uses a shown default or cancels.\nUse original files and independent pins. Prefix literal filenames with ./")?;
+                    }
+                    _ => break s,
+                }
             }
         };
     }
@@ -461,8 +472,8 @@ fn action(
         }
         "6" => {
             state.capture()?;
-            write_line(out,"No automatic Bitcoin lookup, transaction or signing. Supply your own proof and independently obtained tip.")?;
-            let target = ask!("Bind proof to [1] response body digest, [2] observation digest, [3] evaluated computation receipt digest (blank cancels): ", 16);
+            write_line(out,"Supply your proof and independently obtained tip.\nNo automatic Bitcoin lookup, transaction or signing.")?;
+            let target = ask!("1  Response body digest\n2  Observation digest\n3  Computation receipt digest\nBind proof to (blank cancels): ", 16);
             if !target.is_empty() {
                 state.anchor = None;
             }
@@ -653,7 +664,8 @@ fn action(
                 &evidence_query::query("verify-web-graph", report.clone(), Vec::new(), &sql)?,
             )?;
         }
-        "0" | "q" | "quit" => return Ok(false),
+        "0" | "q" | "quit" | "x" | "X" | "exit" | ":exit" => return Ok(false),
+        "h" | "H" | "?" | "help" | ":help" | "b" | "back" => write_line(out, "Start with 2 for a saved capture, 3 for its summary and 7 for limits.\nUse 11 to compute or 12 to replay. In a step, :back cancels and :exit leaves.")?,
         _ => write_line(out, "Choose one of the numbered actions.")?,
     }
     Ok(true)
@@ -832,30 +844,49 @@ fn session(mut state: Session, input: &mut impl BufRead, out: &mut impl Write) -
             ),
         );
     }
+    let interactive = std::io::stdin().is_terminal();
+    let mut display = true;
     for _ in 0..MAX_ACTIONS {
-        write_line(out, &menu)?;
-        if let Some(graph) = &state.graph {
-            line(out, "Graph at load", &graph.report["assessment"])?;
-            if let Some(id) = &state.graph_node {
-                write_line(
-                    out,
-                    &format!("Working capture from node {id} (actions do not modify graph)"),
-                )?;
+        if display {
+            write_line(out, &menu)?;
+            if let Some(graph) = &state.graph {
+                line(out, "Graph at load", &graph.report["assessment"])?;
+                if let Some(id) = &state.graph_node {
+                    write_line(
+                        out,
+                        &format!("Working capture from node {id} (actions do not modify graph)"),
+                    )?;
+                }
+            }
+            if let Some(c) = &state.current {
+                let status = terminal_text(
+                    c.report()["observation"]["url"]
+                        .as_str()
+                        .unwrap_or("unknown"),
+                );
+                write_line(out, &format!("Current capture: {status}"))?;
+            } else {
+                write_line(out, "Current capture: none")?;
             }
         }
-        if let Some(c) = &state.current {
-            let status = terminal_text(
-                c.report()["observation"]["url"]
-                    .as_str()
-                    .unwrap_or("unknown"),
-            );
-            write_line(out, &format!("Current capture: {status}"))?;
+        let label = if display {
+            "Select action: "
         } else {
-            write_line(out, "Current capture: none")?;
-        }
-        let Some(choice) = prompt(input, out, "Select action: ", 16)? else {
+            "Next action  |  Enter Menu  H Help  0 / X Exit: "
+        };
+        let Some(choice) = prompt(input, out, label, 16)? else {
             return Ok(());
         };
+        display = !interactive;
+        if interactive
+            && matches!(
+                choice.trim().to_ascii_lowercase().as_str(),
+                "" | "b" | "back" | ":back" | "cancel" | ":cancel"
+            )
+        {
+            display = true;
+            continue;
+        }
         match action(choice.trim(), &mut state, input, out) {
             Ok(true) => {}
             Ok(false) => return Ok(()),

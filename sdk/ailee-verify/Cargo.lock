@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ailee-verify"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -16,6 +16,7 @@ dependencies = [
  "hex",
  "http",
  "httparse",
+ "libc",
  "rusqlite",
  "rustix",
  "rustls",

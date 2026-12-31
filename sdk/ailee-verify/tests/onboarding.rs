@@ -747,9 +747,15 @@ fn control_center_discovery_without_companion_keeps_terminal_available() {
     let text = String::from_utf8_lossy(&help.stdout);
     assert!(text.contains("window") && text.contains("Operator Control Center"));
     let missing = d.path().join("missing");
-    let window = cli(Some(&home), &["window", "--companion", missing.to_str().unwrap()], "");
+    let window = cli(
+        Some(&home),
+        &["window", "--companion", missing.to_str().unwrap()],
+        "",
+    );
     assert!(!window.status.success());
-    assert!(String::from_utf8_lossy(&window.stderr).contains("optional AILEE Operator Control Center"));
+    assert!(
+        String::from_utf8_lossy(&window.stderr).contains("optional AILEE Operator Control Center")
+    );
     let menu = cli(Some(&home), &["dashboard"], "9\n0\n");
     assert!(menu.status.success());
     let text = String::from_utf8_lossy(&menu.stdout);
@@ -773,4 +779,132 @@ fn numbered_customer_and_inbox_choices_preserve_legacy_shortcuts() {
         assert!(String::from_utf8_lossy(&numeric.stdout).contains(title));
     }
     assert!(!home.exists());
+}
+
+#[test]
+fn serve_is_discoverable_and_requires_a_reviewed_install() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("missing");
+    let help = cli(Some(&h), &["serve", "--help"], "");
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("paired customer"));
+    for args in [
+        vec!["serve"],
+        vec!["serve", "--port", "80"],
+        vec!["serve", "--companion", "."],
+    ] {
+        assert!(!cli(Some(&h), &args, "").status.success());
+    }
+    let menu = cli(Some(&h), &["dashboard"], "H\nS\n12\nX\n");
+    assert!(menu.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&menu.stdout)
+            .matches("No case opened")
+            .count(),
+        2
+    );
+    assert!(!h.exists());
+}
+
+#[test]
+fn field_navigation_cannot_authorize_or_consume_later_commands_after_exit() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("missing");
+    let menu = cli(Some(&h), &["dashboard"], "2\noperator\nregtest\n:help\n:back\nI\nh\nb\nC\nhelp\nback\n8\nh\n2\n:back\n3\n:back\nI\n1\n:exit\n8\n1\n0\n");
+    assert!(menu.status.success());
+    let text = String::from_utf8(menu.stdout).unwrap();
+    for line in [
+        "Start with 1",
+        "1 prepares",
+        "Choose 1 for a sample",
+        "Saved records remain",
+    ] {
+        assert!(text.contains(line));
+    }
+    assert!(!text.contains("Synthetic fixture:"));
+    assert!(!h.exists());
+}
+
+fn fresh_terminal(dir: &Path, action: &str, input: &str) -> Output {
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(input.as_bytes()).unwrap();
+    file.rewind().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_ailee-verify"))
+        .env_clear()
+        .env("HOME", dir)
+        .arg(action)
+        .stdin(file)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn fresh_identity_selection_is_pinned_and_never_replaces_a_saved_home() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path();
+    let home = base.join(".ailee");
+    initialized(&home);
+    let key = fs::read(home.join("operator")).unwrap();
+    let before = status(Some(&home));
+    let pick = fresh_terminal(base, "dashboard", "2\n3\n2\n0\n");
+    assert!(pick.status.success());
+    let config = base.join(".ailee-terminal/identity.json");
+    assert_eq!(
+        fs::metadata(&config).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    let read = fresh_terminal(base, "operator-status", "");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&read.stdout).unwrap(),
+        before
+    );
+    let attempt = format!("2\n2\n{}\n0\n", home.display());
+    let no = fresh_terminal(base, "dashboard", &attempt);
+    assert!(String::from_utf8_lossy(&no.stdout).contains("Nothing replaced"));
+    assert_eq!(fs::read(home.join("operator")).unwrap(), key);
+    fs::rename(&home, base.join("original")).unwrap();
+    assert!(!fresh_terminal(base, "operator-status", "").status.success());
+    let no = fresh_terminal(base, "dashboard", &attempt);
+    assert!(String::from_utf8_lossy(&no.stdout).contains("No replacement created"));
+    assert!(!home.exists());
+    initialized(&home);
+    assert!(!fresh_terminal(base, "operator-status", "").status.success());
+    assert_eq!(fs::read(base.join("original/operator")).unwrap(), key);
+}
+
+#[test]
+fn guided_onboarding_creates_only_after_confirmation_and_can_save_selection() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("new operator");
+    let prefix = format!("2\n2\n{}\norchard\nregtest\n", home.display());
+    let cancel = fresh_terminal(d.path(), "dashboard", &format!("{prefix}:back\n0\n"));
+    assert!(cancel.status.success() && !home.exists());
+    let ok = fresh_terminal(d.path(), "dashboard", &format!("{prefix}create\n2\n1\n0\n"));
+    let text = String::from_utf8_lossy(&ok.stdout);
+    assert!(
+        ok.status.success()
+            && text.contains("Operator: orchard")
+            && !text.contains("Type register")
+    );
+    assert_eq!(status(Some(&home))["registration_authenticated"], false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fresh_terminal(d.path(), "operator-status", "").stdout)
+            .unwrap(),
+        status(Some(&home))
+    );
+}
+
+#[test]
+fn inbox_cancel_and_invalid_file_do_not_advance_to_trust_or_time() {
+    for name in ["0", "B", "Cancel", ":back", "missing.json"] {
+        let out = cli(None, &["dashboard"], &format!("I\n1\n{name}\n0\n"));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("Signed message path"));
+        assert!(
+            !text.contains("Independent role trust file")
+                && !text.contains("Reference Unix seconds")
+        );
+        assert_eq!(text.contains("Unverified message"), name == "missing.json");
+    }
 }

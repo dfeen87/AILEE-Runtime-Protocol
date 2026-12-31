@@ -1,7 +1,8 @@
 //! One guided, local Web template. The signed order carries the acceptance rule.
 //! No script, endpoint, path, prose or verdict is supplied by a counterparty.
 use super::*;
-use crate::explorer::{prompt, terminal_text};
+use crate::economy::onboarding::{menu_choice, prompt};
+use crate::explorer::terminal_text;
 use std::{
     io::{BufRead, Write},
     os::unix::fs::PermissionsExt,
@@ -259,24 +260,67 @@ pub(in crate::economy) fn requester(
     }
     writeln!(
         out,
-        "\nCUSTOMER SERVICES | offline practice | Enter cancels"
+        "\nCUSTOMER SERVICES  /  Offline practice\nCompare two saved web archives. No live fetch, sending or payment.\nFor private pairing, use pilot customer in a separate terminal."
     )?;
     writeln!(
         out,
-        "1  Web publication integrity comparison\n2  Read a verified delivery summary\n0  Back"
+        "1  Prepare a signed Web comparison request (regtest identity needed)\n2  Replay a signed delivery and read its summary"
     )?;
-    let action = ask!("Select: ", 8);
-    if !matches!(action.as_str(), "1" | "2") {
+    let Some(action) = menu_choice(input, out, "Customer choice: ", 2, "1 prepares a local comparison. 2 checks the delivery against retained files.\nUse the same independent role keys.")? else {
+        return Ok(());
+    };
+    if action.is_empty() || action == "0" {
         return Ok(());
     }
+    if !matches!(action.as_str(), "1" | "2") {
+        writeln!(out, "Reopen C and choose 1 or 2. H explains both.")?;
+        return Ok(());
+    }
+    let buyer = if action == "1" {
+        let Ok(me) = Book::inspect(|b| {
+            check(b.me.network == "regtest", "practice only")?;
+            value(&b.me.key)
+        }) else {
+            writeln!(
+                out,
+                "Set up a disposable regtest requester with option 2 first."
+            )?;
+            return Ok(());
+        };
+        writeln!(
+            out,
+            "Have the signed listing, role keys, both archives and policies ready."
+        )?;
+        Some(me.as_str().ok_or("requester")?.to_owned())
+    } else {
+        writeln!(
+            out,
+            "Use your approved keys, signed delivery, order.pin and evidence folder."
+        )?;
+        None
+    };
     let trust = match trust {
         Some(path) => path.to_owned(),
         None => PathBuf::from(ask!("Your independently approved role file: ", 4096)),
     };
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) && !discovery::valid_trust_file(&trust) {
+        writeln!(
+            out,
+            "Cannot read approved role keys. Check the JSON file and retry C."
+        )?;
+        return Ok(());
+    }
     if action == "2" {
-        let path = ask!("Signed delivery file: ", 4096);
-        let approved = ask!("Your original order.pin file: ", 4096);
+        let path = onboarding::input_file(input, out, "Signed delivery file: ")?;
+        let approved = onboarding::input_file(input, out, "Your original order.pin file: ")?;
         let evidence = ask!("Your retained evidence folder: ", 4096);
+        if std::io::IsTerminal::is_terminal(&std::io::stdin()) && !Path::new(&evidence).is_dir() {
+            writeln!(
+                out,
+                "Evidence folder unavailable. Check the original folder and retry C."
+            )?;
+            return Ok(());
+        }
         if ask!("Type replay to check the archived bytes: ", 16) != "replay" {
             return Ok(());
         }
@@ -296,22 +340,34 @@ pub(in crate::economy) fn requester(
             delivery::replay(packet, &Decision { pin, ctx }, Path::new(&evidence), false)
         })();
         match result {
-            Ok(v) => writeln!(out, "{}", v["publication_summary"].as_str().ok_or("summary")?)?,
-            Err(_) => writeln!(out, "Unverified delivery. Check the signed file, retained order, evidence and role approvals.")?,
+            Ok(v) => {
+                let summary=v["publication_summary"].as_str().ok_or("summary")?;
+                // Wrap this display only. The native JSON and signed result stay intact.
+                if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                    for line in summary.lines() {
+                        let mut width=0;
+                        for word in line.split_whitespace() {
+                            if width>0 && width+word.len()+1>78 {
+                                writeln!(out)?;
+                                width=0;
+                            }
+                            if width>0 {write!(out," ")?; width+=1;}
+                            write!(out,"{word}")?;
+                            width+=word.len();
+                        }
+                        writeln!(out)?;
+                    }
+                    writeln!(out,"Keep the signed delivery, original evidence and independent order pin.")?;
+                } else {
+                    writeln!(out,"{summary}")?;
+                }
+            }
+            Err(_) => writeln!(out, "Unverified delivery. Check the signed file, retained order,\nevidence and role approvals.")?,
         }
         return Ok(());
     }
-    let Ok(me) = Book::inspect(|b| {
-        check(b.me.network == "regtest", "practice only")?;
-        value(&b.me.key)
-    }) else {
-        writeln!(
-            out,
-            "Set up a disposable regtest requester with option 2 first."
-        )?;
-        return Ok(());
-    };
-    let buyer = me.as_str().ok_or("requester")?.to_owned();
+
+    let buyer = buyer.ok_or("requester unavailable")?;
     let ad = ask!("Signed provider listing file: ", 4096);
     let now = onboarding::unix_now()?;
     let Ok((ad, provider, quote, expiry)) = discovery::publication_ad(Path::new(&ad), &trust, now)

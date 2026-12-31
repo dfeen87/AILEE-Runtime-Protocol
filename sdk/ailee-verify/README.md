@@ -1,8 +1,139 @@
-# `ailee-verify` (`v2.7.0`)
+# `ailee-verify` (`v2.8.0`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## 2.8.0 · Guided Operator Terminal
+
+Start with a built-in sample, resume your existing operator identity, or
+offer free private checks from a single guided terminal. All twelve dashboard
+choices and existing command shortcuts remain available. Results stay visible
+until acknowledged; Help, Back, Cancel and Exit guide you through the next step.
+
+### Quick start
+
+For the standalone native verifier:
+
+```sh
+cargo install ailee-verify --version 2.8.0 --locked
+ailee-verify --version
+ailee-verify dashboard
+```
+
+Choose **8 → 1** to verify the bundled sample without an identity, wallet or
+network connection. Choose **2** to resume or create a local identity,
+**9** to locate the optional graphical Control Center, or **12 / S** to offer
+free checks with a compatible companion.
+
+The native crate and the separately distributed companion serve different
+purposes. For the paired free-check rehearsal, obtain the matching Apple
+Silicon macOS beta kit from the [release assets](https://github.com/dfeen87/AILEE-Runtime-Protocol/releases)
+and follow the complete walkthrough below. The standalone installation does
+not automatically download or start a companion. **Private pairing is qualified
+on one Mac only; independent administration and public remote dispatch
+remain unqualified.** Free checks require no wallet, deposit or payment.
+Voluntary tips are disabled in this guided workflow.
+
+### The dashboard at a glance
+
+```text
+No identity selected. Try 8 for a sample or S for free checks.
+
+AILEE VERIFY  /  Operator dashboard                         Local beta
+On this Mac
+ 1. View status and last directory check
+ 2. Resume or set up a local identity
+ 4. Review local reward records                 Payment research only
+
+Private pairing  /  one customer on this Mac
+12. Serve free checks in this terminal     S    ailee-verify serve
+ 9. Open AILEE Operator Control Center          Find or launch the companion
+
+Offline evidence and signed files
+ 8. Verify web evidence                         Start with the sample
+10. Customer services                      C    Prepare or replay a comparison
+11. Service Inbox                          I    Inspect orders and receipts
+
+Public listings  /  separate from private pairing
+ 3. Check the public directory                  HTTPS with confirmation
+ 5. Check a saved directory                     Offline
+ 6. Learn how listings work
+ 7. Sign a listing and save it locally
+
+H Help    0 / X Exit
+Select:
+```
+
+### Complete operator walkthrough
+
+**Use the matching Apple Silicon macOS private beta kit with disposable practice data.** Paired work retains the published pilot’s pinned 2.6.0 verifier. The qualified kit is unnotarized. Keep macOS protections enabled.
+
+#### Start in the extracted kit
+
+Check the archive against the accompanying release SHA256SUMS and extract the complete ZIP into an unshared folder. In Terminal, change to the extracted Guided folder. Use Python 3.11 or newer with cryptography and a trusted local browser for paired work. No global install is needed.
+
+~~~sh
+shasum -a 256 -c SHA256SUMS
+~~~
+
+Stop if a file fails. Otherwise run
+
+~~~sh
+./ailee-verify --version
+./ailee-verify dashboard
+~~~
+
+**First check** · Choose **8 → 1**. The built-in sample checks saved bytes and repeats the computation. Its expected digest ships with it. This proves neither historical capture nor authorship. Read the result. Press Enter for the dashboard or type the next choice directly.
+
+**Navigation** · H explains the current step. B, 0, Cancel or blank Enter leave a step unless Enter has a displayed default. X exits the current program. The dashboard and paired overview use 0 to exit. At the paired overview Enter refreshes. The colon forms :help, :back and :exit also work. Use ./ before literal filenames like 0. Use 00 for a zero quote floor in the offline Inbox.
+
+#### Dashboard map
+
+| Choice | What to do |
+|---|---|
+| 1 | Check the selected local identity and last directory observation in this session. For a paired case use S. |
+| 2 | Resume the original local identity or create one in an unused directory. Free checks need no local registration. |
+| 4 | Read local payment research records. Regtest has no real monetary value. The CLI does not query a wallet. |
+| 12 or S | Offer free private checks, review each request, authorize a run and inspect signed deliveries. |
+| 9 | Find the verified companion, open a graphical operator, launch the terminal, or choose the separate legacy window. |
+| 8 | Try the sample or supply your own saved snapshot, computation receipt, independent digest and chunk size. |
+| 10 or C | Prepare an offline Web comparison in a disposable regtest identity, or replay a delivery using independent role keys, the original order.pin and evidence. No upload. |
+| 11 or I | Inspect signed files, admit a proposal, review a delivery, export a local message or replay a receipt. Admission alone never authorizes work. |
+| 3 | Check public listings using independently verified issuer keys. Only the exact word connect starts the HTTPS read. |
+| 5 | Check a saved signed directory with a separate trust file. Type now for the local clock or specify whole Unix seconds to replay an earlier observation. |
+| 6 | Read listing, renewal and removal guidance. Copies of old listings may persist. |
+| 7 | Prepare a listing locally. For example, choose history,web and review quotes, slots and expiry. Only export signs and writes a new file. No publication. |
+
+Public listings advertise capabilities. Neither a match nor a directory check pairs the customer, schedules work or establishes funding. Bitcoin anchor checks remain separate evidence. For advanced commands use **./ailee-verify --help**.
+
+#### Resume without replacing an identity
+
+**2 → 1** accepts an absolute path or a path beginning with ~/ to the private folder containing operator and book.sqlite. Enter the path as plain text with spaces and no shell quotes. Option 3 in this submenu offers a detected folder for review when available. Check name, network and public key. Select **1** for this session or **2** to remember the folder and public key. Check status with **1** on the dashboard.
+
+For a genuinely new identity only, choose **2 → 2** and an unused folder with an existing parent. When offered, **Create in ~/.ailee** selects a new default folder. Choose a name such as orchard and the practice network regtest. Only **create** initializes it. A later cancellation cannot undo that confirmed creation. Preserve missing or damaged journals for recovery. Never paste a private key or seed.
+
+Settings in ~/.ailee-terminal apply to dashboard, onboard and operator-status. AILEE_HOME has priority on startup. Other native service commands keep their current configuration. A saved public key mismatch blocks automatic resume.
+
+#### Offer and deliver a free check
+
+1. Choose **S** or run **./ailee-verify serve**. On the start screen, **2** previews the five services and limits without opening a case. **1** opens or resumes the operator. Reuse the original case and port after interruption.
+2. In a separate terminal the customer runs **./ailee-verify pilot customer** from the same kit. Match the port if using a custom port. Compare all four groups directly. Each side types **MATCH** only on agreement. Stop both roles if any group differs. Keep links, codes and case folders private.
+3. On the paired overview choose **1**. **A** previews all five samples with five slots and a shared 262,144-byte allowance. For one Web example choose **1** and accept the three displayed defaults. For custom service combinations enter numbers such as 1,3 or **6** for all. Each pair allows one active request, up to five checks, 262,144 bytes each and 1,048,576 bytes overall. Limits are fixed for that pair after **ENABLE**. Use **1** to pause or resume when available.
+4. The customer reviews a sample and consents to sharing request metadata. The operator opens **2** and checks the full request pin, paired key, file hashes, criterion, bytes and deadline. Choose **1 → ACCEPT** to reserve or **2 → DECLINE** to refuse. Acceptance consumes the slot and declared bytes even after cancellation.
+5. The customer separately releases evidence. The operator opens **2** again, reviews the released scope and chooses **1 → RUN** for one attempt. A successful native check signs and queues delivery. Keep both cases open for delivery. Only the customer can confirm replay against the originals.
+6. Open **3**. Choose a signed delivery number for the full request pin, criterion and digests. Choose **1** to read the redacted report. Enter advances a page, B returns. Preserve the original signed receipt, inputs and independent pins. **4** explains optional tips. They are disabled and never gate verification or delivery.
+7. **5 → OPEN** opens the same operator case in the paired Control Center. **6** shows recovery. **X** returns to the originating dashboard or shell. The customer stops separately with Control-C.
+
+#### Companion and recovery
+
+**9 → 1** launches the kit wrapper’s **pilot operator**. **9 → 2** launches guided serving. **9 → 3** opens the older same-host **window** rehearsal. Its cases cannot receive paired requests. Stop the graphical role with Control-C to return to the terminal.
+
+A standalone installation can use **9** to locate the extracted Guided folder or its pilot subfolder. Choose **4** to change location and **5** to remember it. The location is stored in companion.json and files are rechecked on launch. If a prior kit was saved, select the matching reviewed kit again. The earlier 2.7.0 companion supports the paired graphical entry. Guided serving requires the matching verified companion kit.
+
+B or lowercase cancel backs out of a decision. Only **2 → CANCEL** at the explicit reservation cancellation prompt closes that job as declined. Reserved capacity stays used. If the case changed, reread the request before making a new decision. No automatic retries.
+
+Preserve both entire case folders under ~/Library/Application Support/AILEE Private Pilot/ or your explicit case locations. Keep database sidecars. Reopen the original roles on the same port. N starts a separate pair. Requests last at most 15 minutes and pairing lasts up to two hours. A stopped attempt stays consumed. Never resubmit uncertain work. A relay response alone cannot establish customer replay or independent administration.
 
 ## 2.7.0 · Private operator connectivity beta
 

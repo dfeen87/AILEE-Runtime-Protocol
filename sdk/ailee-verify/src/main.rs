@@ -22,6 +22,8 @@ mod economy;
 #[cfg(unix)]
 mod control_window;
 #[cfg(unix)]
+mod terminal_config;
+#[cfg(unix)]
 mod continuity;
 mod evidence_query;
 mod explorer;
@@ -45,6 +47,25 @@ fn read_cli_file(path: &Path) -> ailee_verify::error::Result<Vec<u8>> {
 
 #[derive(Parser)]
 #[command(name = "ailee-verify", version, about = "Independent Rust verifier for execution evidence, cryptographic continuity, and Bitcoin checkpoint proofs.")]
+#[cfg_attr(unix, command(before_help = "START HERE  ·  ailee-verify serve
+  Review free checks for one paired customer on this Mac. Private beta only.
+
+OPERATOR SETUP
+  dashboard     Choose an existing identity, see status or locate the companion.
+  onboard       Create or resume a local identity. Pairing works without one.
+
+PAIRED SERVICE
+  serve         Review requests, reserve capacity and authorize one check at a time.
+  dashboard     Choose 9 for the paired graphical operator or the older local window.
+
+OFFLINE WORK
+  dashboard     Choose 8 for an example. C and I handle signed files separately.
+  explore       Inspect web evidence. Use render-report for readable results.
+
+TECHNICAL CHECKS
+  conformance   Replay frozen vectors. verify-wire checks one protocol frame.
+  verify-bitcoin-anchor   Check a saved proof offline. No payment or wallet needed.
+  Use COMMAND --help for options and required inputs."))]
 struct Cli {
     #[command(subcommand)]
     cmd: Commands,
@@ -64,10 +85,22 @@ enum Commands {
         /// Independently authenticated issuer keys; never downloaded automatically.
         #[arg(long)]
         trust: Option<PathBuf>,
+        /// Reviewed kit or pilot folder. Option 9 can remember it for future terminals.
+        #[arg(long)]
+        companion: Option<PathBuf>,
+        /// Loopback port for paired operator launches from this menu.
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1024..))]
+        port: Option<u16>,
     },
     #[cfg(unix)]
-    /// Open the optional AILEE Operator Control Center (private graphical dashboard).
+    /// Open the older same-host AILEE Operator Control Center. For the paired pilot choose 9 in dashboard.
     Window(control_window::WindowArgs),
+    #[cfg(unix)]
+    /// Guide free checks with a paired customer on this Mac (private beta kit).
+    ///
+    /// Start ./ailee-verify pilot customer in a second terminal when prompted.
+    /// Each acceptance and run needs separate consent. No payments.
+    Serve(control_window::ServeArgs),
     #[cfg(unix)]
     /// Local service identities, funded requests, signed delivery and audit.
     #[command(subcommand)]
@@ -662,9 +695,9 @@ fn run_verification(cmd: Commands) -> ailee_verify::error::Result<Value> {
         #[cfg(unix)]
         Commands::Wallet(cmd) => economy::wallet(cmd).map_err(economy::error),
         #[cfg(unix)]
-        Commands::OperatorStatus => economy::onboarding::status().map_err(economy::error),
+        Commands::OperatorStatus => economy::onboarding::terminal_status().map_err(economy::error),
         #[cfg(unix)]
-        Commands::Onboard | Commands::Dashboard { .. } | Commands::Window(_) => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
+        Commands::Onboard | Commands::Dashboard { .. } | Commands::Window(_) | Commands::Serve(_) => Err(VerifyError::new("ERR_QUERY_SOURCE", "interactive mode is not a query source")),
         #[cfg(unix)]
         Commands::Rewards(cmd) => economy::rewards(cmd).map_err(economy::error),
         #[cfg(unix)]
@@ -845,11 +878,19 @@ fn main() {
     });
     let res = match cli.cmd {
         #[cfg(unix)]
-        Commands::Dashboard { trust } => {
+        Commands::Dashboard { trust, companion, port } => {
             if let Err(err) = economy::onboarding::dashboard(
-                trust.as_deref(), &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
+                trust.as_deref(), companion, port, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()
             ) {
                 eprintln!("ERR_DASHBOARD: {}", explorer::terminal_text(&err.to_string()).replace('\n', "\\n"));
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(unix)]
+        Commands::Serve(args) => {
+            if let Err(err) = control_window::serve(args) {
+                eprintln!("ERR_SERVE: {}", explorer::terminal_text(&err));
                 std::process::exit(1);
             }
             return;
