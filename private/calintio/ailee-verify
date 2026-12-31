@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+if [ "${1-}" = serve ]; then
+    shift
+    set -- pilot serve "$@"
+fi
 case "${1-}" in
     pilot)
         shift

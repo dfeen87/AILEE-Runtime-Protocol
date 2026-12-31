@@ -342,6 +342,11 @@ struct RecipientTrust {
     providers: BTreeSet<String>,
 }
 
+// Prompt preflight only. The actual check still validates its own input.
+pub(super) fn valid_trust_file(path: &Path) -> bool {
+    recipient_trust(path).is_ok()
+}
+
 fn recipient_trust(path: &Path) -> Result<RecipientTrust> {
     let keys: TrustedKeys = load(path)?;
     check(

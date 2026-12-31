@@ -1082,3 +1082,20 @@ fn valid_different_content_qualifies_only_for_report_only_rule() {
         .unwrap()
         .contains("response bodies differ."));
 }
+
+#[test]
+fn inbox_cancellation_after_file_and_bad_policy_stop_before_later_questions() {
+    let l = Lab::new();
+    let pin = l.propose();
+    for (input, later) in [
+        ("0\n".to_owned(), "Independently retained order pin"),
+        ("101\nCancel\n".to_owned(), "Local minimum quote"),
+        (format!("101\n{pin}\ninvalid\n"), "Total evidence byte limit"),
+        (format!("101\n{pin}\n10\n0\n"), "Type import"),
+        (format!("101\n{pin}\n10\n1024\n0\n"), "Admitted locally"),
+    ] {
+        let text=l.dashboard("worker",&format!("i\n2\nproposal\n{input}0\n"));
+        assert!(!text.contains(later));
+        assert_eq!(l.x("worker", &["inbox"])["tick"],1);
+    }
+}
