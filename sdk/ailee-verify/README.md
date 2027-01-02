@@ -1,4 +1,4 @@
-# `ailee-verify`
+# `ailee-verify` (`v2.9.1`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
@@ -318,8 +318,8 @@ See the [2.3.0 release notes](RELEASE_NOTES_2.3.0.md) for compatibility and scop
 
 Start in this crate directory or the extracted crate on Unix. Use an
 installed Rust 1.93.1 toolchain with native build tools and the locked
-dependencies cached. The former repository pin of 1.85.0 is too old for these
-dependencies. The override below affects this subshell only. This command
+dependencies cached. The repository-wide Runtime pin of 1.85.0 is too old for these
+standalone verifier dependencies; select Rust 1.93.1 explicitly. The override below affects this subshell only. This command
 installs the crate in a new directory without replacing another CLI.
 
 ```sh

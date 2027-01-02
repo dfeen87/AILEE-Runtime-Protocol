@@ -1,6 +1,6 @@
 # AILEE Verify 2.9.1 — Reproducible source packaging
 
-- Align repository and CI Rust toolchain pins with the qualified 1.93.1 compiler; declare that conservative support floor. A lower practical minimum remains untested.
+- Declare the qualified Rust 1.93.1 compiler as the conservative support floor for the standalone crate; existing publishing CI already selects 1.93.1. Preserve the independently versioned Runtime toolchain and historical CI pins. A lower practical minimum remains untested.
 - Include the MIT license in the source crate and correct the repository's Python license classifier.
 - Clarify source installation, rustup PATH precedence, companion requirements and rollback. Add a linked README table of contents.
 - Preserve verifier Rust sources, dependency selection, the five native verification drivers, Wire Spec v1, historical reports, the 2.9.0 Ready kits and their paired 2.6.0 engine.
