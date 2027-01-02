@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SETUP: &str = "The optional AILEE Operator Control Center was not found.\nThe terminal dashboard remains available. Choose 9 to find the kit.";
+const SETUP: &str = "The optional AILEE Operator Control Center was not found.\nCargo installs the verifier CLI only; the graphical companion is separate.\nThe terminal dashboard remains available. Run ailee-verify dashboard, then choose 9.\nExtract the complete Ready 2.9.0 folder for your platform; select that folder (not the ZIP file).\nOfficial release: https://github.com/dfeen87/AILEE-Runtime-Protocol/releases/tag/ailee-verify-v2.9.0";
 
 #[derive(Args, Default, Debug)]
 pub(crate) struct WindowArgs {
@@ -123,7 +123,7 @@ fn target() -> Result<(&'static str, &'static str), String> {
     }
 }
 
-const INVALID: &str = "Cannot verify the pilot. Select the original extracted kit or its pilot folder. No case opened.";
+const INVALID: &str = "Cannot verify the pilot files against the trusted manifest. Select a fresh extraction of the original Ready kit (or its pilot folder). No case opened.";
 
 pub(crate) fn verified(explicit: Option<&Path>) -> Result<PathBuf, String> {
     use ailee_verify::{crypto::sha256_hex, files::read_bounded};
@@ -407,7 +407,7 @@ pub(crate) fn guide(
         print(
             out,
             if e == SETUP {
-                "Companion not found. Select the extracted kit below."
+                "Companion not found. The verifier CLI is installed; select the separately extracted Ready kit below."
             } else {
                 e
             },
@@ -418,9 +418,11 @@ pub(crate) fn guide(
         out,
         &format!(
             "Serve setup  /  No case opened. Existing settings are unchanged.
-Get {kit} and SHA256SUMS from your private reviewer.
-Verify the ZIP offline. Extract Ready into Downloads, or choose 1 for another folder.
-Python 3.11+ with cryptography is required. No download or installation here.
+Get {kit} (Ready 2.9.0) and SHA256SUMS from the official 2.9.0 release or private reviewer.
+Verify the ZIP against the separately trusted checksum. Extract the whole Ready folder.
+Choose 1 and paste the full folder path, not the ZIP file (for example ~/Downloads/Ready).
+Python 3.11+ with cryptography is required. No automatic download or installation.
+This prepares one private customer session only. A listing or ready kit does not mean a customer is connected.
 Case keys are separate. Only a signed directory listing needs an operator identity."
         ),
     )?;
@@ -444,7 +446,7 @@ Case keys are separate. Only a signed directory listing needs an operator identi
             }
         }
         let label = if locating {
-            "Absolute kit or pilot folder (~/ accepted)  |  B Back  H Help  X Exit\n> "
+            "Paste the full path to the extracted Ready or pilot folder (~/ accepted, not the ZIP file)\nB Back  H Help  X Exit\n> "
         } else {
             "1  Locate extracted kit     2  Retry original location     3  Check beside this CLI\nP  Select Python for this session\n0 / B Back   H Help   X Exit\n> "
         };
@@ -508,7 +510,7 @@ Case keys are separate. Only a signed directory listing needs an operator identi
         };
         match found {
             Ok(root) => {
-                print(out, "Verified pilot files. Continuing this session only.")?;
+                print(out, "Verified pilot files. Continuing this session only; customer consent is still required.")?;
                 return Ok(Some(root));
             }
             Err(e) => explain(out, &e)?,

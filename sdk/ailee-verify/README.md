@@ -1,4 +1,4 @@
-# `ailee-verify` (`v2.9.1`)
+# `ailee-verify` (`v2.9.2`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
@@ -6,9 +6,10 @@ Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Speci
 
 ## Table of contents
 
+- [2.9.2 operator onboarding](#292-operator-onboarding)
 - [2.9.1 maintenance release](#291-maintenance-release)
 - [Install and check readiness](#install-and-check-readiness)
-- [Upgrade to 2.9.1](#standalone-upgrade-from-290-to-291)
+- [Upgrade to 2.9.2](#standalone-upgrade-to-292)
 - [Private Ready kits](#matching-private-beta-kits)
 - [Guided operator and customer](#guided-operator-and-customer)
 - [Dashboard overview](#the-dashboard-at-a-glance)
@@ -19,6 +20,10 @@ Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Speci
 - [CLI usage](#cli-usage)
 - [Bitcoin evidence trust boundary](#bitcoin-evidence-trust-boundary)
 - [Execution history and independent replay](#execution-history-verification-and-independent-replay)
+
+## 2.9.2 operator onboarding
+
+The terminal now explains how to locate, verify and remember the optional Ready 2.9.0 companion. The menu distinguishes private paired customer sessions from same-computer practice. Installing the standalone crate still does not install the companion. No new binaries, driver changes, public dispatch or settlement qualification. See [2.9.2 release notes](RELEASE_NOTES_2.9.2.md).
 
 ## 2.9.1 maintenance release
 
@@ -35,7 +40,7 @@ AILEE Verify connects voluntary free service listings with a consent-based priva
 rustup toolchain install 1.93.1 --profile minimal
 # Prefer rustup shims over a separately installed Cargo (e.g. Homebrew).
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo +1.93.1 install ailee-verify --version '=2.9.1' --locked
+cargo +1.93.1 install ailee-verify --version '=2.9.2' --locked
 ailee-verify --version
 ailee-verify operator-status --human
 ailee-verify dashboard
@@ -43,7 +48,7 @@ ailee-verify dashboard
 
 `operator-status` without `--human` retains machine-readable JSON. Option **1** gives the readiness checklist and next actions, **2** resumes an existing signing identity, **8 → 1** runs the offline tutorial, **9** opens the optional graphical Control Center and **12 / S** guides free checks. Existing commands and shortcuts remain supported.
 
-### Standalone upgrade from 2.9.0 to 2.9.1
+### Standalone upgrade to 2.9.2
 
 Cargo installs the CLI only. It omits the companion, launchers and Search
 snapshot. A missing companion on a fresh install is expected. The CLI alone
@@ -67,10 +72,10 @@ cargo +1.93.1 install --path . --root "$dest" --locked --offline
 "$dest/bin/ailee-verify" operator-status --human --companion /absolute/path/to/Ready/pilot
 ```
 
-Check that the CLI prints 2.9.1. For a registry upgrade,
-use `cargo +1.93.1 install ailee-verify --version '=2.9.1' --locked`.
+Check that the CLI prints 2.9.2. For a registry upgrade,
+use `cargo +1.93.1 install ailee-verify --version '=2.9.2' --locked`.
 Keep the previous binary for rollback or reinstall it with
-`cargo +1.93.1 install ailee-verify --version '=2.9.0' --locked`.
+`cargo +1.93.1 install ailee-verify --version '=2.9.1' --locked`.
 Stop active sessions before switching. Keep identities, recipient-held pins,
 `companion.json`, case directories, originals and historical receipts intact.
 Resume existing cases. Never run `new` over one or repeat an uncertain job.

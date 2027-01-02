@@ -761,7 +761,27 @@ fn control_center_discovery_without_companion_keeps_terminal_available() {
     let text = String::from_utf8_lossy(&menu.stdout);
     assert!(text.contains("9. Open AILEE Operator Control Center"));
     assert!(text.contains("terminal dashboard remains available"));
+    let error = String::from_utf8_lossy(&window.stderr);
+    assert!(error.contains("Cargo installs the verifier CLI only"));
+    assert!(error.contains("ailee-verify dashboard"));
+    assert!(error.contains("Extract the complete Ready 2.9.0 folder"));
+    assert!(text.contains("No customer connected by this menu"));
     assert!(!home.exists());
+}
+
+#[test]
+fn standalone_control_center_folder_prompt_explains_the_next_step_without_mutating() {
+    let d = tempfile::tempdir().unwrap();
+    let missing = d.path().join("missing kit");
+    let result = fresh_terminal(d.path(), "dashboard", &format!("9\n{}\n0\n0\n", missing.display()));
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success());
+    assert!(text.contains("Paste the full path to the extracted Ready folder"));
+    assert!(text.contains("not the ZIP file"));
+    assert!(text.contains("No customer connected by this menu"));
+    assert!(!text.contains("Launching "));
+    assert!(!d.path().join(".ailee-terminal").exists());
+    assert!(!d.path().join(".ailee").exists());
 }
 
 #[test]
