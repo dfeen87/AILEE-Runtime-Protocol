@@ -1,8 +1,28 @@
-# `ailee-verify` (`v2.9.0`)
+# `ailee-verify` (`v2.9.1`)
 
 Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs.
 
 Standalone verifier and conformance runner for AILEE Runtime Protocol Wire Specification v1 (`spec/v1/`).
+
+## Table of contents
+
+- [2.9.1 maintenance release](#291-maintenance-release)
+- [Install and check readiness](#install-and-check-readiness)
+- [Upgrade to 2.9.1](#standalone-upgrade-from-290-to-291)
+- [Private Ready kits](#matching-private-beta-kits)
+- [Guided operator and customer](#guided-operator-and-customer)
+- [Dashboard overview](#the-dashboard-at-a-glance)
+- [Complete operator walkthrough](#complete-operator-walkthrough)
+- [Evidence and reproducible reporting](#260--evidence-interpretation-and-reproducible-reporting)
+- [Verification service exchange](#verifiable-service-exchange--introduced-in-220)
+- [Research foundations and publications](#research-foundations--scientific-publications)
+- [CLI usage](#cli-usage)
+- [Bitcoin evidence trust boundary](#bitcoin-evidence-trust-boundary)
+- [Execution history and independent replay](#execution-history-verification-and-independent-replay)
+
+## 2.9.1 maintenance release
+
+A source-package maintenance update: pinned Rust 1.93.1, corrected MIT packaging metadata, clearer installation and companion instructions, and a navigable README. The five verification drivers, existing Ready 2.9.0 kits, paired 2.6.0 engine, and Wire Spec v1 remain unchanged. See [2.9.1 release notes](RELEASE_NOTES_2.9.1.md).
 
 ## 2.9.0 · Connected free verification and cross-platform operator readiness
 
@@ -11,13 +31,60 @@ AILEE Verify connects voluntary free service listings with a consent-based priva
 ### Install and check readiness
 
 ```sh
-cargo install ailee-verify --version 2.9.0 --locked
+# Current source crate
+rustup toolchain install 1.93.1 --profile minimal
+# Prefer rustup shims over a separately installed Cargo (e.g. Homebrew).
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo +1.93.1 install ailee-verify --version '=2.9.1' --locked
 ailee-verify --version
 ailee-verify operator-status --human
 ailee-verify dashboard
 ```
 
 `operator-status` without `--human` retains machine-readable JSON. Option **1** gives the readiness checklist and next actions, **2** resumes an existing signing identity, **8 → 1** runs the offline tutorial, **9** opens the optional graphical Control Center and **12 / S** guides free checks. Existing commands and shortcuts remain supported.
+
+### Standalone upgrade from 2.9.0 to 2.9.1
+
+Cargo installs the CLI only. It omits the companion, launchers and Search
+snapshot. A missing companion on a fresh install is expected. The CLI alone
+needs no Python. The separate ailee-core Python metadata (3.9+) does not
+apply to Ready, which needs Python 3.11+ with SSL, SQLite, fcntl, webbrowser
+and cryptography.
+
+Rust 1.93.1 is the tested compiler and declared support floor for this patch.
+The locked rusqlite dependency declares 1.89.0. The lowest compiler capable
+of building the complete CLI has not been established. Use rustup and a
+native build toolchain. With dependencies cached, run from the root of the
+unpacked source crate in a fresh directory.
+
+```sh
+dest=$(mktemp -d)
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo +1.93.1 install --path . --root "$dest" --locked --offline
+"$dest/bin/ailee-verify" --version
+"$dest/bin/ailee-verify" operator-status --human
+# Optional, with the verified 2.9.0 Ready folder below
+"$dest/bin/ailee-verify" operator-status --human --companion /absolute/path/to/Ready/pilot
+```
+
+Check that the CLI prints 2.9.1. For a registry upgrade,
+use `cargo +1.93.1 install ailee-verify --version '=2.9.1' --locked`.
+Keep the previous binary for rollback or reinstall it with
+`cargo +1.93.1 install ailee-verify --version '=2.9.0' --locked`.
+Stop active sessions before switching. Keep identities, recipient-held pins,
+`companion.json`, case directories, originals and historical receipts intact.
+Resume existing cases. Never run `new` over one or repeat an uncertain job.
+
+Fresh standalone renders change `/generator/tool_version` and
+`/report_sha256`. Reproduce gallery bytes with the pinned 2.6.0 engine in
+`Ready/pilot/bin`. Keep the platform-specific `CONTROL_CENTER.sha256` and
+engine pins intact. Never replace a binary inside Ready. Compare reports
+and vectors for reproducibility. Local binary hashes may differ by build.
+
+The 2.9.0 Ready evidence covers supervised Apple Silicon macOS (ad hoc
+signing) and an Ubuntu 24.04 ARM64 VM. Clean-account quarantine, notarization,
+physical Linux, Intel Mac, Windows, mobile hardware, spoken accessibility
+and unassisted onboarding remain unqualified.
 
 ### Matching private beta kits
 
@@ -251,9 +318,9 @@ See the [2.3.0 release notes](RELEASE_NOTES_2.3.0.md) for compatibility and scop
 
 Start in this crate directory or the extracted crate on Unix. Use an
 installed Rust 1.93.1 toolchain with native build tools and the locked
-dependencies cached. The repository default 1.85.0 cannot compile these
-dependencies. The override below affects this subshell only. This command
-installs the candidate in a new directory without replacing another CLI.
+dependencies cached. The repository-wide Runtime pin of 1.85.0 is too old for these
+standalone verifier dependencies; select Rust 1.93.1 explicitly. The override below affects this subshell only. This command
+installs the crate in a new directory without replacing another CLI.
 
 ```sh
 (
@@ -654,8 +721,8 @@ do not alter the frozen Wire Spec v1 conformance suite.
 
 ## Research foundations & scientific publications
 
-The AILEE research series is documented through five technical reports and
-companion notes plus the v2.0.0 white paper on Zenodo. They describe the architecture, mathematical foundations, qualification methods,
+The seven-paper AILEE research series is documented on Zenodo, including
+technical reports, the v2.0.0 white paper, and an accessible introduction. They describe the architecture, mathematical foundations, qualification methods,
 experimental results, and explicit verification boundaries, from the original
 dual-clock concept to the current runtime and independently versioned verifier. Each
 report has a DOI for citation and reproducibility.
@@ -666,9 +733,11 @@ report has a DOI for citation and reproducibility.
 
 4. [Explicit Trust Boundaries in Offline Verifiable Computing: Architecture, Adversarial Evaluation, and Bitcoin Mainnet Anchoring in ailee-verify v1.8.0](https://doi.org/10.5281/zenodo.25701210) — technical evaluation of the published 1.8.0 verifier, with archived and fresh web evidence, bounded SQL refusals, Ignite provenance, existing mainnet inclusion proof replay, and executable supplementary evidence.
 
-5. [Collective anchoring and fee amortization in ailee-verify v1.9.0 — companion technical note](https://doi.org/10.5281/zenodo.25703320) — native Rust collective checkpoint replay, low-S P-256 offers, rollback continuity, deduplicated modeled fee amortization, and the adversarial reproducibility supplement. The qualified evidence is limited to a bounded local research candidate and isolated regtest inclusion; it does not establish paid mainnet fee savings or independently administered production deployment.
+5. [Collective Anchoring and Constant On-Chain Commitment Footprint in ailee-verify v1.9.0](https://doi.org/10.5281/zenodo.25703320) — native Rust collective checkpoint replay, low-S P-256 offers, rollback continuity, deduplicated modeled fee amortization, and the adversarial reproducibility supplement. The qualified evidence is limited to a bounded local research candidate and isolated regtest inclusion; it does not establish paid mainnet fee savings or independently administered production deployment.
 
 6. [AILEE Verify: A Distributed Economy for Independently Verifiable Computing on Bitcoin](https://doi.org/10.5281/zenodo.25725727) — v2.0.0 white paper; independent verification architecture, public opt-in discovery, cost-aware service participation, collective anchoring and customer-funded regtest settlement. No real Bitcoin earnings, external operator independence or live settlement is established.
+
+7. [Verification Without Blind Trust: Making Distributed Computing Understandable](https://doi.org/10.5281/zenodo.25900851) — accessible introduction to the AILEE Protocol and Calintio, explaining dual-clock continuity, independent replay, evidence inspection and the limits of verification. The reported private evaluation does not establish independent physical-machine operation, live Bitcoin synchronization or real payments.
 
 [![Paper IV DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25701210.svg)](https://doi.org/10.5281/zenodo.25701210)
 [![Paper V DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25703320.svg)](https://doi.org/10.5281/zenodo.25703320)
@@ -914,6 +983,7 @@ ailee-verify --help
 To build from the repository instead, from its root:
 
 ```sh
+export PATH="$HOME/.cargo/bin:$PATH"
 cargo +1.93.1 install --locked --path sdk/ailee-verify
 ```
 
