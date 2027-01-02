@@ -247,8 +247,8 @@ const CONTROLS: &str = "Enter / 0 / B Back    H Help    X Exit";
 const HELP: &str = "
 Where to start
   Try 8 then 1 to check a sample without files or setup.
-  Use 12 or S for free checks. The customer opens a separate pilot.
-  Use 9 for the graphical operator or to find the companion folder.
+  Use 12 or S to prepare a private free check. The customer opens a separate terminal.
+  Use 9 to locate the optional Ready kit, launch graphical controls or remember its folder.
   Use 2 for local orders, reward records and signed listings.
   Use C and I for exchanged files. Use 3 or 5 to check a directory.
   A listing never opens a connection or accepts a job.
@@ -297,7 +297,7 @@ fn checklist(
     match &root {
         Ok(path) => writeln!(
             out,
-            "[OK] Companion manifest and paired verifier matched · {}",
+            "[OK] Ready 2.9.0 companion manifest and paired verifier 2.6.0 matched · {}",
             display_path(path)
         )?,
         Err(e) => writeln!(
@@ -332,7 +332,7 @@ fn checklist(
         }
     }
     if !observed {
-        writeln!(out,"[Private] No open case inspected. S → 1 opens or resumes a pair. Compare all four groups and confirm on both sides.\n[Services] Live offers unknown. After pairing choose 1 for web, history, custody, reuse or collective.\n[Limits] One active job, up to 5 reservations, 262,144 bytes each and 1,048,576 total per case. Review before ENABLE.")?;
+        writeln!(out,"[Private] No open case inspected; readiness is not a live customer connection. S → 1 opens or resumes a pair. Compare all four groups and confirm on both sides.\n[Services] Live offers unknown. After pairing choose 1 for web, history, custody, reuse or collective.\n[Limits] One active job, up to 5 reservations, 262,144 bytes each and 1,048,576 total per case. Review before ENABLE.")?;
     }
     writeln!(out,"Every request needs approval. No public dispatch, wallet access or payment verification.\n")?;
     Ok(())
@@ -1637,10 +1637,10 @@ fn companion_menu(
 ) -> Result<()> {
     use crate::control_window;
     writeln!(out, "\nControl Center  /  Local private review")?;
-    writeln!(out,"The companion runs a private case. For 1 or 2 the customer must consent\nin a separate terminal using the kit wrapper and pilot customer.")?;
+    writeln!(out,"No customer connected by this menu. Options 1 and 2 prepare one private case.\nThe customer starts and consents separately from the matching Ready folder:\nStart Connected Customer.command (Mac) or Start Connected Customer.sh (Linux). Opening a dashboard does not accept work.")?;
     writeln!(
         out,
-        "The older window is a separate rehearsal. It receives no paired requests."
+        "Option 3 is a same-computer practice dashboard only. It receives no paired requests."
     )?;
     let mut locate = false;
     let mut show = true;
@@ -1648,12 +1648,12 @@ fn companion_menu(
         if locate {
             writeln!(
                 out,
-                "Choose the extracted Ready folder or its pilot subfolder.\n{CONTROLS}"
+                "Paste the full path to the extracted Ready folder or its pilot subfolder, not the ZIP file.\nExample: ~/Downloads/Ready. Nothing is saved until you choose 5.\n{CONTROLS}"
             )?;
             let Some(line) = prompt(
                 input,
                 out,
-                "Absolute kit or pilot folder (~/ accepted): ",
+                "Full Ready or pilot folder path (~/ accepted): ",
                 4096,
             )?
             else {
@@ -1685,20 +1685,22 @@ fn companion_menu(
             }
         };
         if show {
-            writeln!(out, "Verified pilot files\n  {}", display_path(&root))?;
+            writeln!(out, "Verified pilot files (checked against the trusted manifest)\n  {}", display_path(&root))?;
             if !root.join("platform_support.py").is_file() {
                 writeln!(
                     out,
                     "Earlier companion. Choose 4 for the Ready kit before using 1 or 2."
                 )?;
+            } else {
+                writeln!(out, "Ready 2.9.0 companion · paired verifier 2.6.0 · private beta")?;
             }
             if let Err(e) = control_window::python() {
                 writeln!(out, "{e} Return to S for guided setup.")?;
             }
-            writeln!(out,"1  Paired graphical operator (pilot operator)\n2  Guided terminal (serve)\n3  Older same-host graphical view (window)\n4  Locate a different kit\n5  Remember this verified folder for future terminals")?;
+            writeln!(out,"1  Paired graphical operator — prepare a private customer session\n2  Guided terminal — prepare the same private workflow without a browser\n3  Practice dashboard — same-computer view; no customer connection\n4  Locate a different kit\n5  Remember this verified folder — no launch or work authorization")?;
             show = false;
         }
-        let Some(choice) = menu_choice(input,out,"Open (0 Back): ",5,"1 launches only the operator. Start the customer separately. 2 shares the paired controller. 3 has its own cases. Exit the child to return.")? else {return Ok(())};
+        let Some(choice) = menu_choice(input,out,"Open (0 Back): ",5,"1 and 2 start the operator role only. The customer starts separately. 3 is local practice. 5 saves the verified path only. Exit the child to return.")? else {return Ok(())};
         let mode = match choice.as_str() {
             "1" => "operator",
             "2" => "serve",
@@ -1719,7 +1721,7 @@ fn companion_menu(
                 {
                     writeln!(
                         out,
-                        "Saved companion location. Files are rechecked at launch."
+                        "Saved companion location for future terminals. Files are rechecked at launch.\nChoose 1, 2 or 3 to open a workflow; 0 returns to the dashboard. No case started."
                     )?;
                 } else {
                     writeln!(
