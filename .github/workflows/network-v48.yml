@@ -117,7 +117,7 @@ jobs:
 
       - name: Install repository-pinned Rust toolchain
         run: |
-          rustup toolchain install 1.85.0 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.93.1 --profile minimal --component rustfmt --component clippy
           rustup show active-toolchain
       - name: Configure and build required native binaries
         run: |

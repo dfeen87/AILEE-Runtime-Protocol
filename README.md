@@ -20,6 +20,10 @@ Current Version number: 51.0.0
 **Standalone verifier research:** [Paper IV: Explicit Trust Boundaries in Offline Verifiable Computing](https://doi.org/10.5281/zenodo.25701210) documents the published ailee-verify 1.8.0 evaluation and a 130-file supplementary archive with 57 matched CLI outcomes, 179 crate tests, and 43 frozen conformance verdicts. See the [verifier README and citation](sdk/ailee-verify/README.md) for reproduction instructions and explicit trust boundaries. The verifier is released independently of the runtime.
 
 
+## AILEE Verify 2.9.1 · Reproducible source packaging
+
+A maintenance release for the standalone verifier: pinned Rust 1.93.1, MIT package metadata and installation documentation, including a navigable README. Native verification behavior and the existing paired Ready 2.9.0 kits are unchanged. See [2.9.1 release notes](sdk/ailee-verify/RELEASE_NOTES_2.9.1.md). Runtime remains 51.0.0; no new binary or public dispatch is qualified.
+
 ## AILEE Verify 2.9.0 · Connected free verification and cross-platform readiness
 
 The independent Rust verifier now supports guided first-run operator readiness, free signed listings, and private paired verification on Apple Silicon macOS and Ubuntu 24.04 ARM64. Start with `ailee-verify operator-status --human` or `ailee-verify serve`. The paired engine remains pinned to 2.6.0 per qualified platform. The evaluation covers one Mac and its local Linux VM; independent machines, public dispatch and real payments remain unqualified. See [the 2.9 operator walkthrough](sdk/ailee-verify/README.md#290--connected-free-verification-and-cross-platform-operator-readiness) and [2.9.0 release notes](sdk/ailee-verify/RELEASE_NOTES_2.9.0.md).

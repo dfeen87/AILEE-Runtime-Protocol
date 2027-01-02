@@ -1,8 +1,10 @@
 [package]
 name = "ailee-verify"
-# Independent verifier version track; 2.9.0 adds connected free verification and cross-platform readiness. Runtime 51.0.0 and spec/v1 are unchanged.
-version = "2.9.0"
+# Independent verifier version track; 2.9.1 is a packaging, toolchain and documentation maintenance release. Runtime 51.0.0 and spec/v1 are unchanged.
+version = "2.9.1"
 edition = "2021"
+# Conservative support floor. Older compilers have not been qualified.
+rust-version = "1.93.1"
 license = "MIT"
 description = "Independent Rust verifier for web evidence graphs, execution histories, and Bitcoin checkpoint proofs."
 readme = "README.md"
